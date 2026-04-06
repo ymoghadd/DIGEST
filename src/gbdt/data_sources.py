@@ -587,6 +587,10 @@ def _food_from_totals(prefix: str, row: dict[str, float]) -> FoodItem:
         "monounsaturated_fat": _safe_float(row.get(f"{prefix}TMFAT")),
         "polyunsaturated_fat": _safe_float(row.get(f"{prefix}TPFAT")),
         "cholesterol": _safe_float(row.get(f"{prefix}TCHOL")),
+        "sodium": _safe_float(row.get(f"{prefix}TSODI")),
+        "caffeine": _safe_float(row.get(f"{prefix}TCAFF")),
+        "alcohol": _safe_float(row.get(f"{prefix}TALCO")),
+        "water": _safe_float(row.get(f"{prefix}TMOIS")),
     }
     seqn = int(_safe_float(row.get("SEQN"), -1))
     day = 1 if prefix == "DR1" else 2

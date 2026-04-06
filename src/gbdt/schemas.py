@@ -52,10 +52,11 @@ class RiskVector:
 
     gi: dict[str, float]
     mh: dict[str, float]
+    mh_burden: float | None = None
 
     def aggregate(self) -> tuple[float, float]:
         gi_total = sum(self.gi.values()) / max(len(self.gi), 1)
-        mh_total = sum(self.mh.values()) / max(len(self.mh), 1)
+        mh_total = self.mh_burden if self.mh_burden is not None else sum(self.mh.values()) / max(len(self.mh), 1)
         return gi_total, mh_total
 
 

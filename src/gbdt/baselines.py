@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from math import exp
+from math import exp, log
 
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .schemas import ContextFeatures, FoodItem, PatientTrajectory, RiskVector, SymptomState
@@ -29,6 +29,42 @@ def _food_features(food: FoodItem) -> dict[str, float]:
             features[f"meta::{key}"] = float(value)
         elif isinstance(value, str) and value:
             features[f"meta::{key}::{value}"] = 1.0
+    return features
+
+
+def _logit(probability: float) -> float:
+    bounded = min(max(probability, 1e-6), 1.0 - 1e-6)
+    return log(bounded / (1.0 - bounded))
+
+
+def _feature_quantiles(values: list[float], bins: int = 5) -> list[float]:
+    if not values:
+        return [0.0]
+    ordered = sorted(values)
+    thresholds: list[float] = []
+    for index in range(1, bins):
+        position = int(index * (len(ordered) - 1) / bins)
+        thresholds.append(ordered[position])
+    return sorted(set(thresholds or [ordered[0]]))
+
+
+def _stump_features(
+    food: FoodItem,
+    knowledge_graph: MechanisticKnowledgeGraph,
+    previous_symptoms: SymptomState,
+    context: ContextFeatures | None = None,
+) -> dict[str, float]:
+    features: dict[str, float] = {}
+    family_exposures = knowledge_graph.family_exposures(food)
+    pathway_activations = knowledge_graph.pathway_activations(food)
+    features.update({f"family::{name}": value for name, value in family_exposures.items()})
+    features.update({f"pathway::{name}": value for name, value in pathway_activations.items()})
+    features.update({f"prev_gi::{name}": value for name, value in previous_symptoms.gi.items()})
+    features.update({f"prev_mh::{name}": value for name, value in previous_symptoms.mh.items()})
+    if context is not None:
+        for name, value in context.values.items():
+            features[f"context::{name}"] = value
+            features[f"context_sq::{name}"] = value * value
     return features
 
 
@@ -127,7 +163,7 @@ class PopulationLinearBaseline:
             for previous, current in zip(ordered, ordered[1:], strict=False):
                 features = _food_features(current.food)
                 if self.use_context:
-                    features.update({f"context::{k}": v for k, v in current.context.values.items()})
+                    features.update({f"context::{k}": v for k, v in previous.context.values.items()})
                 if self.use_previous_gi:
                     features.update({f"prev_gi::{k}": v for k, v in previous.symptoms.gi.items()})
                 if self.use_previous_mh:
@@ -304,6 +340,185 @@ class PersonalizedCollaborativeFilteringBaseline:
         return RiskVector(gi=gi, mh=mh)
 
 
+@dataclass(slots=True, frozen=True)
+class DecisionStump:
+    feature: str
+    threshold: float
+    left_value: float
+    right_value: float
+
+    def predict(self, features: dict[str, float]) -> float:
+        value = features.get(self.feature, 0.0)
+        return self.left_value if value <= self.threshold else self.right_value
+
+
+@dataclass(slots=True)
+class GradientBoostedTabularBaseline:
+    """Nonlinear tabular baseline using gradient-boosted decision stumps."""
+
+    knowledge_graph: MechanisticKnowledgeGraph
+    gi_symptoms: list[str]
+    mh_symptoms: list[str]
+    stumps_gi: dict[str, list[DecisionStump]] = field(default_factory=dict)
+    stumps_mh: dict[str, list[DecisionStump]] = field(default_factory=dict)
+    intercept_gi: dict[str, float] = field(default_factory=dict)
+    intercept_mh: dict[str, float] = field(default_factory=dict)
+    patient_bias_gi: dict[str, float] = field(default_factory=dict)
+    patient_bias_mh: dict[str, float] = field(default_factory=dict)
+    max_rounds: int = 24
+    learning_rate: float = 0.2
+    max_features: int = 24
+
+    @classmethod
+    def from_trajectories(
+        cls,
+        trajectories: list[PatientTrajectory],
+        knowledge_graph: MechanisticKnowledgeGraph,
+        *,
+        max_rounds: int = 24,
+        learning_rate: float = 0.2,
+        max_features: int = 24,
+    ) -> "GradientBoostedTabularBaseline":
+        gi_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.gi})
+        mh_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.mh})
+        return cls(
+            knowledge_graph=knowledge_graph,
+            gi_symptoms=gi_symptoms,
+            mh_symptoms=mh_symptoms,
+            max_rounds=max_rounds,
+            learning_rate=learning_rate,
+            max_features=max_features,
+        )
+
+    def clone(self) -> "GradientBoostedTabularBaseline":
+        return GradientBoostedTabularBaseline(
+            knowledge_graph=self.knowledge_graph,
+            gi_symptoms=list(self.gi_symptoms),
+            mh_symptoms=list(self.mh_symptoms),
+            stumps_gi={key: list(value) for key, value in self.stumps_gi.items()},
+            stumps_mh={key: list(value) for key, value in self.stumps_mh.items()},
+            intercept_gi=dict(self.intercept_gi),
+            intercept_mh=dict(self.intercept_mh),
+            patient_bias_gi=dict(self.patient_bias_gi),
+            patient_bias_mh=dict(self.patient_bias_mh),
+            max_rounds=self.max_rounds,
+            learning_rate=self.learning_rate,
+            max_features=self.max_features,
+        )
+
+    def _fit_domain(
+        self,
+        feature_rows: list[dict[str, float]],
+        labels: dict[str, list[float]],
+        symptoms: list[str],
+    ) -> tuple[dict[str, float], dict[str, list[DecisionStump]]]:
+        feature_scores: dict[str, float] = {}
+        for features in feature_rows:
+            for feature, value in features.items():
+                feature_scores[feature] = feature_scores.get(feature, 0.0) + abs(value)
+        top_features = {
+            feature
+            for feature, _score in sorted(feature_scores.items(), key=lambda item: item[1], reverse=True)[: self.max_features]
+        }
+        filtered_rows = [{key: value for key, value in row.items() if key in top_features} for row in feature_rows]
+        thresholds_by_feature = {
+            feature: _feature_quantiles([row.get(feature, 0.0) for row in filtered_rows])
+            for feature in top_features
+        }
+
+        intercepts = {symptom: _logit(_mean(labels[symptom])) for symptom in symptoms}
+        ensembles = {symptom: [] for symptom in symptoms}
+        raw_scores = {symptom: [intercepts[symptom]] * len(filtered_rows) for symptom in symptoms}
+
+        for symptom in symptoms:
+            targets = labels[symptom]
+            for _ in range(self.max_rounds):
+                residuals = [target - _sigmoid(score) for target, score in zip(targets, raw_scores[symptom], strict=False)]
+                best_stump: DecisionStump | None = None
+                best_error = float("inf")
+                for feature in top_features:
+                    thresholds = thresholds_by_feature.get(feature, [0.0])
+                    for threshold in thresholds:
+                        left = [residual for row, residual in zip(filtered_rows, residuals, strict=False) if row.get(feature, 0.0) <= threshold]
+                        right = [residual for row, residual in zip(filtered_rows, residuals, strict=False) if row.get(feature, 0.0) > threshold]
+                        left_value = _mean(left)
+                        right_value = _mean(right)
+                        error = 0.0
+                        for row, residual in zip(filtered_rows, residuals, strict=False):
+                            prediction = left_value if row.get(feature, 0.0) <= threshold else right_value
+                            error += (residual - prediction) ** 2
+                        if error < best_error:
+                            best_error = error
+                            best_stump = DecisionStump(
+                                feature=feature,
+                                threshold=threshold,
+                                left_value=left_value,
+                                right_value=right_value,
+                            )
+                if best_stump is None:
+                    break
+                ensembles[symptom].append(best_stump)
+                for index, row in enumerate(filtered_rows):
+                    raw_scores[symptom][index] += self.learning_rate * best_stump.predict(row)
+        return intercepts, ensembles
+
+    def fit(self, trajectories: list[PatientTrajectory]) -> "GradientBoostedTabularBaseline":
+        feature_rows: list[dict[str, float]] = []
+        gi_labels = {symptom: [] for symptom in self.gi_symptoms}
+        mh_labels = {symptom: [] for symptom in self.mh_symptoms}
+        for trajectory in trajectories:
+            ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+            for previous, current in zip(ordered, ordered[1:], strict=False):
+                features = _stump_features(current.food, self.knowledge_graph, previous.symptoms, previous.context)
+                feature_rows.append(features)
+                for symptom in self.gi_symptoms:
+                    gi_labels[symptom].append(current.symptoms.gi.get(symptom, 0.0))
+                for symptom in self.mh_symptoms:
+                    mh_labels[symptom].append(current.symptoms.mh.get(symptom, 0.0))
+        self.intercept_gi, self.stumps_gi = self._fit_domain(feature_rows, gi_labels, self.gi_symptoms)
+        self.intercept_mh, self.stumps_mh = self._fit_domain(feature_rows, mh_labels, self.mh_symptoms)
+        return self
+
+    def adapt_to_patient(
+        self,
+        trajectory: PatientTrajectory,
+        learning_rate: float = 0.3,
+    ) -> "GradientBoostedTabularBaseline":
+        adapted = self.clone()
+        adapted.patient_bias_gi = {
+            symptom: learning_rate * (_mean([obs.symptoms.gi.get(symptom, 0.0) for obs in trajectory.observations]) - 0.5)
+            for symptom in self.gi_symptoms
+        }
+        adapted.patient_bias_mh = {
+            symptom: learning_rate * (_mean([obs.symptoms.mh.get(symptom, 0.0) for obs in trajectory.observations]) - 0.5)
+            for symptom in self.mh_symptoms
+        }
+        return adapted
+
+    def predict_next_risk(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+    ) -> RiskVector:
+        del remove_families
+        features = _stump_features(food, self.knowledge_graph, previous_symptoms, context)
+        gi = {}
+        for symptom in self.gi_symptoms:
+            score = self.intercept_gi.get(symptom, 0.0) + self.patient_bias_gi.get(symptom, 0.0)
+            for stump in self.stumps_gi.get(symptom, []):
+                score += self.learning_rate * stump.predict(features)
+            gi[symptom] = _sigmoid(score)
+        mh = {}
+        for symptom in self.mh_symptoms:
+            score = self.intercept_mh.get(symptom, 0.0) + self.patient_bias_mh.get(symptom, 0.0)
+            for stump in self.stumps_mh.get(symptom, []):
+                score += self.learning_rate * stump.predict(features)
+            mh[symptom] = _sigmoid(score)
+        return RiskVector(gi=gi, mh=mh)
+
+
 @dataclass(slots=True)
 class KnowledgeGraphRuleBaseline:
     """Rule-based pathway scoring baseline without patient-specific causal parameters."""
@@ -440,6 +655,10 @@ def make_proposal_baselines(
         use_previous_mh=True,
         use_context=True,
     ).fit(trajectories)
+    gbt_tabular = GradientBoostedTabularBaseline.from_trajectories(
+        trajectories,
+        knowledge_graph,
+    ).fit(trajectories)
     kg_rule = KnowledgeGraphRuleBaseline.from_trajectories(trajectories, knowledge_graph).fit(trajectories)
     ar_ps = AutoregressivePatientBaseline.from_trajectories(trajectories).fit(trajectories)
     return {
@@ -447,6 +666,7 @@ def make_proposal_baselines(
         "lasso_ml": lasso_ml,
         "pcf": pcf,
         "pseq": pseq,
+        "gbt_tabular": gbt_tabular,
         "kg_rule": kg_rule,
         "ar_ps": ar_ps,
     }

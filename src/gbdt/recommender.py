@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .model import JointSymptomRiskModel
-from .schemas import CandidateFoodScore, ContextFeatures, FoodItem, FoodSubstitution, Recommendation, SymptomState
+from .schemas import CandidateFoodScore, ContextFeatures, FoodItem, FoodSubstitution, PatientObservation, Recommendation, SymptomState
 
 
 @dataclass(slots=True)
@@ -24,15 +24,23 @@ class GBDTRecommender:
     likely_safe_foods: set[str] = field(default_factory=set)
     preferred_safe_foods: set[str] = field(default_factory=set)
 
+    def _domain_weight(self, previous_symptoms: SymptomState) -> float:
+        gi_burden = sum(previous_symptoms.gi.values()) / max(len(previous_symptoms.gi), 1)
+        mh_burden = sum(previous_symptoms.mh.values()) / max(len(previous_symptoms.mh), 1)
+        adjusted = self.alpha + 0.3 * (gi_burden - mh_burden)
+        return min(0.8, max(0.2, adjusted))
+
     def score_candidate(
         self,
         food: FoodItem,
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
+        history: list[PatientObservation] | None = None,
     ) -> CandidateFoodScore:
-        risk = self.model.predict_next_risk(food, previous_symptoms, context)
+        risk = self.model.predict_next_risk(food, previous_symptoms, context, history=history)
         gi_total, mh_total = risk.aggregate()
-        objective = self.alpha * gi_total + (1.0 - self.alpha) * mh_total
+        gi_weight = self._domain_weight(previous_symptoms)
+        objective = gi_weight * gi_total + (1.0 - gi_weight) * mh_total
         family_exposures = self.model.knowledge_graph.family_exposures(food)
         pathway_activations = self.model.knowledge_graph.pathway_activations(food)
         return CandidateFoodScore(
@@ -48,16 +56,17 @@ class GBDTRecommender:
         candidate_foods: list[FoodItem],
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
+        history: list[PatientObservation] | None = None,
     ) -> Recommendation:
         ranked = sorted(
-            (self.score_candidate(food, previous_symptoms, context) for food in candidate_foods),
+            (self.score_candidate(food, previous_symptoms, context, history=history) for food in candidate_foods),
             key=lambda score: score.objective,
         )
         for score in ranked:
-            self.update_memory(score, previous_symptoms, context)
+            self.update_memory(score, previous_symptoms, context, history=history)
         chosen = ranked[0]
-        explanation = self._build_explanation(chosen, previous_symptoms, context)
-        substitutions = self.suggest_substitutions(ranked, previous_symptoms, context)
+        explanation = self._build_explanation(chosen, previous_symptoms, context, history=history)
+        substitutions = self.suggest_substitutions(ranked, previous_symptoms, context, history=history)
         return Recommendation(
             chosen_food=chosen.food,
             ranked_candidates=ranked,
@@ -70,6 +79,7 @@ class GBDTRecommender:
         score: CandidateFoodScore,
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
+        history: list[PatientObservation] | None = None,
     ) -> None:
         gi_total, mh_total = score.risk.aggregate()
         if max(gi_total, mh_total) >= self.food_risk_threshold:
@@ -82,6 +92,7 @@ class GBDTRecommender:
             score.food,
             previous_symptoms,
             context,
+            history=history,
         )
         for family, (gi_delta, mh_delta) in contributions.items():
             if gi_delta >= self.family_risk_threshold:
@@ -127,6 +138,7 @@ class GBDTRecommender:
         ranked_candidates: list[CandidateFoodScore],
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
+        history: list[PatientObservation] | None = None,
         top_k: int = 3,
     ) -> list[FoodSubstitution]:
         if not ranked_candidates:
@@ -136,7 +148,7 @@ class GBDTRecommender:
         best_gi, best_mh = best.risk.aggregate()
         for candidate in ranked_candidates[1:]:
             candidate_gi, candidate_mh = candidate.risk.aggregate()
-            contributions = self.model.estimate_family_contributions(candidate.food, previous_symptoms, context)
+            contributions = self.model.estimate_family_contributions(candidate.food, previous_symptoms, context, history=history)
             removed_families = [
                 family
                 for family, (gi_delta, mh_delta) in contributions.items()
@@ -194,6 +206,7 @@ class GBDTRecommender:
         score: CandidateFoodScore,
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
+        history: list[PatientObservation] | None = None,
     ) -> str:
         top_families = sorted(
             score.family_exposures.items(),
@@ -213,7 +226,7 @@ class GBDTRecommender:
         ) or "no pathway signal"
 
         gi_total, mh_total = score.risk.aggregate()
-        contributions = self.model.estimate_family_contributions(score.food, previous_symptoms, context)
+        contributions = self.model.estimate_family_contributions(score.food, previous_symptoms, context, history=history)
         cross_domain = [
             family
             for family, (gi_delta, mh_delta) in contributions.items()

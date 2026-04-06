@@ -39,7 +39,6 @@ class TrainingCurve:
     epochs: list[int]
     train_loss: list[float]
     validation_loss: list[float]
-    test_loss: list[float]
     best_epoch: int
     stopped_early: bool = False
 
@@ -131,28 +130,26 @@ def train_with_curves(
     l1_cross_domain: float = 0.002,
 ) -> tuple[JointSymptomRiskModel, TrainingCurve]:
     parameters = PatientParameters.from_population(train, knowledge_graph)
-    parameters.ensure_support(train + validation + test, knowledge_graph)
+    parameters.ensure_support(train, knowledge_graph)
     priors = parameters.clone()
-    priors.ensure_support(train + validation + test, knowledge_graph)
+    priors.ensure_support(train, knowledge_graph)
     model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=parameters)
     train_transitions = _prepare_population_transitions(train)
 
     epochs_axis: list[int] = []
     train_loss: list[float] = []
     validation_loss: list[float] = []
-    test_loss: list[float] = []
     best_epoch = 1
     best_validation = float("inf")
     best_parameters = parameters.clone()
     last_validation_loss: float | None = None
     stopped_early = False
 
-    def _record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float, current_test_loss: float) -> None:
+    def _record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float) -> None:
         nonlocal best_epoch, best_validation, best_parameters, last_validation_loss
         epochs_axis.append(epoch)
         train_loss.append(current_train_loss)
         validation_loss.append(current_validation_loss)
-        test_loss.append(current_test_loss)
         last_validation_loss = current_validation_loss
         if current_validation_loss < best_validation:
             best_validation = current_validation_loss
@@ -175,11 +172,10 @@ def train_with_curves(
             )
             current_train_loss = model.training_loss(train)
             current_validation_loss = model.training_loss(validation) if validation else current_train_loss
-            current_test_loss = model.training_loss(test) if test else current_validation_loss
 
             validation_ok = last_validation_loss is None or current_validation_loss <= last_validation_loss + 1e-6
             if validation_ok:
-                _record_epoch(epoch, current_train_loss, current_validation_loss, current_test_loss)
+                _record_epoch(epoch, current_train_loss, current_validation_loss)
                 accepted = True
                 break
             candidate_lr *= 0.5
@@ -195,7 +191,6 @@ def train_with_curves(
             epochs=epochs_axis,
             train_loss=train_loss,
             validation_loss=validation_loss,
-            test_loss=test_loss,
             best_epoch=best_epoch,
             stopped_early=stopped_early,
         ),
@@ -207,7 +202,6 @@ def _plot_losses(curve: TrainingCurve, output_dir: Path) -> Path:
     fig, ax = plt.subplots(figsize=(9, 5))
     ax.plot(curve.epochs, curve.train_loss, label="train")
     ax.plot(curve.epochs, curve.validation_loss, label="validation")
-    ax.plot(curve.epochs, curve.test_loss, label="test")
     ax.axvline(curve.best_epoch, color="black", linestyle="--", linewidth=1, label="best validation epoch")
     ax.set_title("GBDT Loss Curves")
     ax.set_xlabel("Epoch")
@@ -221,16 +215,15 @@ def _plot_losses(curve: TrainingCurve, output_dir: Path) -> Path:
 
 def _write_epoch_loss_log(curve: TrainingCurve, output_dir: Path) -> Path:
     path = output_dir / "epoch_losses.tsv"
-    lines = ["epoch\ttrain_loss\tvalidation_loss\ttest_loss\tis_best_epoch"]
-    for epoch, train_loss, validation_loss, test_loss in zip(
+    lines = ["epoch\ttrain_loss\tvalidation_loss\tis_best_epoch"]
+    for epoch, train_loss, validation_loss in zip(
         curve.epochs,
         curve.train_loss,
         curve.validation_loss,
-        curve.test_loss,
         strict=False,
     ):
         lines.append(
-            f"{epoch}\t{train_loss:.10f}\t{validation_loss:.10f}\t{test_loss:.10f}\t{int(epoch == curve.best_epoch)}"
+            f"{epoch}\t{train_loss:.10f}\t{validation_loss:.10f}\t{int(epoch == curve.best_epoch)}"
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

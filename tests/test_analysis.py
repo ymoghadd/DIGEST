@@ -91,7 +91,7 @@ class AnalysisTest(unittest.TestCase):
 
             self.assertTrue(loss_plot.exists())
             self.assertTrue(loss_log.exists())
-            self.assertIn("epoch\ttrain_loss\tvalidation_loss\ttest_loss\tis_best_epoch", loss_log.read_text())
+            self.assertIn("epoch\ttrain_loss\tvalidation_loss\tis_best_epoch", loss_log.read_text())
             self.assertTrue(report.exists())
 
 

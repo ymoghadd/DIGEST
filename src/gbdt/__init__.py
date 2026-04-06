@@ -3,6 +3,7 @@
 from .analysis import AnalysisArtifacts, DatasetSplit, TestRecommendationRecord, TrainingCurve, run_full_analysis, split_by_patient
 from .baselines import (
     AutoregressivePatientBaseline,
+    GradientBoostedTabularBaseline,
     KnowledgeGraphRuleBaseline,
     PersonalizedCollaborativeFilteringBaseline,
     PopulationLinearBaseline,
@@ -83,6 +84,7 @@ __all__ = [
     "FoodSubstitution",
     "FrozenHuggingFaceRecommendationClient",
     "GBDTRecommender",
+    "GradientBoostedTabularBaseline",
     "InterventionalEstimate",
     "IdentifiedEstimand",
     "JointSymptomRiskModel",

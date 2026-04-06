@@ -17,15 +17,32 @@ DEFAULT_FAMILY_TO_PATHWAY: dict[str, dict[str, float]] = {
     "tryptophan_related": {"serotonin_synthesis": 1.0, "gut_brain_signal": 0.7},
     "capsaicinoid": {"visceral_stimulation": 1.0, "gut_brain_signal": 0.3},
     "scfa": {"gut_brain_signal": 0.8, "anti_inflammatory": 0.5},
+    "high_fat_load": {"visceral_stimulation": 0.9, "gut_brain_signal": 0.2},
+    "refined_carbohydrate": {"osmotic_load": 0.5, "fermentation_pressure": 0.4, "gut_brain_signal": 0.1},
+    "starch_load": {"fermentation_pressure": 0.3, "gut_brain_signal": 0.1},
+    "animal_lipid": {"visceral_stimulation": 0.4},
+    "stimulant": {"visceral_stimulation": 0.5, "gut_brain_signal": 0.3},
+    "alcohol": {"visceral_stimulation": 0.7, "gut_brain_signal": 0.3},
+    "high_sodium": {"visceral_stimulation": 0.2},
+    "hydration": {"anti_inflammatory": 0.1},
+    "energy_density": {"visceral_stimulation": 0.3},
 }
 
 NUTRIENT_FAMILY_MAP: dict[str, dict[str, float]] = {
     "fiber": {"prebiotic_fiber": 1.0},
     "polyunsaturated_fat": {"omega3": 0.6},
-    "monounsaturated_fat": {"anti_inflammatory_lipid": 0.2},
-    "sugar": {"fodmap": 0.3},
-    "carbohydrate": {"fodmap": 0.1},
-    "cholesterol": {"animal_lipid": 0.2},
+    "monounsaturated_fat": {"high_fat_load": 0.2},
+    "total_fat": {"high_fat_load": 1.0},
+    "saturated_fat": {"high_fat_load": 1.0, "animal_lipid": 0.5},
+    "sugar": {"refined_carbohydrate": 1.0, "fodmap": 0.2},
+    "carbohydrate": {"starch_load": 0.5, "refined_carbohydrate": 0.2},
+    "protein": {"animal_lipid": 0.1},
+    "cholesterol": {"animal_lipid": 0.6},
+    "sodium": {"high_sodium": 1.0},
+    "caffeine": {"stimulant": 1.0},
+    "alcohol": {"alcohol": 1.0},
+    "water": {"hydration": 1.0},
+    "kcal": {"energy_density": 0.2},
 }
 
 

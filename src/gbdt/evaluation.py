@@ -8,6 +8,13 @@ from .model import JointSymptomRiskModel, PatientParameters
 from .recommender import GBDTRecommender
 from .schemas import FoodItem, PatientTrajectory
 
+SHORT_HORIZON_MH_ITEMS = (
+    "sleep_disturbance",
+    "fatigue",
+    "appetite_change",
+    "concentration_difficulty",
+)
+
 
 def train_test_split_by_patient(
     trajectories: list[PatientTrajectory],
@@ -112,6 +119,41 @@ def _average_precision(predictions: list[float], labels: list[float]) -> float:
     return score / positives
 
 
+def _rmse(predictions: list[float], labels: list[float]) -> float:
+    if not predictions:
+        return 0.0
+    mse = sum((pred - label) ** 2 for pred, label in zip(predictions, labels, strict=False)) / len(predictions)
+    return sqrt(mse)
+
+
+def _regression_slope(predictions: list[float], labels: list[float]) -> float:
+    if len(predictions) != len(labels) or len(predictions) < 2:
+        return 0.0
+    mean_prediction = sum(predictions) / len(predictions)
+    mean_label = sum(labels) / len(labels)
+    denominator = sum((value - mean_prediction) ** 2 for value in predictions)
+    if denominator <= 1e-12:
+        return 0.0
+    numerator = sum(
+        (pred - mean_prediction) * (label - mean_label)
+        for pred, label in zip(predictions, labels, strict=False)
+    )
+    return numerator / denominator
+
+
+def _select_short_horizon_mh(values: dict[str, float]) -> dict[str, float]:
+    selected = {
+        name: values[name]
+        for name in SHORT_HORIZON_MH_ITEMS
+        if name in values
+    }
+    return selected or dict(values)
+
+
+def _burden(values: dict[str, float]) -> float:
+    return sum(values.values()) / max(len(values), 1)
+
+
 @dataclass(slots=True, frozen=True)
 class EvaluationSummary:
     method: str
@@ -123,6 +165,10 @@ class EvaluationSummary:
     mh_brier: float
     gi_ece: float
     mh_ece: float
+    mh_short_horizon_burden_mae: float
+    mh_short_horizon_burden_rmse: float
+    mh_short_horizon_delta_mae: float
+    mh_short_horizon_delta_rmse: float
     coupling_slope: float
     coupling_spearman: float
     symptom_reduction_rate: float
@@ -221,6 +267,13 @@ def _matched_action_id(target_food: FoodItem, candidates: list[FoodItem], knowle
     return max(candidates, key=lambda food: _family_cosine(target_food, food, knowledge_graph)).food_id
 
 
+def _ensure_candidate_foods(candidates: list[FoodItem], *foods: FoodItem) -> list[FoodItem]:
+    merged = {food.food_id: food for food in candidates}
+    for food in foods:
+        merged.setdefault(food.food_id, food)
+    return list(merged.values())
+
+
 def _behavior_policy_counts(
     trajectories: list[PatientTrajectory],
     knowledge_graph,
@@ -234,10 +287,12 @@ def _behavior_policy_counts(
             continue
         previous = trajectory.observations[0]
         target = trajectory.observations[1]
-        candidates = _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit)
-        action_id = _matched_action_id(target.food, candidates, knowledge_graph)
-        if action_id is None:
-            continue
+        candidates = _ensure_candidate_foods(
+            _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit),
+            previous.food,
+            target.food,
+        )
+        action_id = target.food.food_id
         context_key = previous.food.name.casefold()
         bucket = counts.setdefault(context_key, {})
         bucket[action_id] = bucket.get(action_id, 0.0) + 1.0
@@ -277,12 +332,14 @@ def evaluate_recommendation_policy_offline(
             working_model = model.adapt_to_patient(
                 PatientTrajectory(patient_id=trajectory.patient_id, observations=[previous])
             )
-        candidates = _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit)
+        candidates = _ensure_candidate_foods(
+            _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit),
+            previous.food,
+            target.food,
+        )
         if not candidates:
             continue
-        logged_action_id = _matched_action_id(target.food, candidates, knowledge_graph)
-        if logged_action_id is None:
-            continue
+        logged_action_id = target.food.food_id
 
         recommender = GBDTRecommender(model=working_model)
         scores = [
@@ -361,6 +418,17 @@ def _patient_level_scores(
     gi_labels = list(target.symptoms.gi.values())
     mh_predictions = [risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh]
     mh_labels = list(target.symptoms.mh.values())
+    target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+    previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
+    predicted_short_horizon_mh = {
+        symptom: risk.mh.get(symptom, 0.0)
+        for symptom in target_short_horizon_mh
+    }
+    predicted_mh_burden = risk.mh_burden if risk.mh_burden is not None else _burden(predicted_short_horizon_mh)
+    observed_mh_burden = _burden(target_short_horizon_mh)
+    previous_mh_burden = _burden(previous_short_horizon_mh)
+    predicted_mh_delta = predicted_mh_burden - previous_mh_burden
+    observed_mh_delta = observed_mh_burden - previous_mh_burden
     coupled_predictions = list(risk.mh.values())
     coupled_observations = list(target.symptoms.mh.values())
     mean_prediction = sum(coupled_predictions) / len(coupled_predictions) if coupled_predictions else 0.0
@@ -379,6 +447,10 @@ def _patient_level_scores(
         "mh_brier": _brier(mh_predictions, mh_labels),
         "gi_ece": _ece(gi_predictions, gi_labels),
         "mh_ece": _ece(mh_predictions, mh_labels),
+        "mh_short_horizon_burden_mae": abs(predicted_mh_burden - observed_mh_burden),
+        "mh_short_horizon_burden_rmse": _rmse([predicted_mh_burden], [observed_mh_burden]),
+        "mh_short_horizon_delta_mae": abs(predicted_mh_delta - observed_mh_delta),
+        "mh_short_horizon_delta_rmse": _rmse([predicted_mh_delta], [observed_mh_delta]),
         "coupling_slope": (slope_numerator / slope_denominator if slope_denominator > 1e-12 else 0.0),
         "coupling_spearman": _spearman(coupled_predictions, coupled_observations),
         "symptom_reduction_rate": (
@@ -386,6 +458,49 @@ def _patient_level_scores(
             - sum(target.symptoms.gi.values()) - sum(target.symptoms.mh.values())
         ),
     }
+
+
+def _population_level_predictions(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    adapt_patients: bool = True,
+) -> dict[str, list[float]]:
+    pooled = {
+        "gi_predictions": [],
+        "gi_labels": [],
+        "mh_predictions": [],
+        "mh_labels": [],
+        "predicted_mh_delta": [],
+        "observed_mh_delta": [],
+    }
+    for trajectory in trajectories:
+        if len(trajectory.observations) < 2:
+            continue
+        working_model = model
+        if adapt_patients and hasattr(model, "adapt_to_patient"):
+            working_model = model.adapt_to_patient(
+                PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]])
+            )
+        previous = trajectory.observations[0]
+        target = trajectory.observations[1]
+        risk = working_model.predict_next_risk(target.food, previous.symptoms, previous.context)
+        pooled["gi_predictions"].extend(risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi)
+        pooled["gi_labels"].extend(target.symptoms.gi.values())
+        pooled["mh_predictions"].extend(risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh)
+        pooled["mh_labels"].extend(target.symptoms.mh.values())
+        target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+        previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
+        predicted_short_horizon_mh = {
+            symptom: risk.mh.get(symptom, 0.0)
+            for symptom in target_short_horizon_mh
+        }
+        predicted_mh_burden = risk.mh_burden if risk.mh_burden is not None else _burden(predicted_short_horizon_mh)
+        observed_mh_burden = _burden(target_short_horizon_mh)
+        previous_mh_burden = _burden(previous_short_horizon_mh)
+        pooled["predicted_mh_delta"].append(predicted_mh_burden - previous_mh_burden)
+        pooled["observed_mh_delta"].append(observed_mh_burden - previous_mh_burden)
+    return pooled
 
 
 def evaluate_model(
@@ -400,6 +515,7 @@ def evaluate_model(
         for score in (_patient_level_scores(trajectory, model, adapt_patients=adapt_patients) for trajectory in trajectories)
         if score is not None
     ]
+    pooled = _population_level_predictions(trajectories, model, adapt_patients=adapt_patients)
     if not patient_scores:
         return EvaluationSummary(
             method=method_name,
@@ -411,6 +527,10 @@ def evaluate_model(
             mh_brier=0.0,
             gi_ece=0.0,
             mh_ece=0.0,
+            mh_short_horizon_burden_mae=0.0,
+            mh_short_horizon_burden_rmse=0.0,
+            mh_short_horizon_delta_mae=0.0,
+            mh_short_horizon_delta_rmse=0.0,
             coupling_slope=0.0,
             coupling_spearman=0.0,
             symptom_reduction_rate=0.0,
@@ -418,16 +538,20 @@ def evaluate_model(
 
     return EvaluationSummary(
         method=method_name,
-        gi_auc=sum(score["gi_auc"] for score in patient_scores) / len(patient_scores),
-        mh_auc=sum(score["mh_auc"] for score in patient_scores) / len(patient_scores),
-        gi_pr=sum(score["gi_pr"] for score in patient_scores) / len(patient_scores),
-        mh_pr=sum(score["mh_pr"] for score in patient_scores) / len(patient_scores),
+        gi_auc=_auc(pooled["gi_predictions"], pooled["gi_labels"]),
+        mh_auc=_auc(pooled["mh_predictions"], pooled["mh_labels"]),
+        gi_pr=_average_precision(pooled["gi_predictions"], pooled["gi_labels"]),
+        mh_pr=_average_precision(pooled["mh_predictions"], pooled["mh_labels"]),
         gi_brier=sum(score["gi_brier"] for score in patient_scores) / len(patient_scores),
         mh_brier=sum(score["mh_brier"] for score in patient_scores) / len(patient_scores),
         gi_ece=sum(score["gi_ece"] for score in patient_scores) / len(patient_scores),
         mh_ece=sum(score["mh_ece"] for score in patient_scores) / len(patient_scores),
-        coupling_slope=sum(score["coupling_slope"] for score in patient_scores) / len(patient_scores),
-        coupling_spearman=sum(score["coupling_spearman"] for score in patient_scores) / len(patient_scores),
+        mh_short_horizon_burden_mae=sum(score["mh_short_horizon_burden_mae"] for score in patient_scores) / len(patient_scores),
+        mh_short_horizon_burden_rmse=sum(score["mh_short_horizon_burden_rmse"] for score in patient_scores) / len(patient_scores),
+        mh_short_horizon_delta_mae=sum(score["mh_short_horizon_delta_mae"] for score in patient_scores) / len(patient_scores),
+        mh_short_horizon_delta_rmse=sum(score["mh_short_horizon_delta_rmse"] for score in patient_scores) / len(patient_scores),
+        coupling_slope=_regression_slope(pooled["predicted_mh_delta"], pooled["observed_mh_delta"]),
+        coupling_spearman=_spearman(pooled["predicted_mh_delta"], pooled["observed_mh_delta"]),
         symptom_reduction_rate=sum(score["symptom_reduction_rate"] for score in patient_scores) / len(patient_scores),
     )
 

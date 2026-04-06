@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from math import isclose
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,7 +11,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import JointSymptomRiskModel, PatientParameters
+from gbdt.model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
 from gbdt.recommender import GBDTRecommender
 from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
@@ -192,6 +193,118 @@ class ModelExtensionTest(unittest.TestCase):
             trained.parameters.psi["bloating"]["anxiety"],
             model.parameters.psi["bloating"]["anxiety"],
         )
+
+    def test_population_initialization_uses_transition_targets_not_synthetic_baselines(self) -> None:
+        kg = MechanisticKnowledgeGraph(
+            compound_to_family={
+                "lactose": {"fodmap": 1.0},
+                "epa": {"omega3": 1.0},
+            },
+            family_to_pathway={
+                "fodmap": {"osmotic_load": 1.0},
+                "omega3": {"anti_inflammatory": 1.0},
+            },
+        )
+        trajectories = [
+            PatientTrajectory(
+                patient_id="p1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("b1", "baseline1", {"lactose": 0.1}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("t1", "target1", {"lactose": 2.0}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="p2",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("b2", "baseline2", {"epa": 0.1}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("t2", "target2", {"epa": 2.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+        ]
+
+        params = PatientParameters.from_population(trajectories, kg)
+
+        self.assertTrue(isclose(params.intercept_gi["bloating"], 0.0, abs_tol=1e-6))
+        self.assertTrue(isclose(params.intercept_mh["anxiety"], 0.0, abs_tol=1e-6))
+        self.assertEqual(params.gi_class_weight["bloating"], 1.0)
+        self.assertEqual(params.mh_class_weight["anxiety"], 1.0)
+
+    def test_temporal_history_can_change_prediction(self) -> None:
+        model = self._build_model().fit(
+            self._build_training_trajectories(),
+            epochs=40,
+            learning_rate=0.01,
+            prior_strength=0.01,
+            l1_cross_domain=0.001,
+        )
+        food = FoodItem("meal", "mixed", {"lactose": 1.2, "epa": 0.4})
+        previous = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0})
+        context = ContextFeatures(values={"stress": 0.8})
+        history = [
+            PatientObservation(
+                time_index=1,
+                food=FoodItem("h1", "meal1", {"lactose": 1.0}),
+                symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                context=ContextFeatures(values={"stress": 1.0}),
+            ),
+            PatientObservation(
+                time_index=2,
+                food=FoodItem("h2", "meal2", {"epa": 1.0}),
+                symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                context=ContextFeatures(values={"stress": 0.2}),
+            ),
+        ]
+
+        baseline = model.predict_next_risk(food, previous, context)
+        temporal = model.predict_next_risk(food, previous, context, history=history)
+
+        self.assertNotEqual(baseline.aggregate(), temporal.aggregate())
+
+    def test_population_transitions_use_previous_context(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id="u1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("f1", "meal1", {"lactose": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"stress": 0.2}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("f2", "meal2", {"lactose": 2.0}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(values={"stress": 0.9}),
+                    ),
+                ],
+            )
+        ]
+
+        transitions = _prepare_population_transitions(trajectories)
+
+        self.assertEqual(len(transitions), 1)
+        self.assertEqual(transitions[0][3]["stress"], 0.2)
 
     def test_model_save_and_load_round_trip(self) -> None:
         model = self._build_model()

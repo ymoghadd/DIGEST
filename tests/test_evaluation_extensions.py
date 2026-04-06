@@ -10,16 +10,19 @@ if str(SRC) not in sys.path:
 
 from gbdt.baselines import PopulationLinearBaseline, make_proposal_baselines
 from gbdt.evaluation import (
+    _auc,
+    _patient_level_scores,
     benchmark_significance,
     bootstrap_evaluate_model,
     build_population_model,
     compare_models,
+    evaluate_model,
     evaluate_recommendation_policy_offline,
     paired_wilcoxon_signed_rank,
     run_ablation_suite,
 )
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
 
 
 def _trajectories() -> list[PatientTrajectory]:
@@ -92,6 +95,62 @@ def _knowledge_graph() -> MechanisticKnowledgeGraph:
 
 
 class EvaluationExtensionsTest(unittest.TestCase):
+    def test_evaluate_model_uses_pooled_auc_across_patients(self) -> None:
+        class StubModel:
+            def predict_next_risk(self, food, previous_symptoms, context):
+                del previous_symptoms, context
+                if food.food_id == "u1-target":
+                    return RiskVector(gi={"s1": 0.9, "s2": 0.8}, mh={"m1": 0.9, "m2": 0.8})
+                return RiskVector(gi={"s1": 0.7, "s2": 0.6}, mh={"m1": 0.7, "m2": 0.6})
+
+        trajectories = [
+            PatientTrajectory(
+                patient_id="u1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("u1-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"s1": 0.0, "s2": 0.0}, mh={"m1": 0.0, "m2": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("u1-target", "target", {}),
+                        symptoms=SymptomState(gi={"s1": 1.0, "s2": 0.0}, mh={"m1": 1.0, "m2": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="u2",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("u2-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"s1": 0.0, "s2": 0.0}, mh={"m1": 0.0, "m2": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("u2-target", "target", {}),
+                        symptoms=SymptomState(gi={"s1": 1.0, "s2": 0.0}, mh={"m1": 1.0, "m2": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+        ]
+
+        summary = evaluate_model(trajectories, StubModel(), adapt_patients=False)
+        patient_gi_auc = sum(
+            _patient_level_scores(trajectory, StubModel(), adapt_patients=False)["gi_auc"] for trajectory in trajectories
+        ) / len(trajectories)
+        pooled_auc = _auc([0.9, 0.8, 0.7, 0.6], [1.0, 0.0, 1.0, 0.0])
+
+        self.assertEqual(patient_gi_auc, 1.0)
+        self.assertEqual(pooled_auc, 0.75)
+        self.assertEqual(summary.gi_auc, pooled_auc)
+        self.assertEqual(summary.mh_auc, pooled_auc)
+
     def test_bootstrap_returns_confidence_intervals(self) -> None:
         trajectories = _trajectories()
         model = build_population_model(trajectories, _knowledge_graph(), epochs=40)
@@ -122,6 +181,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         self.assertIn("proposed", compared)
         self.assertIn("lr_fg", compared)
+        self.assertIn("gbt_tabular", baselines)
 
     def test_doubly_robust_off_policy_evaluation_returns_valid_summary(self) -> None:
         trajectories = _trajectories()
