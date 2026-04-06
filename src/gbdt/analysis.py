@@ -19,7 +19,13 @@ from .data_sources import (
     load_foodb_food_items,
     load_nhanes_population_dataset,
 )
-from .evaluation import OffPolicyEvaluationSummary, evaluate_model, evaluate_recommendation_policy_offline
+from .evaluation import (
+    OffPolicyEvaluationSummary,
+    RecommendationOutcomeSummary,
+    evaluate_model,
+    evaluate_recommendation_outcomes,
+    evaluate_recommendation_policy_offline,
+)
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
@@ -65,6 +71,8 @@ class AnalysisArtifacts:
     split: DatasetSplit
     curve: TrainingCurve
     evaluation: dict[str, EvaluationSummary]
+    recommendation_outcome_evaluation: RecommendationOutcomeSummary
+    sensitivity_analysis: list[dict[str, float | int]]
     off_policy_evaluation: OffPolicyEvaluationSummary
     best_model_path: Path
     recommendation_report: Path
@@ -123,6 +131,7 @@ def train_with_curves(
     validation: list[PatientTrajectory],
     test: list[PatientTrajectory],
     knowledge_graph: MechanisticKnowledgeGraph,
+    food_library: list[FoodItem] | None = None,
     *,
     epochs: int = 40,
     learning_rate: float = 0.005,
@@ -185,8 +194,12 @@ def train_with_curves(
             stopped_early = True
             break
 
+    best_model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=best_parameters).fit_treatment_assignment(
+        train,
+        candidate_foods=food_library,
+    )
     return (
-        JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=best_parameters),
+        best_model,
         TrainingCurve(
             epochs=epochs_axis,
             train_loss=train_loss,
@@ -400,55 +413,95 @@ def run_full_analysis(
     max_patients: int | None = None,
     epochs: int = 40,
     foodb_compound_limit: int = 5000,
+    candidate_food_limit: int = 3000,
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    skip_off_policy: bool = False,
+    skip_report: bool = False,
+    skip_plots: bool = False,
 ) -> AnalysisArtifacts:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
 
+    print("loading NHANES trajectories...")
     trajectories = load_nhanes_population_dataset(nhanes_root, max_patients=max_patients)
     split = split_by_patient(trajectories, train_ratio=0.7, validation_ratio=0.2)
+    print("building knowledge graph...")
     knowledge_graph = MechanisticKnowledgeGraph.from_foodb_compounds(
         foodb_root,
         compound_limit=foodb_compound_limit,
         foodatlas_root=foodatlas_root,
     )
-    food_library = load_foodb_food_items(foodb_root, limit_foods=3000)
+    print("loading candidate food library...")
+    food_library = load_foodb_food_items(foodb_root, limit_foods=candidate_food_limit)
 
+    print("training model...")
     model, curve = train_with_curves(
         split.train,
         split.validation,
         split.test,
         knowledge_graph,
+        food_library=food_library,
         epochs=epochs,
     )
 
+    print("evaluating train/validation/test splits...")
     evaluation = {
         "train": evaluate_model(split.train, model, method_name="train"),
         "validation": evaluate_model(split.validation, model, method_name="validation"),
         "test": evaluate_model(split.test, model, method_name="test"),
     }
-    off_policy_evaluation = evaluate_recommendation_policy_offline(
+    if skip_off_policy:
+        print("skipping offline policy evaluation")
+        off_policy_evaluation = OffPolicyEvaluationSummary(
+            direct_method_cost=0.0,
+            ips_cost=0.0,
+            self_normalized_ips_cost=0.0,
+            doubly_robust_cost=0.0,
+            effective_sample_size=0.0,
+            num_trajectories=0,
+        )
+    else:
+        print("running offline policy evaluation...")
+        off_policy_evaluation = evaluate_recommendation_policy_offline(
+            split.test,
+            model,
+            behavior_trajectories=split.train,
+            food_library=food_library,
+        )
+    print("evaluating followed-vs-ignored recommendation outcomes...")
+    recommendation_outcome_evaluation, sensitivity_analysis = evaluate_recommendation_outcomes(
         split.test,
         model,
-        behavior_trajectories=split.train,
         food_library=food_library,
     )
 
-    plot_paths = [
-        _plot_losses(curve, output),
-        _plot_split_summary(evaluation, output),
-        _plot_test_prediction_distributions(model, split.test, output),
-        _plot_test_burden_scatter(model, split.test, output),
-        _plot_test_ground_truth_prevalence(split.test, output),
-    ]
+    if skip_plots:
+        print("skipping plot generation")
+        plot_paths = []
+    else:
+        print("generating plots...")
+        plot_paths = [
+            _plot_losses(curve, output),
+            _plot_split_summary(evaluation, output),
+            _plot_test_prediction_distributions(model, split.test, output),
+            _plot_test_burden_scatter(model, split.test, output),
+            _plot_test_ground_truth_prevalence(split.test, output),
+        ]
     epoch_loss_log = _write_epoch_loss_log(curve, output)
-    recommendation_report = _build_test_recommendation_report(
-        model,
-        split.test,
-        output,
-        food_library,
-        llm_client=llm_client,
-    )
+    if skip_report:
+        print("skipping recommendation report")
+        recommendation_report = output / "test_recommendations.skipped.json"
+        recommendation_report.write_text("[]\n", encoding="utf-8")
+    else:
+        print("building recommendation report...")
+        recommendation_report = _build_test_recommendation_report(
+            model,
+            split.test,
+            output,
+            food_library,
+            llm_client=llm_client,
+        )
+    print("saving model and summary...")
     best_model_path = model.save(output / "best_model.json")
 
     summary_payload = {
@@ -461,6 +514,8 @@ def run_full_analysis(
         "best_model_path": str(best_model_path),
         "epoch_loss_log": str(epoch_loss_log),
         "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
+        "recommendation_outcome_evaluation": asdict(recommendation_outcome_evaluation),
+        "sensitivity_analysis": [asdict(item) for item in sensitivity_analysis],
         "off_policy_evaluation": asdict(off_policy_evaluation),
         "plots": [str(path) for path in plot_paths],
         "recommendation_report": str(recommendation_report),
@@ -472,6 +527,8 @@ def run_full_analysis(
         split=split,
         curve=curve,
         evaluation=evaluation,
+        recommendation_outcome_evaluation=recommendation_outcome_evaluation,
+        sensitivity_analysis=[asdict(item) for item in sensitivity_analysis],
         off_policy_evaluation=off_policy_evaluation,
         best_model_path=best_model_path,
         recommendation_report=recommendation_report,
@@ -486,7 +543,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-patients", type=int, default=None, help="Optional cap on number of NHANES patients.")
     parser.add_argument("--epochs", type=int, default=40, help="Number of training epochs.")
     parser.add_argument("--foodb-compound-limit", type=int, default=5000, help="Compound rows to scan from FooDB.")
+    parser.add_argument("--candidate-food-limit", type=int, default=3000, help="Candidate food library size for policy evaluation and reporting.")
     parser.add_argument("--use-llm", action="store_true", help="Generate LLM recommendation text when HF_TOKEN is set.")
+    parser.add_argument("--skip-off-policy", action="store_true", help="Skip offline policy evaluation.")
+    parser.add_argument("--skip-report", action="store_true", help="Skip test recommendation report generation.")
+    parser.add_argument("--skip-plots", action="store_true", help="Skip plot generation.")
     args = parser.parse_args(argv)
 
     llm_client = FrozenHuggingFaceRecommendationClient() if args.use_llm else None
@@ -495,7 +556,11 @@ def main(argv: list[str] | None = None) -> int:
         max_patients=args.max_patients,
         epochs=args.epochs,
         foodb_compound_limit=args.foodb_compound_limit,
+        candidate_food_limit=args.candidate_food_limit,
         llm_client=llm_client,
+        skip_off_policy=args.skip_off_policy,
+        skip_report=args.skip_report,
+        skip_plots=args.skip_plots,
     )
     print(f"analysis complete: {artifacts.output_dir}")
     for path in artifacts.plot_paths:

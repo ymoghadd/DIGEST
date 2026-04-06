@@ -575,6 +575,19 @@ def _rows_by_seqn(rows: list[dict[str, float]]) -> dict[int, dict[str, float]]:
     return result
 
 
+def _group_rows_by_seqn(rows: list[dict[str, float]]) -> dict[int, list[dict[str, float]]]:
+    result: dict[int, list[dict[str, float]]] = defaultdict(list)
+    for row in rows:
+        seqn = int(_safe_float(row.get("SEQN"), -1))
+        if seqn >= 0:
+            result[seqn].append(row)
+    return result
+
+
+def _load_optional_xpt_rows(path: Path) -> list[dict[str, float]]:
+    return _load_xpt_as_rows(path) if path.exists() else []
+
+
 def _food_from_totals(prefix: str, row: dict[str, float]) -> FoodItem:
     nutrients = {
         "kcal": _safe_float(row.get(f"{prefix}TKCAL")),
@@ -773,7 +786,93 @@ def _neutral_symptoms(observed: SymptomState) -> SymptomState:
     )
 
 
-def _context(demo: dict[str, float], sleep: dict[str, float], activity: dict[str, float]) -> ContextFeatures:
+def _yes_count(row: dict[str, float], prefix: str) -> float:
+    count = 0.0
+    for key, value in row.items():
+        if not key.startswith(prefix) or key == "SEQN":
+            continue
+        if _safe_float(value, -999.0) == 1.0:
+            count += 1.0
+    return count
+
+
+def _text_from_row(row: dict[str, float], columns: tuple[str, ...]) -> str:
+    return " ".join(str(row.get(column) or "") for column in columns).strip().casefold()
+
+
+def _rx_context(rows: list[dict[str, float]]) -> dict[str, float]:
+    psych_keywords = (
+        "antidepress",
+        "antipsych",
+        "anxiol",
+        "benzodiazep",
+        "mood",
+        "ssri",
+        "snri",
+        "psych",
+    )
+    gi_keywords = (
+        "laxative",
+        "antidiarr",
+        "omepraz",
+        "pantopraz",
+        "lansopraz",
+        "esomepraz",
+        "famotidine",
+        "ranitidine",
+        "gastro",
+        "bowel",
+        "constipat",
+        "diarrhea",
+        "diarrhoea",
+        "ibs",
+        "reflux",
+    )
+    medication_count = float(len(rows))
+    psych_count = 0.0
+    gi_count = 0.0
+    for row in rows:
+        text = _text_from_row(row, ("RXDDRUG", "RXDDRGID", "RXQSEEN"))
+        if any(keyword in text for keyword in psych_keywords):
+            psych_count += 1.0
+        if any(keyword in text for keyword in gi_keywords):
+            gi_count += 1.0
+    return {
+        "medication_count": medication_count,
+        "psych_medication_count": psych_count,
+        "gi_medication_count": gi_count,
+        "any_medication": 1.0 if medication_count > 0.0 else 0.0,
+        "any_psych_medication": 1.0 if psych_count > 0.0 else 0.0,
+        "any_gi_medication": 1.0 if gi_count > 0.0 else 0.0,
+    }
+
+
+def _context(
+    demo: dict[str, float],
+    sleep: dict[str, float],
+    activity: dict[str, float],
+    mcq: dict[str, float] | None = None,
+    diq: dict[str, float] | None = None,
+    alq: dict[str, float] | None = None,
+    smq: dict[str, float] | None = None,
+    rx_rows: list[dict[str, float]] | None = None,
+) -> ContextFeatures:
+    mcq = mcq or {}
+    diq = diq or {}
+    alq = alq or {}
+    smq = smq or {}
+    rx_rows = rx_rows or []
+    diabetes_code = _safe_float(diq.get("DIQ010"), 0.0)
+    current_smoking_code = _safe_float(smq.get("SMQ040"), 0.0)
+    drinks_per_day = _safe_float(alq.get("ALQ130"), 0.0)
+    alcohol_days_per_year = _safe_float(alq.get("ALQ120Q"), 0.0)
+    alcohol_period_unit = _safe_float(alq.get("ALQ120U"), 0.0)
+    normalized_alcohol_frequency = alcohol_days_per_year
+    if alcohol_period_unit == 2.0:
+        normalized_alcohol_frequency *= 4.0
+    elif alcohol_period_unit == 3.0:
+        normalized_alcohol_frequency *= 52.0
+    rx_context = _rx_context(rx_rows)
     return ContextFeatures(
         values={
             "age_years": _safe_float(demo.get("RIDAGEYR")),
@@ -783,6 +882,16 @@ def _context(demo: dict[str, float], sleep: dict[str, float], activity: dict[str
             "moderate_work": 1.0 if _safe_float(activity.get("PAQ620")) == 1.0 else 0.0,
             "walk_bike": 1.0 if _safe_float(activity.get("PAQ635")) == 1.0 else 0.0,
             "activity_days": _safe_float(activity.get("PAQ640")),
+            "chronic_condition_count": _yes_count(mcq, "MCQ"),
+            "any_chronic_condition": 1.0 if _yes_count(mcq, "MCQ") > 0.0 else 0.0,
+            "diabetes_flag": 1.0 if diabetes_code == 1.0 else 0.0,
+            "borderline_diabetes_flag": 1.0 if diabetes_code == 3.0 else 0.0,
+            "alcohol_use_flag": 1.0 if _safe_float(alq.get("ALQ101")) == 1.0 or drinks_per_day > 0.0 else 0.0,
+            "heavy_alcohol_flag": 1.0 if drinks_per_day >= 4.0 else 0.0,
+            "alcohol_days_per_year": normalized_alcohol_frequency,
+            "ever_smoked_flag": 1.0 if _safe_float(smq.get("SMQ020")) == 1.0 else 0.0,
+            "current_smoker_flag": 1.0 if current_smoking_code in (1.0, 2.0) else 0.0,
+            **rx_context,
         }
     )
 
@@ -797,10 +906,15 @@ def load_nhanes_population_dataset(
     demo = _rows_by_seqn(_load_xpt_as_rows(root / "DEMO_F.xpt"))
     sleep = _rows_by_seqn(_load_xpt_as_rows(root / "SLQ_F.xpt"))
     activity = _rows_by_seqn(_load_xpt_as_rows(root / "PAQ_F.xpt"))
+    mcq = _rows_by_seqn(_load_optional_xpt_rows(root / "MCQ_F.xpt"))
+    diq = _rows_by_seqn(_load_optional_xpt_rows(root / "DIQ_F.xpt"))
+    alq = _rows_by_seqn(_load_optional_xpt_rows(root / "ALQ_F.xpt"))
+    smq = _rows_by_seqn(_load_optional_xpt_rows(root / "SMQ_F.xpt"))
+    rx = _group_rows_by_seqn(_load_optional_xpt_rows(root / "RXQ_RX_F.xpt"))
     dr1 = _rows_by_seqn(_load_xpt_as_rows(root / "DR1TOT_F.xpt"))
     dr2 = _rows_by_seqn(_load_xpt_as_rows(root / "DR2TOT_F.xpt"))
-    dr1_iff_rows = _load_xpt_as_rows(root / "DR1IFF_F.xpt") if (root / "DR1IFF_F.xpt").exists() else []
-    dr2_iff_rows = _load_xpt_as_rows(root / "DR2IFF_F.xpt") if (root / "DR2IFF_F.xpt").exists() else []
+    dr1_iff_rows = _load_optional_xpt_rows(root / "DR1IFF_F.xpt")
+    dr2_iff_rows = _load_optional_xpt_rows(root / "DR2IFF_F.xpt")
 
     codebook = _cached_nhanes_food_codebook(str(root))
     foodb_items, foodb_exact, foodb_token_index, foodb_tokens_by_index = _cached_foodb_food_index(str(DEFAULT_FOODB_ROOT.expanduser()))
@@ -820,7 +934,16 @@ def load_nhanes_population_dataset(
     trajectories: list[PatientTrajectory] = []
 
     for seqn in seqns:
-        row_context = _context(demo.get(seqn, {}), sleep.get(seqn, {}), activity.get(seqn, {}))
+        row_context = _context(
+            demo.get(seqn, {}),
+            sleep.get(seqn, {}),
+            activity.get(seqn, {}),
+            mcq.get(seqn, {}),
+            diq.get(seqn, {}),
+            alq.get(seqn, {}),
+            smq.get(seqn, {}),
+            rx.get(seqn, []),
+        )
         target_symptoms = SymptomState(gi=_gi_symptoms(bhq[seqn]), mh=_mh_symptoms(dpq[seqn]))
         baseline_symptoms = _neutral_symptoms(target_symptoms)
         observations = [

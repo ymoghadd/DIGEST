@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -13,6 +14,7 @@ from gbdt.analysis import (
     _build_test_recommendation_report,
     _plot_losses,
     _write_epoch_loss_log,
+    run_full_analysis,
     split_by_patient,
     train_with_curves,
 )
@@ -93,6 +95,42 @@ class AnalysisTest(unittest.TestCase):
             self.assertTrue(loss_log.exists())
             self.assertIn("epoch\ttrain_loss\tvalidation_loss\tis_best_epoch", loss_log.read_text())
             self.assertTrue(report.exists())
+
+    def test_run_full_analysis_can_skip_slow_post_training_steps(self) -> None:
+        trajectories = _trajectories()[:8]
+        split = split_by_patient(trajectories)
+        model, curve = train_with_curves(split.train, split.validation, split.test, _knowledge_graph(), epochs=2)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                patch("gbdt.analysis.load_nhanes_population_dataset", return_value=trajectories),
+                patch("gbdt.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
+                patch(
+                    "gbdt.analysis.load_foodb_food_items",
+                    return_value=[
+                        FoodItem("c1", "candidate1", {"lactose": 1.0}),
+                        FoodItem("c2", "candidate2", {"epa": 1.0}),
+                    ],
+                ),
+                patch("gbdt.analysis.train_with_curves", return_value=(model, curve)),
+            ):
+                artifacts = run_full_analysis(
+                    Path(tmpdir) / "analysis",
+                    max_patients=8,
+                    epochs=2,
+                    foodb_compound_limit=100,
+                    candidate_food_limit=20,
+                    skip_off_policy=True,
+                    skip_report=True,
+                    skip_plots=True,
+                )
+
+            self.assertTrue(artifacts.best_model_path.exists())
+            self.assertTrue(artifacts.epoch_loss_log.exists())
+            self.assertEqual(artifacts.plot_paths, [])
+            self.assertTrue(artifacts.recommendation_report.exists())
+            self.assertEqual(artifacts.recommendation_report.read_text(), "[]\n")
+            self.assertGreaterEqual(artifacts.recommendation_outcome_evaluation.followed_count, 0)
+            self.assertTrue(isinstance(artifacts.sensitivity_analysis, list))
 
 
 if __name__ == "__main__":

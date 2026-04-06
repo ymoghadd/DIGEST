@@ -17,6 +17,7 @@ from gbdt.evaluation import (
     build_population_model,
     compare_models,
     evaluate_model,
+    evaluate_recommendation_outcomes,
     evaluate_recommendation_policy_offline,
     paired_wilcoxon_signed_rank,
     run_ablation_suite,
@@ -95,13 +96,13 @@ def _knowledge_graph() -> MechanisticKnowledgeGraph:
 
 
 class EvaluationExtensionsTest(unittest.TestCase):
-    def test_evaluate_model_uses_pooled_auc_across_patients(self) -> None:
+    def test_evaluate_model_uses_macro_auc_across_symptoms(self) -> None:
         class StubModel:
             def predict_next_risk(self, food, previous_symptoms, context):
                 del previous_symptoms, context
                 if food.food_id == "u1-target":
                     return RiskVector(gi={"s1": 0.9, "s2": 0.8}, mh={"m1": 0.9, "m2": 0.8})
-                return RiskVector(gi={"s1": 0.7, "s2": 0.6}, mh={"m1": 0.7, "m2": 0.6})
+                return RiskVector(gi={"s1": 0.6, "s2": 0.7}, mh={"m1": 0.6, "m2": 0.7})
 
         trajectories = [
             PatientTrajectory(
@@ -133,7 +134,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("u2-target", "target", {}),
-                        symptoms=SymptomState(gi={"s1": 1.0, "s2": 0.0}, mh={"m1": 1.0, "m2": 0.0}),
+                        symptoms=SymptomState(gi={"s1": 0.0, "s2": 1.0}, mh={"m1": 0.0, "m2": 1.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -144,12 +145,14 @@ class EvaluationExtensionsTest(unittest.TestCase):
         patient_gi_auc = sum(
             _patient_level_scores(trajectory, StubModel(), adapt_patients=False)["gi_auc"] for trajectory in trajectories
         ) / len(trajectories)
-        pooled_auc = _auc([0.9, 0.8, 0.7, 0.6], [1.0, 0.0, 1.0, 0.0])
+        pooled_auc = _auc([0.9, 0.8, 0.6, 0.7], [1.0, 0.0, 0.0, 1.0])
+        macro_auc = (_auc([0.9, 0.6], [1.0, 0.0]) + _auc([0.8, 0.7], [0.0, 1.0])) / 2.0
 
         self.assertEqual(patient_gi_auc, 1.0)
         self.assertEqual(pooled_auc, 0.75)
-        self.assertEqual(summary.gi_auc, pooled_auc)
-        self.assertEqual(summary.mh_auc, pooled_auc)
+        self.assertEqual(macro_auc, 0.5)
+        self.assertEqual(summary.gi_auc, macro_auc)
+        self.assertEqual(summary.mh_auc, macro_auc)
 
     def test_bootstrap_returns_confidence_intervals(self) -> None:
         trajectories = _trajectories()
@@ -206,6 +209,27 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertGreaterEqual(summary.ips_cost, 0.0)
         self.assertGreaterEqual(summary.self_normalized_ips_cost, 0.0)
         self.assertGreaterEqual(summary.doubly_robust_cost, 0.0)
+
+    def test_followed_vs_ignored_recommendation_evaluation_returns_summary(self) -> None:
+        trajectories = _trajectories()
+        kg = _knowledge_graph()
+        model = build_population_model(trajectories, kg, epochs=20)
+        food_library = [
+            FoodItem("f2", "milk", {"lactose": 2.0}),
+            FoodItem("f4", "salmon", {"epa": 2.0}),
+            FoodItem("f6", "mixed", {"lactose": 1.0, "epa": 1.0}),
+        ]
+
+        summary, sensitivity = evaluate_recommendation_outcomes(
+            trajectories,
+            model,
+            food_library=food_library,
+        )
+
+        self.assertGreaterEqual(summary.followed_count + summary.ignored_count, 1)
+        self.assertGreaterEqual(summary.mean_follow_propensity, 0.0)
+        self.assertLessEqual(summary.mean_follow_propensity, 1.0)
+        self.assertTrue(sensitivity)
 
     def test_wilcoxon_and_significance_helpers_return_valid_values(self) -> None:
         result = paired_wilcoxon_signed_rank([0.8, 0.7, 0.9], [0.6, 0.4, 0.5])

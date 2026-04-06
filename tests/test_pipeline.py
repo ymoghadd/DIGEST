@@ -70,6 +70,19 @@ class PipelineTest(unittest.TestCase):
                 if trajectory.observations[0].food.metadata.get("source") == "NHANES-DRIFF"
             )
         )
+        expected_context_keys = {
+            "chronic_condition_count",
+            "diabetes_flag",
+            "alcohol_use_flag",
+            "current_smoker_flag",
+            "medication_count",
+        }
+        self.assertTrue(
+            all(
+                expected_context_keys.issubset(trajectory.observations[0].context.values)
+                for trajectory in trajectories
+            )
+        )
 
     def test_population_model_and_evaluation_run(self) -> None:
         trajectories = load_nhanes_population_dataset(DEFAULT_NHANES_ROOT, max_patients=12)

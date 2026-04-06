@@ -17,7 +17,7 @@ from gbdt.causal import (
 )
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
 from gbdt.model import JointSymptomRiskModel, PatientParameters
-from gbdt.schemas import ContextFeatures, FoodItem, SymptomState
+from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
 
 class CausalUtilitiesTest(unittest.TestCase):
@@ -115,6 +115,112 @@ class CausalUtilitiesTest(unittest.TestCase):
         self.assertIn("GI::bloating_t", scm.observed_nodes)
         self.assertIn("MH::anxiety_t", scm.observed_nodes)
         self.assertTrue(any(edge.parent == "GI::bloating_t-1" and edge.child == "MH::anxiety_t" for edge in scm.edges))
+
+    def test_joint_model_exposes_structural_equations_and_exogenous_noise(self) -> None:
+        model = self._build_model()
+
+        equations = model.structural_equations()
+        noise = model.exogenous_noise_variables()
+
+        self.assertTrue(any(equation.node == "F_t" for equation in equations))
+        self.assertTrue(any(equation.node == "GI::bloating_t" for equation in equations))
+        self.assertTrue(any(equation.node == "MH::anxiety_t" for equation in equations))
+        self.assertIn("eps::F_t", noise)
+        self.assertIn("eps::GI::bloating_t", noise)
+        self.assertIn("eps::MH::anxiety_t", noise)
+
+    def test_structural_solver_supports_exogenous_noise_realization(self) -> None:
+        model = self._build_model()
+        food = FoodItem("meal", "milk", {"lactose": 2.0})
+        previous = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0})
+        context = ContextFeatures(values={"stress": 1.0})
+
+        probabilistic = model.solve_structural_equations(food.compounds, previous, context)
+        realized = model.solve_structural_equations(
+            food.compounds,
+            previous,
+            context,
+            exogenous_noise={
+                "eps::GI::bloating_t": 0.99,
+                "eps::MH::anxiety_t": 0.99,
+                "eps::MH::burden_t": 0.99,
+            },
+        )
+
+        self.assertGreaterEqual(probabilistic.gi["bloating"], 0.0)
+        self.assertIn(realized.gi["bloating"], {0.0, 1.0})
+        self.assertIn(realized.mh["anxiety"], {0.0, 1.0})
+
+    def test_abduction_supports_counterfactual_reuse_of_noise(self) -> None:
+        model = self._build_model()
+        previous = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0})
+        observed = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0})
+        context = ContextFeatures(values={"stress": 1.0})
+        risky_food = FoodItem("meal", "milk", {"lactose": 2.0})
+        safer_food = FoodItem("meal2", "salmon", {"epa": 2.0})
+
+        abducted = model.abduce_exogenous_noise(
+            risky_food,
+            observed,
+            previous,
+            context,
+            history=[],
+            candidate_foods=[risky_food, safer_food],
+        )
+        realized_same = model.estimate_do_risk(risky_food, previous, context, abducted_noise=abducted)
+        realized_alt = model.estimate_do_risk(safer_food, previous, context, abducted_noise=abducted)
+
+        self.assertIsNotNone(abducted.food_noise)
+        self.assertEqual(realized_same.gi["bloating"], 1.0)
+        self.assertIn(realized_alt.gi["bloating"], {0.0, 1.0})
+
+    def test_treatment_assignment_model_is_fit_and_serialized(self) -> None:
+        model = self._build_model().fit_treatment_assignment(
+            [
+                PatientTrajectory(
+                    patient_id="u1",
+                    observations=[
+                        PatientObservation(
+                            time_index=1,
+                            food=FoodItem("f1", "milk", {"lactose": 2.0}),
+                            symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                            context=ContextFeatures(values={"stress": 1.0}),
+                        ),
+                        PatientObservation(
+                            time_index=2,
+                            food=FoodItem("f2", "milk", {"lactose": 2.0}),
+                            symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                            context=ContextFeatures(values={"stress": 1.0}),
+                        ),
+                    ],
+                )
+            ],
+            candidate_foods=[
+                FoodItem("f2", "milk", {"lactose": 2.0}),
+                FoodItem("f3", "salmon", {"epa": 2.0}),
+            ],
+        )
+
+        distribution = model.observational_food_distribution(
+            [
+                FoodItem("f2", "milk", {"lactose": 2.0}),
+                FoodItem("f3", "salmon", {"epa": 2.0}),
+            ],
+            SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+            ContextFeatures(values={"stress": 1.0}),
+            history=[
+                PatientObservation(
+                    time_index=1,
+                    food=FoodItem("f1", "milk", {"lactose": 2.0}),
+                    symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                    context=ContextFeatures(values={"stress": 1.0}),
+                )
+            ],
+        )
+
+        self.assertIsNotNone(model.treatment_model)
+        self.assertIn("f2", distribution)
+        self.assertGreater(distribution["f2"], 0.0)
 
 
 if __name__ == "__main__":

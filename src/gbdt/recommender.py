@@ -23,12 +23,7 @@ class GBDTRecommender:
     high_risk_foods: set[str] = field(default_factory=set)
     likely_safe_foods: set[str] = field(default_factory=set)
     preferred_safe_foods: set[str] = field(default_factory=set)
-
-    def _domain_weight(self, previous_symptoms: SymptomState) -> float:
-        gi_burden = sum(previous_symptoms.gi.values()) / max(len(previous_symptoms.gi), 1)
-        mh_burden = sum(previous_symptoms.mh.values()) / max(len(previous_symptoms.mh), 1)
-        adjusted = self.alpha + 0.3 * (gi_burden - mh_burden)
-        return min(0.8, max(0.2, adjusted))
+    rollout_horizon: int = 1
 
     def score_candidate(
         self,
@@ -37,10 +32,16 @@ class GBDTRecommender:
         context: ContextFeatures | None = None,
         history: list[PatientObservation] | None = None,
     ) -> CandidateFoodScore:
-        risk = self.model.predict_next_risk(food, previous_symptoms, context, history=history)
-        gi_total, mh_total = risk.aggregate()
-        gi_weight = self._domain_weight(previous_symptoms)
-        objective = gi_weight * gi_total + (1.0 - gi_weight) * mh_total
+        rollout = self.model.rollout_do_risk(
+            [food] * max(self.rollout_horizon, 1),
+            previous_symptoms,
+            context,
+            history=history,
+        )
+        risk = rollout[0]
+        gi_total = sum(step.aggregate()[0] for step in rollout) / len(rollout)
+        mh_total = sum(step.aggregate()[1] for step in rollout) / len(rollout)
+        objective = self.alpha * gi_total + (1.0 - self.alpha) * mh_total
         family_exposures = self.model.knowledge_graph.family_exposures(food)
         pathway_activations = self.model.knowledge_graph.pathway_activations(food)
         return CandidateFoodScore(
@@ -58,10 +59,20 @@ class GBDTRecommender:
         context: ContextFeatures | None = None,
         history: list[PatientObservation] | None = None,
     ) -> Recommendation:
-        ranked = sorted(
+        ranked_all = sorted(
             (self.score_candidate(food, previous_symptoms, context, history=history) for food in candidate_foods),
             key=lambda score: score.objective,
         )
+        disallowed_families = (
+            self.high_risk_families_gi
+            | self.high_risk_families_mh
+            | self.high_risk_families_cross_domain
+        )
+        ranked = [
+            score
+            for score in ranked_all
+            if not (set(score.family_exposures) & disallowed_families)
+        ] or ranked_all
         for score in ranked:
             self.update_memory(score, previous_symptoms, context, history=history)
         chosen = ranked[0]
