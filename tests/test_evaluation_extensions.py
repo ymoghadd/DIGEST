@@ -1,0 +1,166 @@
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from gbdt.baselines import PopulationLinearBaseline, make_proposal_baselines
+from gbdt.evaluation import (
+    benchmark_significance,
+    bootstrap_evaluate_model,
+    build_population_model,
+    compare_models,
+    evaluate_recommendation_policy_offline,
+    paired_wilcoxon_signed_rank,
+    run_ablation_suite,
+)
+from gbdt.knowledge_graph import MechanisticKnowledgeGraph
+from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+
+
+def _trajectories() -> list[PatientTrajectory]:
+    return [
+        PatientTrajectory(
+            patient_id="u1",
+            observations=[
+                PatientObservation(
+                    time_index=1,
+                    food=FoodItem("f1", "milk", {"lactose": 2.0}),
+                    symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                    context=ContextFeatures(values={"stress": 1.0}),
+                ),
+                PatientObservation(
+                    time_index=2,
+                    food=FoodItem("f2", "milk", {"lactose": 2.0}),
+                    symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                    context=ContextFeatures(values={"stress": 1.0}),
+                ),
+            ],
+        ),
+        PatientTrajectory(
+            patient_id="u2",
+            observations=[
+                PatientObservation(
+                    time_index=1,
+                    food=FoodItem("f3", "salmon", {"epa": 2.0}),
+                    symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                    context=ContextFeatures(values={"stress": 0.0}),
+                ),
+                PatientObservation(
+                    time_index=2,
+                    food=FoodItem("f4", "salmon", {"epa": 2.0}),
+                    symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                    context=ContextFeatures(values={"stress": 0.0}),
+                ),
+            ],
+        ),
+        PatientTrajectory(
+            patient_id="u3",
+            observations=[
+                PatientObservation(
+                    time_index=1,
+                    food=FoodItem("f5", "mixed", {"lactose": 1.5, "epa": 0.5}),
+                    symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                    context=ContextFeatures(values={"stress": 0.6}),
+                ),
+                PatientObservation(
+                    time_index=2,
+                    food=FoodItem("f6", "mixed", {"lactose": 1.0, "epa": 1.0}),
+                    symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                    context=ContextFeatures(values={"stress": 0.3}),
+                ),
+            ],
+        ),
+    ]
+
+
+def _knowledge_graph() -> MechanisticKnowledgeGraph:
+    return MechanisticKnowledgeGraph(
+        compound_to_family={
+            "lactose": {"fodmap": 1.0},
+            "epa": {"omega3": 1.0},
+        },
+        family_to_pathway={
+            "fodmap": {"osmotic_load": 1.0},
+            "omega3": {"anti_inflammatory": 1.0},
+        },
+    )
+
+
+class EvaluationExtensionsTest(unittest.TestCase):
+    def test_bootstrap_returns_confidence_intervals(self) -> None:
+        trajectories = _trajectories()
+        model = build_population_model(trajectories, _knowledge_graph(), epochs=40)
+
+        intervals = bootstrap_evaluate_model(trajectories, model, resamples=40, seed=1)
+
+        self.assertIn("gi_auc", intervals)
+        self.assertLessEqual(intervals["gi_auc"].lower, intervals["gi_auc"].upper)
+
+    def test_run_ablation_suite_returns_expected_variants(self) -> None:
+        trajectories = _trajectories()
+        model = build_population_model(trajectories, _knowledge_graph(), epochs=40)
+
+        summaries = run_ablation_suite(trajectories, model)
+
+        self.assertIn("proposed", summaries)
+        self.assertIn("no_gba_coupling", summaries)
+        self.assertIn("gi_only", summaries)
+        self.assertIn("mh_only", summaries)
+
+    def test_compare_models_handles_baselines(self) -> None:
+        trajectories = _trajectories()
+        kg = _knowledge_graph()
+        proposed = build_population_model(trajectories, kg, epochs=40)
+        baselines = make_proposal_baselines(trajectories, kg)
+
+        compared = compare_models(trajectories, {"proposed": proposed, "lr_fg": baselines["lr_fg"]})
+
+        self.assertIn("proposed", compared)
+        self.assertIn("lr_fg", compared)
+
+    def test_doubly_robust_off_policy_evaluation_returns_valid_summary(self) -> None:
+        trajectories = _trajectories()
+        kg = _knowledge_graph()
+        model = build_population_model(trajectories, kg, epochs=20)
+        food_library = [
+            FoodItem("c1", "milk option", {"lactose": 2.0}),
+            FoodItem("c2", "salmon option", {"epa": 2.0}),
+            FoodItem("c3", "balanced option", {"lactose": 0.5, "epa": 1.0}),
+        ]
+
+        summary = evaluate_recommendation_policy_offline(
+            trajectories,
+            model,
+            behavior_trajectories=trajectories,
+            food_library=food_library,
+        )
+
+        self.assertGreater(summary.num_trajectories, 0)
+        self.assertGreaterEqual(summary.effective_sample_size, 0.0)
+        self.assertGreaterEqual(summary.direct_method_cost, 0.0)
+        self.assertGreaterEqual(summary.ips_cost, 0.0)
+        self.assertGreaterEqual(summary.self_normalized_ips_cost, 0.0)
+        self.assertGreaterEqual(summary.doubly_robust_cost, 0.0)
+
+    def test_wilcoxon_and_significance_helpers_return_valid_values(self) -> None:
+        result = paired_wilcoxon_signed_rank([0.8, 0.7, 0.9], [0.6, 0.4, 0.5])
+        self.assertGreaterEqual(result.p_value, 0.0)
+        self.assertLessEqual(result.p_value, 1.0)
+
+        trajectories = _trajectories()
+        kg = _knowledge_graph()
+        proposed = build_population_model(trajectories, kg, epochs=40)
+        baseline = PopulationLinearBaseline.from_trajectories(trajectories).fit(trajectories, epochs=20)
+
+        comparison = benchmark_significance(trajectories, proposed, baseline, metric="gi_auc")
+        self.assertGreaterEqual(comparison.p_value, 0.0)
+        self.assertLessEqual(comparison.p_value, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

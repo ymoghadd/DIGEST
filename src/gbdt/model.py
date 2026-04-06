@@ -1,0 +1,734 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+import json
+from math import exp, log
+from pathlib import Path
+
+from .knowledge_graph import MechanisticKnowledgeGraph
+from .schemas import ContextFeatures, FoodItem, PatientTrajectory, RiskVector, SymptomState
+
+
+def _sigmoid(value: float) -> float:
+    if value >= 0:
+        return 1.0 / (1.0 + exp(-value))
+    positive = exp(value)
+    return positive / (1.0 + positive)
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def _dot(left: dict[str, float], right: dict[str, float]) -> float:
+    return sum(left[key] * right[key] for key in set(left).intersection(right))
+
+
+def _copy_nested_dict(value: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
+    return {key: dict(inner) for key, inner in value.items()}
+
+
+def _log_loss(label: float, prediction: float) -> float:
+    bounded = min(max(prediction, 1e-9), 1.0 - 1e-9)
+    return -(label * log(bounded) + (1.0 - label) * log(1.0 - bounded))
+
+
+def _logit(probability: float) -> float:
+    bounded = min(max(probability, 1e-6), 1.0 - 1e-6)
+    return log(bounded / (1.0 - bounded))
+
+
+def _stabilize_value(value: float) -> float:
+    if -1.0 <= value <= 1.0:
+        return value
+    return (1.0 if value >= 0 else -1.0) * log(1.0 + abs(value))
+
+
+def _stabilize_dict(values: dict[str, float]) -> dict[str, float]:
+    return {key: _stabilize_value(value) for key, value in values.items()}
+
+
+def _bounded_prior_update(
+    current: float,
+    prior: float,
+    step: float,
+    *,
+    min_value: float = 0.0,
+) -> float:
+    updated = current - step
+    allowed_deviation = max(0.1, 0.5 * abs(prior))
+    lower = max(min_value, prior - allowed_deviation)
+    upper = prior + allowed_deviation
+    if updated < lower:
+        return lower
+    if updated > upper:
+        return upper
+    return updated
+
+
+def _compute_positive_class_weights(
+    trajectories: list[PatientTrajectory],
+    domain: str,
+) -> dict[str, float]:
+    positives: dict[str, float] = {}
+    totals: dict[str, float] = {}
+    for trajectory in trajectories:
+        for observation in trajectory.observations:
+            symptoms = observation.symptoms.gi if domain == "gi" else observation.symptoms.mh
+            for name, value in symptoms.items():
+                totals[name] = totals.get(name, 0.0) + 1.0
+                positives[name] = positives.get(name, 0.0) + value
+    weights: dict[str, float] = {}
+    for name, total in totals.items():
+        positive = positives.get(name, 0.0)
+        negative = max(total - positive, 0.0)
+        if positive <= 0:
+            weights[name] = 1.0
+        else:
+            weights[name] = min(5.0, max(1.0, negative / positive))
+    return weights
+
+
+def _prepare_population_transitions(
+    trajectories: list[PatientTrajectory],
+) -> list[tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, float], dict[str, float]]]:
+    transitions: list[tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, float], dict[str, float]]] = []
+    for trajectory in trajectories:
+        ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+        for previous, current in zip(ordered, ordered[1:], strict=False):
+            transitions.append(
+                (
+                    _stabilize_dict(current.food.compounds),
+                    previous.symptoms.gi,
+                    previous.symptoms.mh,
+                    _stabilize_dict(current.context.values),
+                    {
+                        **{f"gi::{name}": value for name, value in current.symptoms.gi.items()},
+                        **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
+                    },
+                )
+            )
+    return transitions
+
+
+@dataclass(slots=True)
+class PatientParameters:
+    """Patient-specific parameters for the proposal-aligned SCM."""
+
+    gi_symptoms: list[str]
+    mh_symptoms: list[str]
+    compound_family_weights: dict[str, dict[str, float]] = field(default_factory=dict)
+    beta_gi: dict[str, dict[str, float]] = field(default_factory=dict)
+    beta_mh: dict[str, dict[str, float]] = field(default_factory=dict)
+    gamma: dict[str, dict[str, float]] = field(default_factory=dict)
+    lambda_mh: dict[str, dict[str, float]] = field(default_factory=dict)
+    rho: dict[str, dict[str, float]] = field(default_factory=dict)
+    psi: dict[str, dict[str, float]] = field(default_factory=dict)
+    delta_gi: dict[str, dict[str, float]] = field(default_factory=dict)
+    delta_mh: dict[str, dict[str, float]] = field(default_factory=dict)
+    intercept_gi: dict[str, float] = field(default_factory=dict)
+    intercept_mh: dict[str, float] = field(default_factory=dict)
+    gi_class_weight: dict[str, float] = field(default_factory=dict)
+    mh_class_weight: dict[str, float] = field(default_factory=dict)
+
+    def clone(self) -> "PatientParameters":
+        return PatientParameters(
+            gi_symptoms=list(self.gi_symptoms),
+            mh_symptoms=list(self.mh_symptoms),
+            compound_family_weights=_copy_nested_dict(self.compound_family_weights),
+            beta_gi=_copy_nested_dict(self.beta_gi),
+            beta_mh=_copy_nested_dict(self.beta_mh),
+            gamma=_copy_nested_dict(self.gamma),
+            lambda_mh=_copy_nested_dict(self.lambda_mh),
+            rho=_copy_nested_dict(self.rho),
+            psi=_copy_nested_dict(self.psi),
+            delta_gi=_copy_nested_dict(self.delta_gi),
+            delta_mh=_copy_nested_dict(self.delta_mh),
+            intercept_gi=dict(self.intercept_gi),
+            intercept_mh=dict(self.intercept_mh),
+            gi_class_weight=dict(self.gi_class_weight),
+            mh_class_weight=dict(self.mh_class_weight),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "gi_symptoms": self.gi_symptoms,
+            "mh_symptoms": self.mh_symptoms,
+            "compound_family_weights": self.compound_family_weights,
+            "beta_gi": self.beta_gi,
+            "beta_mh": self.beta_mh,
+            "gamma": self.gamma,
+            "lambda_mh": self.lambda_mh,
+            "rho": self.rho,
+            "psi": self.psi,
+            "delta_gi": self.delta_gi,
+            "delta_mh": self.delta_mh,
+            "intercept_gi": self.intercept_gi,
+            "intercept_mh": self.intercept_mh,
+            "gi_class_weight": self.gi_class_weight,
+            "mh_class_weight": self.mh_class_weight,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, object]) -> "PatientParameters":
+        return cls(
+            gi_symptoms=list(payload.get("gi_symptoms", [])),
+            mh_symptoms=list(payload.get("mh_symptoms", [])),
+            compound_family_weights={
+                str(k): dict(v) for k, v in dict(payload.get("compound_family_weights", {})).items()
+            },
+            beta_gi={str(k): dict(v) for k, v in dict(payload.get("beta_gi", {})).items()},
+            beta_mh={str(k): dict(v) for k, v in dict(payload.get("beta_mh", {})).items()},
+            gamma={str(k): dict(v) for k, v in dict(payload.get("gamma", {})).items()},
+            lambda_mh={str(k): dict(v) for k, v in dict(payload.get("lambda_mh", {})).items()},
+            rho={str(k): dict(v) for k, v in dict(payload.get("rho", {})).items()},
+            psi={str(k): dict(v) for k, v in dict(payload.get("psi", {})).items()},
+            delta_gi={str(k): dict(v) for k, v in dict(payload.get("delta_gi", {})).items()},
+            delta_mh={str(k): dict(v) for k, v in dict(payload.get("delta_mh", {})).items()},
+            intercept_gi={str(k): float(v) for k, v in dict(payload.get("intercept_gi", {})).items()},
+            intercept_mh={str(k): float(v) for k, v in dict(payload.get("intercept_mh", {})).items()},
+            gi_class_weight={str(k): float(v) for k, v in dict(payload.get("gi_class_weight", {})).items()},
+            mh_class_weight={str(k): float(v) for k, v in dict(payload.get("mh_class_weight", {})).items()},
+        )
+
+    def l1_shrink_cross_domain(self, amount: float) -> None:
+        if amount <= 0:
+            return
+        for weights in list(self.rho.values()) + list(self.psi.values()):
+            for key, value in list(weights.items()):
+                if value > amount:
+                    weights[key] = value - amount
+                elif value < -amount:
+                    weights[key] = value + amount
+                else:
+                    weights[key] = 0.0
+
+    def family_exposures(
+        self,
+        food: FoodItem,
+        knowledge_graph: MechanisticKnowledgeGraph,
+        remove_families: set[str] | None = None,
+    ) -> dict[str, float]:
+        blocked = remove_families or set()
+        families: dict[str, float] = {}
+        for compound_id, amount in food.compounds.items():
+            weights = self.compound_family_weights.get(compound_id, knowledge_graph.prior_family_weights(compound_id))
+            for family, weight in weights.items():
+                if family in blocked:
+                    continue
+                families[family] = families.get(family, 0.0) + amount * weight
+        return _stabilize_dict(families)
+
+    def family_exposures_from_compounds(
+        self,
+        compounds: dict[str, float],
+        knowledge_graph: MechanisticKnowledgeGraph,
+        remove_families: set[str] | None = None,
+    ) -> dict[str, float]:
+        return self.family_exposures(
+            FoodItem(food_id="intervention", name="intervention", compounds=compounds),
+            knowledge_graph,
+            remove_families=remove_families,
+        )
+
+    def ensure_support(
+        self,
+        trajectories: list[PatientTrajectory],
+        knowledge_graph: MechanisticKnowledgeGraph,
+    ) -> None:
+        compounds = sorted(
+            {
+                compound
+                for trajectory in trajectories
+                for observation in trajectory.observations
+                for compound in observation.food.compounds
+            }
+        )
+        family_names = sorted(
+            {
+                family
+                for compound in compounds
+                for family in knowledge_graph.prior_family_weights(compound)
+            }
+        )
+        context_names = sorted(
+            {
+                name
+                for trajectory in trajectories
+                for observation in trajectory.observations
+                for name in observation.context.values
+            }
+        )
+
+        for compound in compounds:
+            prior = knowledge_graph.prior_family_weights(compound)
+            if not prior:
+                continue
+            self.compound_family_weights.setdefault(compound, {})
+            for family, value in prior.items():
+                self.compound_family_weights[compound].setdefault(family, value)
+
+        for symptom in self.gi_symptoms:
+            self.beta_gi.setdefault(symptom, {})
+            self.gamma.setdefault(symptom, {})
+            self.psi.setdefault(symptom, {})
+            self.delta_gi.setdefault(symptom, {})
+            self.intercept_gi.setdefault(symptom, 0.0)
+            self.gi_class_weight.setdefault(symptom, 1.0)
+            for family in family_names:
+                self.beta_gi[symptom].setdefault(family, 0.0)
+            for previous_symptom in self.gi_symptoms:
+                self.gamma[symptom].setdefault(previous_symptom, 0.0)
+            for previous_symptom in self.mh_symptoms:
+                self.psi[symptom].setdefault(previous_symptom, 0.0)
+            for context_name in context_names:
+                self.delta_gi[symptom].setdefault(context_name, 0.0)
+
+        for symptom in self.mh_symptoms:
+            self.beta_mh.setdefault(symptom, {})
+            self.lambda_mh.setdefault(symptom, {})
+            self.rho.setdefault(symptom, {})
+            self.delta_mh.setdefault(symptom, {})
+            self.intercept_mh.setdefault(symptom, 0.0)
+            self.mh_class_weight.setdefault(symptom, 1.0)
+            for family in family_names:
+                self.beta_mh[symptom].setdefault(family, 0.0)
+            for previous_symptom in self.mh_symptoms:
+                self.lambda_mh[symptom].setdefault(previous_symptom, 0.0)
+            for previous_symptom in self.gi_symptoms:
+                self.rho[symptom].setdefault(previous_symptom, 0.0)
+            for context_name in context_names:
+                self.delta_mh[symptom].setdefault(context_name, 0.0)
+
+    @classmethod
+    def from_population(
+        cls,
+        trajectories: list[PatientTrajectory],
+        knowledge_graph: MechanisticKnowledgeGraph,
+    ) -> "PatientParameters":
+        if not trajectories:
+            raise ValueError("At least one trajectory is required")
+
+        gi_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.gi})
+        mh_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.mh})
+        compound_family_weights = {
+            compound: dict(knowledge_graph.prior_family_weights(compound))
+            for compound in {
+                compound
+                for trajectory in trajectories
+                for observation in trajectory.observations
+                for compound in observation.food.compounds
+            }
+            if knowledge_graph.prior_family_weights(compound)
+        }
+
+        provisional = cls(
+            gi_symptoms=gi_symptoms,
+            mh_symptoms=mh_symptoms,
+            compound_family_weights=compound_family_weights,
+        )
+        provisional.ensure_support(trajectories, knowledge_graph)
+        family_names = sorted(
+            {
+                family
+                for trajectory in trajectories
+                for observation in trajectory.observations
+                for family in provisional.family_exposures(observation.food, knowledge_graph)
+            }
+        )
+
+        gi_values = {
+            symptom: [observation.symptoms.gi.get(symptom, 0.0) for t in trajectories for observation in t.observations]
+            for symptom in gi_symptoms
+        }
+        mh_values = {
+            symptom: [observation.symptoms.mh.get(symptom, 0.0) for t in trajectories for observation in t.observations]
+            for symptom in mh_symptoms
+        }
+        exposures_by_family = {
+            family: [
+                provisional.family_exposures(observation.food, knowledge_graph).get(family, 0.0)
+                for t in trajectories
+                for observation in t.observations
+            ]
+            for family in family_names
+        }
+
+        beta_gi: dict[str, dict[str, float]] = {symptom: {} for symptom in gi_symptoms}
+        beta_mh: dict[str, dict[str, float]] = {symptom: {} for symptom in mh_symptoms}
+        for symptom in gi_symptoms:
+            prevalence = _mean(gi_values[symptom])
+            centered_outcome = [value - prevalence for value in gi_values[symptom]]
+            for family in family_names:
+                exposure_mean = _mean(exposures_by_family[family])
+                centered_exposure = [value - exposure_mean for value in exposures_by_family[family]]
+                beta_gi[symptom][family] = _mean(
+                    [a * b for a, b in zip(centered_exposure, centered_outcome, strict=False)]
+                )
+
+        for symptom in mh_symptoms:
+            prevalence = _mean(mh_values[symptom])
+            centered_outcome = [value - prevalence for value in mh_values[symptom]]
+            for family in family_names:
+                exposure_mean = _mean(exposures_by_family[family])
+                centered_exposure = [value - exposure_mean for value in exposures_by_family[family]]
+                beta_mh[symptom][family] = _mean(
+                    [a * b for a, b in zip(centered_exposure, centered_outcome, strict=False)]
+                )
+
+        parameters = cls(
+            gi_symptoms=gi_symptoms,
+            mh_symptoms=mh_symptoms,
+            compound_family_weights=compound_family_weights,
+            beta_gi=beta_gi,
+            beta_mh=beta_mh,
+            gamma={symptom: {other: (0.4 if symptom == other else 0.05) for other in gi_symptoms} for symptom in gi_symptoms},
+            lambda_mh={symptom: {other: (0.4 if symptom == other else 0.05) for other in mh_symptoms} for symptom in mh_symptoms},
+            rho={mh: {gi: 0.15 for gi in gi_symptoms} for mh in mh_symptoms},
+            psi={gi: {mh: 0.1 for mh in mh_symptoms} for gi in gi_symptoms},
+            intercept_gi={symptom: _logit(_mean(gi_values[symptom])) for symptom in gi_symptoms},
+            intercept_mh={symptom: _logit(_mean(mh_values[symptom])) for symptom in mh_symptoms},
+            gi_class_weight=_compute_positive_class_weights(trajectories, "gi"),
+            mh_class_weight=_compute_positive_class_weights(trajectories, "mh"),
+        )
+        parameters.ensure_support(trajectories, knowledge_graph)
+        return parameters
+
+    @classmethod
+    def fit_population(
+        cls,
+        trajectories: list[PatientTrajectory],
+        knowledge_graph: MechanisticKnowledgeGraph,
+        *,
+        epochs: int = 120,
+        learning_rate: float = 0.01,
+        prior_strength: float = 0.02,
+        l1_cross_domain: float = 0.002,
+    ) -> "PatientParameters":
+        parameters = cls.from_population(trajectories, knowledge_graph)
+        priors = parameters.clone()
+        transitions = _prepare_population_transitions(trajectories)
+        if not transitions:
+            return parameters
+        for _ in range(epochs):
+            parameters.train_epoch(
+                transitions,
+                knowledge_graph,
+                priors,
+                learning_rate=learning_rate,
+                prior_strength=prior_strength,
+                l1_cross_domain=l1_cross_domain,
+            )
+        return parameters
+
+    def train_epoch(
+        self,
+        transitions: list[tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, float], dict[str, float]]],
+        knowledge_graph: MechanisticKnowledgeGraph,
+        priors: "PatientParameters",
+        *,
+        learning_rate: float = 0.01,
+        prior_strength: float = 0.02,
+        l1_cross_domain: float = 0.002,
+    ) -> None:
+        family_domain_support = {
+            family: knowledge_graph.domain_support_from_pathways(
+                knowledge_graph.pathway_activations_from_families({family: 1.0})
+            )
+            for family in {family for weights in self.compound_family_weights.values() for family in weights}
+        }
+        compound_weight_lr = learning_rate * 0.001
+
+        for compounds, previous_gi, previous_mh, context_values, labels in transitions:
+            families = self.family_exposures_from_compounds(compounds, knowledge_graph)
+            pathway_support = _stabilize_dict(
+                knowledge_graph.domain_support_from_pathways(
+                    knowledge_graph.pathway_activations_from_families(families)
+                )
+            )
+
+            for symptom in self.gi_symptoms:
+                linear = self.intercept_gi.get(symptom, 0.0)
+                linear += _dot(self.beta_gi[symptom], families)
+                linear += _dot(self.gamma[symptom], previous_gi)
+                linear += _dot(self.psi[symptom], previous_mh)
+                linear += _dot(self.delta_gi[symptom], context_values)
+                linear += 0.05 * pathway_support.get("gi", 0.0)
+                prediction = _sigmoid(linear)
+                label = labels.get(f"gi::{symptom}", 0.0)
+                class_weight = self.gi_class_weight.get(symptom, 1.0) if label >= 1.0 else 1.0
+                error = (prediction - label) * class_weight
+
+                self.intercept_gi[symptom] -= learning_rate * (
+                    error + prior_strength * (self.intercept_gi[symptom] - priors.intercept_gi[symptom])
+                )
+                for family, value in families.items():
+                    self.beta_gi[symptom][family] -= learning_rate * (
+                        error * value + prior_strength * (self.beta_gi[symptom][family] - priors.beta_gi[symptom][family])
+                    )
+                for name, value in previous_gi.items():
+                    self.gamma[symptom][name] -= learning_rate * (
+                        error * value + prior_strength * (self.gamma[symptom][name] - priors.gamma[symptom][name])
+                    )
+                for name, value in previous_mh.items():
+                    self.psi[symptom][name] -= learning_rate * (
+                        error * value + prior_strength * (self.psi[symptom][name] - priors.psi[symptom][name])
+                    )
+                for name, value in context_values.items():
+                    self.delta_gi[symptom][name] -= learning_rate * (
+                        error * value + prior_strength * (self.delta_gi[symptom][name] - priors.delta_gi[symptom][name])
+                    )
+                for compound, amount in compounds.items():
+                    weights = self.compound_family_weights.get(compound)
+                    if not weights:
+                        continue
+                    prior_weights = priors.compound_family_weights.get(compound, {})
+                    for family, current_weight in list(weights.items()):
+                        prior_weight = prior_weights.get(family, current_weight)
+                        derivative = amount * (
+                            self.beta_gi[symptom].get(family, 0.0) + 0.05 * family_domain_support.get(family, {}).get("gi", 0.0)
+                        )
+                        step = compound_weight_lr * (
+                            error * derivative + prior_strength * (current_weight - prior_weight)
+                        )
+                        weights[family] = _bounded_prior_update(current_weight, prior_weight, step)
+
+            for symptom in self.mh_symptoms:
+                linear = self.intercept_mh.get(symptom, 0.0)
+                linear += _dot(self.beta_mh[symptom], families)
+                linear += _dot(self.lambda_mh[symptom], previous_mh)
+                linear += _dot(self.rho[symptom], previous_gi)
+                linear += _dot(self.delta_mh[symptom], context_values)
+                linear += 0.05 * pathway_support.get("mh", 0.0)
+                prediction = _sigmoid(linear)
+                label = labels.get(f"mh::{symptom}", 0.0)
+                class_weight = self.mh_class_weight.get(symptom, 1.0) if label >= 1.0 else 1.0
+                error = (prediction - label) * class_weight
+
+                self.intercept_mh[symptom] -= learning_rate * (
+                    error + prior_strength * (self.intercept_mh[symptom] - priors.intercept_mh[symptom])
+                )
+                for family, value in families.items():
+                    self.beta_mh[symptom][family] -= learning_rate * (
+                        error * value + prior_strength * (self.beta_mh[symptom][family] - priors.beta_mh[symptom][family])
+                    )
+                for name, value in previous_mh.items():
+                    self.lambda_mh[symptom][name] -= learning_rate * (
+                        error * value + prior_strength * (self.lambda_mh[symptom][name] - priors.lambda_mh[symptom][name])
+                    )
+                for name, value in previous_gi.items():
+                    self.rho[symptom][name] -= learning_rate * (
+                        error * value + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
+                    )
+                for name, value in context_values.items():
+                    self.delta_mh[symptom][name] -= learning_rate * (
+                        error * value + prior_strength * (self.delta_mh[symptom][name] - priors.delta_mh[symptom][name])
+                    )
+                for compound, amount in compounds.items():
+                    weights = self.compound_family_weights.get(compound)
+                    if not weights:
+                        continue
+                    prior_weights = priors.compound_family_weights.get(compound, {})
+                    for family, current_weight in list(weights.items()):
+                        prior_weight = prior_weights.get(family, current_weight)
+                        derivative = amount * (
+                            self.beta_mh[symptom].get(family, 0.0) + 0.05 * family_domain_support.get(family, {}).get("mh", 0.0)
+                        )
+                        step = compound_weight_lr * (
+                            error * derivative + prior_strength * (current_weight - prior_weight)
+                        )
+                        weights[family] = _bounded_prior_update(current_weight, prior_weight, step)
+
+        self.l1_shrink_cross_domain(learning_rate * l1_cross_domain)
+
+
+@dataclass(slots=True)
+class JointSymptomRiskModel:
+    """Proposal-aligned one-step Pearl SCM under sequential ignorability."""
+
+    knowledge_graph: MechanisticKnowledgeGraph
+    parameters: PatientParameters
+
+    def _predict_structural_response(
+        self,
+        compounds: dict[str, float],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+    ) -> RiskVector:
+        context_values = _stabilize_dict(context.values) if context is not None else {}
+        raw_families = self.parameters.family_exposures_from_compounds(
+            _stabilize_dict(compounds),
+            self.knowledge_graph,
+            remove_families=remove_families,
+        )
+        families = _stabilize_dict(raw_families)
+        pathway_support = _stabilize_dict(
+            self.knowledge_graph.domain_support_from_pathways(
+                self.knowledge_graph.pathway_activations_from_families(families)
+            )
+        )
+
+        gi_scores: dict[str, float] = {}
+        mh_scores: dict[str, float] = {}
+        for symptom in self.parameters.gi_symptoms:
+            linear = self.parameters.intercept_gi.get(symptom, 0.0)
+            linear += _dot(self.parameters.beta_gi.get(symptom, {}), families)
+            linear += _dot(self.parameters.gamma.get(symptom, {}), previous_symptoms.gi)
+            linear += _dot(self.parameters.psi.get(symptom, {}), previous_symptoms.mh)
+            linear += _dot(self.parameters.delta_gi.get(symptom, {}), context_values)
+            linear += 0.05 * pathway_support.get("gi", 0.0)
+            gi_scores[symptom] = _sigmoid(linear)
+        for symptom in self.parameters.mh_symptoms:
+            linear = self.parameters.intercept_mh.get(symptom, 0.0)
+            linear += _dot(self.parameters.beta_mh.get(symptom, {}), families)
+            linear += _dot(self.parameters.lambda_mh.get(symptom, {}), previous_symptoms.mh)
+            linear += _dot(self.parameters.rho.get(symptom, {}), previous_symptoms.gi)
+            linear += _dot(self.parameters.delta_mh.get(symptom, {}), context_values)
+            linear += 0.05 * pathway_support.get("mh", 0.0)
+            mh_scores[symptom] = _sigmoid(linear)
+        return RiskVector(gi=gi_scores, mh=mh_scores)
+
+    def predict_next_risk(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+    ) -> RiskVector:
+        return self._predict_structural_response(food.compounds, previous_symptoms, context, remove_families=remove_families)
+
+    def estimate_do_risk(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+    ) -> RiskVector:
+        return self._predict_structural_response(food.compounds, previous_symptoms, context, remove_families=remove_families)
+
+    def estimate_family_contributions(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+    ) -> dict[str, tuple[float, float]]:
+        base = self.estimate_do_risk(food, previous_symptoms, context)
+        base_gi, base_mh = base.aggregate()
+        contributions: dict[str, tuple[float, float]] = {}
+        for family in self.parameters.family_exposures(food, self.knowledge_graph):
+            ablated = self.estimate_do_risk(food, previous_symptoms, context, remove_families={family})
+            alt_gi, alt_mh = ablated.aggregate()
+            contributions[family] = (base_gi - alt_gi, base_mh - alt_mh)
+        return contributions
+
+    def fit(
+        self,
+        trajectories: list[PatientTrajectory],
+        *,
+        epochs: int = 120,
+        learning_rate: float = 0.01,
+        prior_strength: float = 0.02,
+        l1_cross_domain: float = 0.002,
+    ) -> "JointSymptomRiskModel":
+        trained_parameters = PatientParameters.fit_population(
+            trajectories,
+            self.knowledge_graph,
+            epochs=epochs,
+            learning_rate=learning_rate,
+            prior_strength=prior_strength,
+            l1_cross_domain=l1_cross_domain,
+        )
+        return replace(self, parameters=trained_parameters)
+
+    def training_loss(self, trajectories: list[PatientTrajectory]) -> float:
+        losses: list[float] = []
+        for trajectory in trajectories:
+            ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+            for previous, current in zip(ordered, ordered[1:], strict=False):
+                risk = self.estimate_do_risk(current.food, previous.symptoms, current.context)
+                for symptom, label in current.symptoms.gi.items():
+                    losses.append(_log_loss(label, risk.gi.get(symptom, 0.5)))
+                for symptom, label in current.symptoms.mh.items():
+                    losses.append(_log_loss(label, risk.mh.get(symptom, 0.5)))
+        return _mean(losses)
+
+    def save(self, path: str | Path) -> Path:
+        output_path = Path(path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "parameters": self.parameters.to_dict(),
+            "knowledge_graph": {
+                "compound_to_family": self.knowledge_graph.compound_to_family,
+                "compound_aliases": self.knowledge_graph.compound_aliases,
+                "family_to_pathway": self.knowledge_graph.family_to_pathway,
+                "pathway_to_domain": self.knowledge_graph.pathway_to_domain,
+            },
+        }
+        output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return output_path
+
+    @classmethod
+    def load(cls, path: str | Path) -> "JointSymptomRiskModel":
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        kg_payload = payload["knowledge_graph"]
+        knowledge_graph = MechanisticKnowledgeGraph(
+            compound_to_family={str(k): dict(v) for k, v in kg_payload["compound_to_family"].items()},
+            compound_aliases={str(k): tuple(v) for k, v in dict(kg_payload.get("compound_aliases", {})).items()},
+            family_to_pathway={str(k): dict(v) for k, v in kg_payload["family_to_pathway"].items()},
+            pathway_to_domain={str(k): dict(v) for k, v in kg_payload["pathway_to_domain"].items()},
+        )
+        parameters = PatientParameters.from_dict(payload["parameters"])
+        return cls(knowledge_graph=knowledge_graph, parameters=parameters)
+
+    def adapt_to_patient(
+        self,
+        trajectory: PatientTrajectory,
+        learning_rate: float = 0.3,
+    ) -> "JointSymptomRiskModel":
+        adapted = self.parameters.clone()
+        gi_baselines = {
+            symptom: _mean([obs.symptoms.gi.get(symptom, 0.0) for obs in trajectory.observations])
+            for symptom in adapted.gi_symptoms
+        }
+        mh_baselines = {
+            symptom: _mean([obs.symptoms.mh.get(symptom, 0.0) for obs in trajectory.observations])
+            for symptom in adapted.mh_symptoms
+        }
+        for symptom, baseline in gi_baselines.items():
+            adapted.intercept_gi[symptom] = adapted.intercept_gi.get(symptom, 0.0) + learning_rate * (baseline - 0.5)
+        for symptom, baseline in mh_baselines.items():
+            adapted.intercept_mh[symptom] = adapted.intercept_mh.get(symptom, 0.0) + learning_rate * (baseline - 0.5)
+
+        if trajectory.observations:
+            average_context: dict[str, float] = {}
+            counts: dict[str, int] = {}
+            compound_outcome_signal: dict[str, float] = {}
+            compound_counts: dict[str, int] = {}
+            for obs in trajectory.observations:
+                outcome_signal = _mean(list(obs.symptoms.gi.values()) + list(obs.symptoms.mh.values()))
+                for key, value in obs.context.values.items():
+                    average_context[key] = average_context.get(key, 0.0) + value
+                    counts[key] = counts.get(key, 0) + 1
+                for compound in obs.food.compounds:
+                    compound_outcome_signal[compound] = compound_outcome_signal.get(compound, 0.0) + outcome_signal
+                    compound_counts[compound] = compound_counts.get(compound, 0) + 1
+
+            for key, total in average_context.items():
+                mean_value = total / counts[key]
+                for symptom in adapted.gi_symptoms:
+                    adapted.delta_gi.setdefault(symptom, {})
+                    adapted.delta_gi[symptom][key] = adapted.delta_gi[symptom].get(key, 0.0) + 0.01 * mean_value
+                for symptom in adapted.mh_symptoms:
+                    adapted.delta_mh.setdefault(symptom, {})
+                    adapted.delta_mh[symptom][key] = adapted.delta_mh[symptom].get(key, 0.0) + 0.01 * mean_value
+
+            for compound, total_signal in compound_outcome_signal.items():
+                weights = adapted.compound_family_weights.get(compound)
+                if not weights:
+                    continue
+                mean_signal = total_signal / compound_counts[compound]
+                for family in list(weights):
+                    weights[family] = max(0.0, weights[family] + 0.01 * (mean_signal - 0.5))
+
+        return replace(self, parameters=adapted)

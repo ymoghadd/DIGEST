@@ -1,0 +1,616 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import sqrt
+from random import Random
+
+from .model import JointSymptomRiskModel, PatientParameters
+from .recommender import GBDTRecommender
+from .schemas import FoodItem, PatientTrajectory
+
+
+def train_test_split_by_patient(
+    trajectories: list[PatientTrajectory],
+    train_ratio: float = 0.7,
+    validation_ratio: float = 0.1,
+) -> tuple[list[PatientTrajectory], list[PatientTrajectory], list[PatientTrajectory]]:
+    total = len(trajectories)
+    train_end = int(total * train_ratio)
+    validation_end = train_end + int(total * validation_ratio)
+    return (
+        trajectories[:train_end],
+        trajectories[train_end:validation_end],
+        trajectories[validation_end:],
+    )
+
+
+def _brier(predictions: list[float], labels: list[float]) -> float:
+    if not predictions:
+        return 0.0
+    return sum((pred - label) ** 2 for pred, label in zip(predictions, labels, strict=False)) / len(predictions)
+
+
+def _ece(predictions: list[float], labels: list[float], bins: int = 10) -> float:
+    if not predictions:
+        return 0.0
+    total = len(predictions)
+    error = 0.0
+    for bin_index in range(bins):
+        lower = bin_index / bins
+        upper = (bin_index + 1) / bins
+        bucket = [
+            (pred, label)
+            for pred, label in zip(predictions, labels, strict=False)
+            if lower <= pred < upper or (bin_index == bins - 1 and pred == 1.0)
+        ]
+        if not bucket:
+            continue
+        confidence = sum(pred for pred, _ in bucket) / len(bucket)
+        accuracy = sum(label for _, label in bucket) / len(bucket)
+        error += len(bucket) / total * abs(confidence - accuracy)
+    return error
+
+
+def _rankdata(values: list[float]) -> list[float]:
+    indexed = sorted(enumerate(values), key=lambda item: item[1])
+    ranks = [0.0] * len(values)
+    position = 0
+    while position < len(indexed):
+        end = position
+        while end + 1 < len(indexed) and indexed[end + 1][1] == indexed[position][1]:
+            end += 1
+        average_rank = (position + end + 2) / 2.0
+        for idx in range(position, end + 1):
+            ranks[indexed[idx][0]] = average_rank
+        position = end + 1
+    return ranks
+
+
+def _spearman(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right) or len(left) < 2:
+        return 0.0
+    rank_left = _rankdata(left)
+    rank_right = _rankdata(right)
+    mean_left = sum(rank_left) / len(rank_left)
+    mean_right = sum(rank_right) / len(rank_right)
+    cov = sum((a - mean_left) * (b - mean_right) for a, b in zip(rank_left, rank_right, strict=False))
+    var_left = sum((a - mean_left) ** 2 for a in rank_left)
+    var_right = sum((b - mean_right) ** 2 for b in rank_right)
+    if var_left == 0 or var_right == 0:
+        return 0.0
+    return cov / sqrt(var_left * var_right)
+
+
+def _auc(predictions: list[float], labels: list[float]) -> float:
+    positives = [(pred, label) for pred, label in zip(predictions, labels, strict=False) if label == 1.0]
+    negatives = [(pred, label) for pred, label in zip(predictions, labels, strict=False) if label == 0.0]
+    if not positives or not negatives:
+        return 0.5
+    wins = 0.0
+    total = 0.0
+    for pos_pred, _ in positives:
+        for neg_pred, _ in negatives:
+            total += 1.0
+            if pos_pred > neg_pred:
+                wins += 1.0
+            elif pos_pred == neg_pred:
+                wins += 0.5
+    return wins / total if total else 0.5
+
+
+def _average_precision(predictions: list[float], labels: list[float]) -> float:
+    pairs = sorted(zip(predictions, labels, strict=False), key=lambda item: item[0], reverse=True)
+    positives = sum(labels)
+    if positives == 0:
+        return 0.0
+    true_positives = 0.0
+    score = 0.0
+    for index, (_pred, label) in enumerate(pairs, start=1):
+        if label == 1.0:
+            true_positives += 1.0
+            score += true_positives / index
+    return score / positives
+
+
+@dataclass(slots=True, frozen=True)
+class EvaluationSummary:
+    method: str
+    gi_auc: float
+    mh_auc: float
+    gi_pr: float
+    mh_pr: float
+    gi_brier: float
+    mh_brier: float
+    gi_ece: float
+    mh_ece: float
+    coupling_slope: float
+    coupling_spearman: float
+    symptom_reduction_rate: float
+
+
+@dataclass(slots=True, frozen=True)
+class OffPolicyEvaluationSummary:
+    direct_method_cost: float
+    ips_cost: float
+    self_normalized_ips_cost: float
+    doubly_robust_cost: float
+    effective_sample_size: float
+    num_trajectories: int
+
+
+@dataclass(slots=True, frozen=True)
+class ConfidenceInterval:
+    mean: float
+    lower: float
+    upper: float
+
+
+@dataclass(slots=True, frozen=True)
+class PairedTestResult:
+    statistic: float
+    p_value: float
+    n_pairs: int
+
+
+def _family_cosine(food: FoodItem, other: FoodItem, knowledge_graph) -> float:
+    left = knowledge_graph.family_exposures(food)
+    right = knowledge_graph.family_exposures(other)
+    if not left or not right:
+        return 1.0 if food.food_id == other.food_id else 0.0
+    overlap = set(left).intersection(right)
+    if not overlap:
+        return 0.0
+    dot = sum(left[key] * right[key] for key in overlap)
+    left_norm = sqrt(sum(value * value for value in left.values()))
+    right_norm = sqrt(sum(value * value for value in right.values()))
+    return dot / max(left_norm * right_norm, 1e-9)
+
+
+def _candidate_foods_for_context(
+    anchor_food: FoodItem,
+    knowledge_graph,
+    food_library: list[FoodItem],
+    *,
+    limit: int = 12,
+) -> list[FoodItem]:
+    anchor_families = knowledge_graph.family_exposures(anchor_food)
+    if not anchor_families:
+        return food_library[:limit] or [anchor_food]
+    ranked_candidates: list[tuple[float, FoodItem]] = []
+    anchor_norm = sqrt(sum(value * value for value in anchor_families.values()))
+    for food in food_library:
+        candidate_families = knowledge_graph.family_exposures(food)
+        if not candidate_families:
+            continue
+        overlap = set(anchor_families).intersection(candidate_families)
+        if not overlap:
+            continue
+        dot = sum(anchor_families[key] * candidate_families[key] for key in overlap)
+        candidate_norm = sqrt(sum(value * value for value in candidate_families.values()))
+        cosine = dot / max(anchor_norm * candidate_norm, 1e-9)
+        ranked_candidates.append((cosine, food))
+    ranked_candidates.sort(key=lambda item: item[0], reverse=True)
+    unique: dict[str, FoodItem] = {}
+    for _score, food in ranked_candidates:
+        unique.setdefault(food.food_id, food)
+        if len(unique) >= limit:
+            break
+    return list(unique.values()) or food_library[:limit] or [anchor_food]
+
+
+def _softmax_probabilities(logits: dict[str, float], temperature: float = 0.1) -> dict[str, float]:
+    if not logits:
+        return {}
+    scaled = {key: value / max(temperature, 1e-6) for key, value in logits.items()}
+    shift = max(scaled.values())
+    weights = {key: (2.718281828459045 ** (value - shift)) for key, value in scaled.items()}
+    total = sum(weights.values())
+    return {key: value / max(total, 1e-12) for key, value in weights.items()}
+
+
+def _observed_burden(trajectory: PatientTrajectory) -> float | None:
+    if len(trajectory.observations) < 2:
+        return None
+    target = trajectory.observations[1]
+    return sum(target.symptoms.gi.values()) + sum(target.symptoms.mh.values())
+
+
+def _matched_action_id(target_food: FoodItem, candidates: list[FoodItem], knowledge_graph) -> str | None:
+    if not candidates:
+        return None
+    return max(candidates, key=lambda food: _family_cosine(target_food, food, knowledge_graph)).food_id
+
+
+def _behavior_policy_counts(
+    trajectories: list[PatientTrajectory],
+    knowledge_graph,
+    food_library: list[FoodItem],
+    *,
+    candidate_limit: int = 12,
+) -> dict[str, dict[str, float]]:
+    counts: dict[str, dict[str, float]] = {}
+    for trajectory in trajectories:
+        if len(trajectory.observations) < 2:
+            continue
+        previous = trajectory.observations[0]
+        target = trajectory.observations[1]
+        candidates = _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit)
+        action_id = _matched_action_id(target.food, candidates, knowledge_graph)
+        if action_id is None:
+            continue
+        context_key = previous.food.name.casefold()
+        bucket = counts.setdefault(context_key, {})
+        bucket[action_id] = bucket.get(action_id, 0.0) + 1.0
+    return counts
+
+
+def evaluate_recommendation_policy_offline(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    behavior_trajectories: list[PatientTrajectory],
+    food_library: list[FoodItem],
+    candidate_limit: int = 12,
+    behavior_smoothing: float = 0.5,
+    target_temperature: float = 0.1,
+    adapt_patients: bool = True,
+) -> OffPolicyEvaluationSummary:
+    knowledge_graph = model.knowledge_graph
+    behavior_counts = _behavior_policy_counts(
+        behavior_trajectories,
+        knowledge_graph,
+        food_library,
+        candidate_limit=candidate_limit,
+    )
+    dm_terms: list[float] = []
+    ips_weighted_costs: list[float] = []
+    dr_terms: list[float] = []
+    importance_weights: list[float] = []
+
+    for trajectory in trajectories:
+        if len(trajectory.observations) < 2:
+            continue
+        previous = trajectory.observations[0]
+        target = trajectory.observations[1]
+        working_model = model
+        if adapt_patients and hasattr(model, "adapt_to_patient"):
+            working_model = model.adapt_to_patient(
+                PatientTrajectory(patient_id=trajectory.patient_id, observations=[previous])
+            )
+        candidates = _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit)
+        if not candidates:
+            continue
+        logged_action_id = _matched_action_id(target.food, candidates, knowledge_graph)
+        if logged_action_id is None:
+            continue
+
+        recommender = GBDTRecommender(model=working_model)
+        scores = [
+            recommender.score_candidate(food, previous.symptoms, previous.context)
+            for food in candidates
+        ]
+        action_costs = {
+            score.food.food_id: sum(score.risk.aggregate())
+            for score in scores
+        }
+        target_policy = _softmax_probabilities(
+            {score.food.food_id: -score.objective for score in scores},
+            temperature=target_temperature,
+        )
+        q_pi = sum(target_policy.get(action_id, 0.0) * cost for action_id, cost in action_costs.items())
+        logged_cost = action_costs.get(logged_action_id, q_pi)
+
+        context_key = previous.food.name.casefold()
+        behavior_bucket = behavior_counts.get(context_key, {})
+        denominator = sum(behavior_bucket.values()) + behavior_smoothing * len(candidates)
+        behavior_probability = (
+            behavior_bucket.get(logged_action_id, 0.0) + behavior_smoothing
+        ) / max(denominator, 1e-12)
+        target_probability = target_policy.get(logged_action_id, 0.0)
+        weight = target_probability / max(behavior_probability, 1e-12)
+
+        observed_cost = _observed_burden(trajectory)
+        if observed_cost is None:
+            continue
+
+        dm_terms.append(q_pi)
+        ips_weighted_costs.append(weight * observed_cost)
+        dr_terms.append(q_pi + weight * (observed_cost - logged_cost))
+        importance_weights.append(weight)
+
+    if not dm_terms:
+        return OffPolicyEvaluationSummary(
+            direct_method_cost=0.0,
+            ips_cost=0.0,
+            self_normalized_ips_cost=0.0,
+            doubly_robust_cost=0.0,
+            effective_sample_size=0.0,
+            num_trajectories=0,
+        )
+
+    total_weight = sum(importance_weights)
+    total_weight_sq = sum(weight * weight for weight in importance_weights)
+    effective_sample_size = (total_weight * total_weight) / max(total_weight_sq, 1e-12)
+    return OffPolicyEvaluationSummary(
+        direct_method_cost=sum(dm_terms) / len(dm_terms),
+        ips_cost=sum(ips_weighted_costs) / len(ips_weighted_costs),
+        self_normalized_ips_cost=sum(ips_weighted_costs) / max(total_weight, 1e-12),
+        doubly_robust_cost=sum(dr_terms) / len(dr_terms),
+        effective_sample_size=effective_sample_size,
+        num_trajectories=len(dm_terms),
+    )
+
+
+def _patient_level_scores(
+    trajectory: PatientTrajectory,
+    model,
+    *,
+    adapt_patients: bool = True,
+) -> dict[str, float] | None:
+    if len(trajectory.observations) < 2:
+        return None
+    working_model = model
+    if adapt_patients and hasattr(model, "adapt_to_patient"):
+        working_model = model.adapt_to_patient(
+            PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]])
+        )
+    previous = trajectory.observations[0]
+    target = trajectory.observations[1]
+    risk = working_model.predict_next_risk(target.food, previous.symptoms, previous.context)
+    gi_predictions = [risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi]
+    gi_labels = list(target.symptoms.gi.values())
+    mh_predictions = [risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh]
+    mh_labels = list(target.symptoms.mh.values())
+    coupled_predictions = list(risk.mh.values())
+    coupled_observations = list(target.symptoms.mh.values())
+    mean_prediction = sum(coupled_predictions) / len(coupled_predictions) if coupled_predictions else 0.0
+    mean_observation = sum(coupled_observations) / len(coupled_observations) if coupled_observations else 0.0
+    slope_denominator = sum((value - mean_prediction) ** 2 for value in coupled_predictions)
+    slope_numerator = sum(
+        (pred - mean_prediction) * (obs - mean_observation)
+        for pred, obs in zip(coupled_predictions, coupled_observations, strict=False)
+    )
+    return {
+        "gi_auc": _auc(gi_predictions, gi_labels),
+        "mh_auc": _auc(mh_predictions, mh_labels),
+        "gi_pr": _average_precision(gi_predictions, gi_labels),
+        "mh_pr": _average_precision(mh_predictions, mh_labels),
+        "gi_brier": _brier(gi_predictions, gi_labels),
+        "mh_brier": _brier(mh_predictions, mh_labels),
+        "gi_ece": _ece(gi_predictions, gi_labels),
+        "mh_ece": _ece(mh_predictions, mh_labels),
+        "coupling_slope": (slope_numerator / slope_denominator if slope_denominator > 1e-12 else 0.0),
+        "coupling_spearman": _spearman(coupled_predictions, coupled_observations),
+        "symptom_reduction_rate": (
+            sum(previous.symptoms.gi.values()) + sum(previous.symptoms.mh.values())
+            - sum(target.symptoms.gi.values()) - sum(target.symptoms.mh.values())
+        ),
+    }
+
+
+def evaluate_model(
+    trajectories: list[PatientTrajectory],
+    model,
+    method_name: str = "proposed",
+    *,
+    adapt_patients: bool = True,
+) -> EvaluationSummary:
+    patient_scores = [
+        score
+        for score in (_patient_level_scores(trajectory, model, adapt_patients=adapt_patients) for trajectory in trajectories)
+        if score is not None
+    ]
+    if not patient_scores:
+        return EvaluationSummary(
+            method=method_name,
+            gi_auc=0.5,
+            mh_auc=0.5,
+            gi_pr=0.0,
+            mh_pr=0.0,
+            gi_brier=0.0,
+            mh_brier=0.0,
+            gi_ece=0.0,
+            mh_ece=0.0,
+            coupling_slope=0.0,
+            coupling_spearman=0.0,
+            symptom_reduction_rate=0.0,
+        )
+
+    return EvaluationSummary(
+        method=method_name,
+        gi_auc=sum(score["gi_auc"] for score in patient_scores) / len(patient_scores),
+        mh_auc=sum(score["mh_auc"] for score in patient_scores) / len(patient_scores),
+        gi_pr=sum(score["gi_pr"] for score in patient_scores) / len(patient_scores),
+        mh_pr=sum(score["mh_pr"] for score in patient_scores) / len(patient_scores),
+        gi_brier=sum(score["gi_brier"] for score in patient_scores) / len(patient_scores),
+        mh_brier=sum(score["mh_brier"] for score in patient_scores) / len(patient_scores),
+        gi_ece=sum(score["gi_ece"] for score in patient_scores) / len(patient_scores),
+        mh_ece=sum(score["mh_ece"] for score in patient_scores) / len(patient_scores),
+        coupling_slope=sum(score["coupling_slope"] for score in patient_scores) / len(patient_scores),
+        coupling_spearman=sum(score["coupling_spearman"] for score in patient_scores) / len(patient_scores),
+        symptom_reduction_rate=sum(score["symptom_reduction_rate"] for score in patient_scores) / len(patient_scores),
+    )
+
+
+def bootstrap_evaluate_model(
+    trajectories: list[PatientTrajectory],
+    model,
+    method_name: str = "proposed",
+    *,
+    resamples: int = 200,
+    seed: int = 0,
+    adapt_patients: bool = True,
+) -> dict[str, ConfidenceInterval]:
+    rng = Random(seed)
+    summaries: list[EvaluationSummary] = []
+    eligible = [trajectory for trajectory in trajectories if len(trajectory.observations) >= 2]
+    if not eligible:
+        base = evaluate_model(trajectories, model, method_name=method_name, adapt_patients=adapt_patients)
+        return {
+            field: ConfidenceInterval(mean=getattr(base, field), lower=getattr(base, field), upper=getattr(base, field))
+            for field in EvaluationSummary.__dataclass_fields__
+            if field != "method"
+        }
+    for _ in range(resamples):
+        sample = [eligible[rng.randrange(len(eligible))] for _ in range(len(eligible))]
+        summaries.append(evaluate_model(sample, model, method_name=method_name, adapt_patients=adapt_patients))
+
+    intervals: dict[str, ConfidenceInterval] = {}
+    for field_name in EvaluationSummary.__dataclass_fields__:
+        if field_name == "method":
+            continue
+        values = sorted(getattr(summary, field_name) for summary in summaries)
+        lower_index = max(0, int(0.025 * (len(values) - 1)))
+        upper_index = min(len(values) - 1, int(0.975 * (len(values) - 1)))
+        intervals[field_name] = ConfidenceInterval(
+            mean=sum(values) / len(values),
+            lower=values[lower_index],
+            upper=values[upper_index],
+        )
+    return intervals
+
+
+def paired_wilcoxon_signed_rank(left: list[float], right: list[float]) -> PairedTestResult:
+    differences = [a - b for a, b in zip(left, right, strict=False) if a != b]
+    if not differences:
+        return PairedTestResult(statistic=0.0, p_value=1.0, n_pairs=0)
+    ranked = sorted(((abs(value), 1.0 if value > 0 else -1.0) for value in differences), key=lambda item: item[0])
+    positive_rank_sum = 0.0
+    negative_rank_sum = 0.0
+    index = 0
+    while index < len(ranked):
+        end = index
+        while end + 1 < len(ranked) and ranked[end + 1][0] == ranked[index][0]:
+            end += 1
+        average_rank = (index + end + 2) / 2.0
+        for position in range(index, end + 1):
+            if ranked[position][1] > 0:
+                positive_rank_sum += average_rank
+            else:
+                negative_rank_sum += average_rank
+        index = end + 1
+    statistic = min(positive_rank_sum, negative_rank_sum)
+    n = len(differences)
+    mean = n * (n + 1) / 4.0
+    variance = n * (n + 1) * (2 * n + 1) / 24.0
+    z_score = abs((statistic - mean) / sqrt(variance)) if variance else 0.0
+    p_value = min(1.0, 2.0 * (1.0 - 0.5 * (1.0 + _normal_cdf(z_score))))
+    return PairedTestResult(statistic=statistic, p_value=p_value, n_pairs=n)
+
+
+def _normal_cdf(value: float) -> float:
+    return 0.5 * (1.0 + _erf(value / sqrt(2.0)))
+
+
+def _erf(value: float) -> float:
+    sign = 1.0 if value >= 0 else -1.0
+    x = abs(value)
+    a1 = 0.254829592
+    a2 = -0.284496736
+    a3 = 1.421413741
+    a4 = -1.453152027
+    a5 = 1.061405429
+    p = 0.3275911
+    t = 1.0 / (1.0 + p * x)
+    y = 1.0 - (((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t * (2.718281828459045 ** (-(x * x))))
+    return sign * y
+
+
+def compare_models(
+    trajectories: list[PatientTrajectory],
+    models: dict[str, object],
+    *,
+    adapt_patients: bool = True,
+) -> dict[str, EvaluationSummary]:
+    return {
+        name: evaluate_model(trajectories, model, method_name=name, adapt_patients=adapt_patients)
+        for name, model in models.items()
+    }
+
+
+def benchmark_significance(
+    trajectories: list[PatientTrajectory],
+    left_model,
+    right_model,
+    *,
+    metric: str = "gi_auc",
+    adapt_patients: bool = True,
+) -> PairedTestResult:
+    left_scores: list[float] = []
+    right_scores: list[float] = []
+    for trajectory in trajectories:
+        left = _patient_level_scores(trajectory, left_model, adapt_patients=adapt_patients)
+        right = _patient_level_scores(trajectory, right_model, adapt_patients=adapt_patients)
+        if left is None or right is None:
+            continue
+        left_scores.append(left[metric])
+        right_scores.append(right[metric])
+    return paired_wilcoxon_signed_rank(left_scores, right_scores)
+
+
+def ablate_joint_model(
+    model: JointSymptomRiskModel,
+    *,
+    no_gba_coupling: bool = False,
+    no_temporal_dependencies: bool = False,
+    gi_only: bool = False,
+    mh_only: bool = False,
+) -> JointSymptomRiskModel:
+    params = model.parameters.clone()
+    if no_gba_coupling:
+        params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
+        params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+    if no_temporal_dependencies:
+        params.gamma = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.gamma.items()}
+        params.lambda_mh = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.lambda_mh.items()}
+    if gi_only:
+        params.mh_symptoms = []
+        params.beta_mh = {}
+        params.lambda_mh = {}
+        params.rho = {}
+        params.delta_mh = {}
+        params.intercept_mh = {}
+        params.psi = {symptom: {} for symptom in params.gi_symptoms}
+    if mh_only:
+        params.gi_symptoms = []
+        params.beta_gi = {}
+        params.gamma = {}
+        params.psi = {}
+        params.delta_gi = {}
+        params.intercept_gi = {}
+        params.rho = {symptom: {} for symptom in params.mh_symptoms}
+    return JointSymptomRiskModel(knowledge_graph=model.knowledge_graph, parameters=params)
+
+
+def run_ablation_suite(
+    trajectories: list[PatientTrajectory],
+    model: JointSymptomRiskModel,
+) -> dict[str, EvaluationSummary]:
+    variants = {
+        "proposed": model,
+        "no_gba_coupling": ablate_joint_model(model, no_gba_coupling=True),
+        "no_temporal_dependencies": ablate_joint_model(model, no_temporal_dependencies=True),
+        "gi_only": ablate_joint_model(model, gi_only=True),
+        "mh_only": ablate_joint_model(model, mh_only=True),
+    }
+    return compare_models(trajectories, variants)
+
+
+def build_population_model(
+    trajectories: list[PatientTrajectory],
+    knowledge_graph,
+    *,
+    epochs: int = 120,
+    learning_rate: float = 0.01,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.002,
+) -> JointSymptomRiskModel:
+    parameters = PatientParameters.fit_population(
+        trajectories,
+        knowledge_graph,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        prior_strength=prior_strength,
+        l1_cross_domain=l1_cross_domain,
+    )
+    return JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=parameters)

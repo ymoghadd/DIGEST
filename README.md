@@ -1,0 +1,85 @@
+# GBDT
+
+Python implementation of the Gut-Brain Diet Twin (GBDT): a patient-specific,
+mechanism-aware dietary recommendation system that connects foods to compounds,
+compound families, gut-brain pathways, and joint GI / mental health symptom risk.
+
+This implementation now includes:
+
+- explicit domain objects for foods, symptoms, context, and patient histories
+- dataset-backed loaders for FoodAtlas, FooDB, and NHANES using the local data roots
+- a mechanistic knowledge graph abstraction with family and pathway priors
+- a joint symptom risk model with GI/MH coupling, regularized population training, and per-patient adaptation
+- a recommendation engine with counterfactual family attribution and online risk memory
+- substitution suggestions and LLM prompt payload generation for recommendation delivery
+- causal-analysis helpers for explicit intervention estimates and Rosenbaum-style sensitivity analysis
+- a stronger evaluation module with held-out metrics, bootstrap confidence intervals, Wilcoxon-style paired tests, and ablation helpers
+- lightweight proposal-aligned baseline proxies for comparison studies
+- a proposal-aligned dataset catalog centered on FoodAtlas, FooDB, UK Biobank, NHANES, and AI4FoodDB
+
+It still does not implement:
+
+- causal discovery or full do-calculus identifiability checks
+- randomized or truly interventional validation, which is not possible from this repository alone
+- a production LLM client or external serving integration
+- full literature-faithful reproductions of every named external competitor architecture
+- microbiome, bile acid, or food-image infrastructure, which are intentionally framed as future work
+
+## Layout
+
+- `src/gbdt/schemas.py`: core domain data structures
+- `src/gbdt/data_sources.py`: dataset catalog, staging, and local FoodAtlas/FooDB/NHANES loaders
+- `src/gbdt/knowledge_graph.py`: food to family to pathway aggregation and mechanistic priors
+- `src/gbdt/model.py`: joint GI/MH risk model with counterfactual family ablations and adaptation
+- `src/gbdt/causal.py`: intervention wrappers and sensitivity analysis helpers
+- `src/gbdt/baselines.py`: proposal-aligned baseline model proxies
+- `src/gbdt/recommender.py`: recommendation ranking, memory, and explanation layer
+- `src/gbdt/evaluation.py`: train/validation/test splitting, ablations, confidence intervals, and significance utilities
+- `tests/`: initial unit coverage
+
+## Quick Start
+
+```bash
+python -m pip install -e .
+python -m pytest
+```
+
+Example usage:
+
+```python
+from gbdt import (
+    MechanisticKnowledgeGraph,
+    build_population_model,
+    evaluate_model,
+    load_foodb_food_items,
+    load_nhanes_population_dataset,
+)
+
+foods = load_foodb_food_items(limit_foods=50)
+trajectories = load_nhanes_population_dataset(max_patients=100)
+kg = MechanisticKnowledgeGraph.from_foodb_compounds("~/data/foodb_2020_04_07_json")
+model = build_population_model(trajectories, kg)
+summary = evaluate_model(trajectories[:20], model)
+
+print(len(foods), summary)
+```
+
+CLI:
+
+```bash
+gbdt-stage-datasets
+gbdt-stage-datasets --root ~/data --slug foodon --slug ai4fooddb
+```
+
+Direct-download datasets are fetched automatically. Access-restricted datasets are
+given their own subdirectory under `~/data` with a `README.txt` containing the
+retrieval instructions.
+
+## Direction
+
+Useful next steps are:
+
+1. strengthen FoodAtlas/FooDB entity alignment so NHANES meals map into the same chemical namespace
+2. strengthen the current simple optimizer with minibatching, early stopping, and richer priors
+3. replace baseline proxies with external-library reproductions where exact fidelity matters
+4. connect the prompt layer to an actual LLM client and intervention logging workflow

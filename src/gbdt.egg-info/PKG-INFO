@@ -1,0 +1,51 @@
+Metadata-Version: 2.4
+Name: gbdt
+Version: 0.1.0
+Summary: Initial implementation scaffold for the Gut-Brain Diet Twin.
+Author: OpenAI Codex
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+
+# GBDT
+
+Initial Python scaffold for the Gut-Brain Diet Twin (GBDT): a patient-specific,
+mechanism-aware dietary recommendation system that connects foods to compounds,
+compound families, gut-brain pathways, and joint GI / mental health symptom risk.
+
+This first implementation pass focuses on:
+
+- explicit domain objects for foods, symptoms, context, and patient histories
+- a lightweight mechanistic knowledge graph abstraction
+- a minimal joint symptom risk model with GI/MH coupling terms
+- a simple recommendation engine that ranks candidate foods and explains pathway risk
+
+It does not yet implement:
+
+- data ingestion from the external datasets named in the proposal
+- training, meta-learning, or causal discovery
+- full counterfactual estimation with do-calculus
+- LLM-facing prompt orchestration
+
+## Layout
+
+- `src/gbdt/schemas.py`: core domain data structures
+- `src/gbdt/knowledge_graph.py`: food to family to pathway aggregation
+- `src/gbdt/model.py`: minimal joint GI/MH risk model scaffold
+- `src/gbdt/recommender.py`: recommendation ranking and explanation layer
+- `tests/`: initial unit coverage
+
+## Quick Start
+
+```bash
+python -m pip install -e .
+python -m pytest
+```
+
+## Direction
+
+The code is deliberately small and typed. The next useful steps are:
+
+1. add dataset adapters for food composition and diary records
+2. replace fixed parameters with trainable patient and population priors
+3. add longitudinal fitting and online adaptation
+4. expand recommendation explanations into pathway-level substitutions
