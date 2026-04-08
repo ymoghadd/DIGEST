@@ -23,8 +23,10 @@ from gbdt.evaluation import (
     evaluate_recommendation_policy_offline,
     paired_wilcoxon_signed_rank,
     run_ablation_suite,
+    run_proxy_robustness_suite,
 )
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
+from gbdt.model import ModelComponentConfig
 from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
 
 
@@ -241,8 +243,55 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         self.assertIn("proposed", summaries)
         self.assertIn("no_gba_coupling", summaries)
+        self.assertIn("no_pathway_features", summaries)
+        self.assertIn("no_symptom_history", summaries)
+        self.assertIn("no_context_variables", summaries)
+        self.assertIn("no_temporal_proxy", summaries)
+        self.assertIn("no_warmup_or_engineered_coupling", summaries)
         self.assertIn("gi_only", summaries)
         self.assertIn("mh_only", summaries)
+
+    def test_build_population_model_accepts_component_config(self) -> None:
+        trajectories = _trajectories()
+        model = build_population_model(
+            trajectories,
+            _knowledge_graph(),
+            epochs=20,
+            component_config=ModelComponentConfig(
+                use_pathway_features=False,
+                use_symptom_history=False,
+                use_context_variables=False,
+                use_temporal_recurrence=False,
+                use_cross_domain_coupling=False,
+                use_temporal_proxy=False,
+                use_patient_warmup=False,
+            ),
+        )
+
+        self.assertFalse(model.component_config.use_pathway_features)
+        self.assertFalse(model.component_config.use_symptom_history)
+        self.assertFalse(model.component_config.use_context_variables)
+        self.assertFalse(model.component_config.use_temporal_recurrence)
+        self.assertFalse(model.component_config.use_cross_domain_coupling)
+        self.assertFalse(model.component_config.use_temporal_proxy)
+        self.assertFalse(model.component_config.use_patient_warmup)
+
+    def test_run_proxy_robustness_suite_returns_runs_and_aggregate(self) -> None:
+        trajectories = _trajectories() * 3
+        runs, aggregates = run_proxy_robustness_suite(
+            trajectories,
+            _knowledge_graph(),
+            seeds=(0,),
+            split_seeds=(0,),
+            proxy_thresholds=(0.38,),
+            label_variants=("identity",),
+            missingness_settings=((0.0, 0.0),),
+            epochs=10,
+        )
+
+        self.assertEqual(len(runs), 1)
+        self.assertIn("proxy_robustness", aggregates)
+        self.assertGreaterEqual(aggregates["proxy_robustness"].gi_auc_mean, 0.0)
 
     def test_compare_models_handles_baselines(self) -> None:
         trajectories = _trajectories()

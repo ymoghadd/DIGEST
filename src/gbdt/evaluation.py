@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import exp, log, sqrt
 from random import Random
 
 from .causal import SensitivityResult, r_sensitivity_analysis
-from .model import JointSymptomRiskModel, PatientParameters, _transition_context
+from .model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters, _transition_context
 from .recommender import GBDTRecommender
-from .schemas import ContextFeatures, FoodItem, PatientTrajectory, SymptomState
+from .schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
 SHORT_HORIZON_MH_ITEMS = (
     "sleep_disturbance",
@@ -23,15 +23,44 @@ def train_test_split_by_patient(
     trajectories: list[PatientTrajectory],
     train_ratio: float = 0.7,
     validation_ratio: float = 0.1,
+    *,
+    seed: int | None = None,
 ) -> tuple[list[PatientTrajectory], list[PatientTrajectory], list[PatientTrajectory]]:
-    total = len(trajectories)
-    train_end = int(total * train_ratio)
-    validation_end = train_end + int(total * validation_ratio)
-    return (
-        trajectories[:train_end],
-        trajectories[train_end:validation_end],
-        trajectories[validation_end:],
-    )
+    if seed is None:
+        total = len(trajectories)
+        train_end = int(total * train_ratio)
+        validation_end = train_end + int(total * validation_ratio)
+        return (
+            trajectories[:train_end],
+            trajectories[train_end:validation_end],
+            trajectories[validation_end:],
+        )
+
+    def cohort_key(trajectory: PatientTrajectory) -> str:
+        if trajectory.patient_id.startswith("ai4fooddb-temporal::"):
+            return "ai4fooddb_temporal"
+        if trajectory.patient_id.startswith("ai4fooddb::"):
+            return "ai4fooddb"
+        return "nhanes"
+
+    rng = Random(seed)
+    by_cohort: dict[str, list[PatientTrajectory]] = {}
+    for trajectory in trajectories:
+        by_cohort.setdefault(cohort_key(trajectory), []).append(trajectory)
+
+    train: list[PatientTrajectory] = []
+    validation: list[PatientTrajectory] = []
+    test: list[PatientTrajectory] = []
+    for cohort_trajectories in by_cohort.values():
+        shuffled = list(cohort_trajectories)
+        rng.shuffle(shuffled)
+        total = len(shuffled)
+        train_end = int(total * train_ratio)
+        validation_end = train_end + int(total * validation_ratio)
+        train.extend(shuffled[:train_end])
+        validation.extend(shuffled[train_end:validation_end])
+        test.extend(shuffled[validation_end:])
+    return train, validation, test
 
 
 def _brier(predictions: list[float], labels: list[float]) -> float:
@@ -246,6 +275,34 @@ class PairedTestResult:
     statistic: float
     p_value: float
     n_pairs: int
+
+
+@dataclass(slots=True, frozen=True)
+class RobustnessRunSummary:
+    scenario: str
+    seed: int
+    proxy_threshold: float
+    label_variant: str
+    context_dropout_rate: float
+    symptom_noise_rate: float
+    train_size: int
+    validation_size: int
+    test_size: int
+    evaluation: EvaluationSummary
+
+
+@dataclass(slots=True, frozen=True)
+class RobustnessAggregateSummary:
+    scenario: str
+    runs: int
+    gi_auc_mean: float
+    gi_auc_min: float
+    gi_auc_max: float
+    mh_auc_mean: float
+    mh_auc_min: float
+    mh_auc_max: float
+    gi_pr_mean: float
+    mh_pr_mean: float
 
 
 @dataclass(slots=True, frozen=True)
@@ -1138,21 +1195,125 @@ def benchmark_significance(
     return paired_wilcoxon_signed_rank(left_scores, right_scores)
 
 
+def _transform_label(value: float, *, threshold: float, variant: str) -> float:
+    bounded = min(max(value, 0.0), 1.0)
+    if variant == "identity":
+        return bounded
+    if variant == "hard":
+        return 1.0 if bounded >= threshold else 0.0
+    if variant == "margin_soft":
+        if bounded >= threshold + 0.1:
+            return 1.0
+        if bounded <= threshold - 0.1:
+            return 0.0
+        return 0.5
+    if variant == "smooth":
+        scale = max(threshold * (1.0 - threshold), 1e-3)
+        adjusted = 0.5 + (bounded - threshold) / (4.0 * scale)
+        return min(max(adjusted, 0.0), 1.0)
+    raise ValueError(f"Unsupported label variant: {variant}")
+
+
+def _perturb_value(value: float, *, rng: Random, noise_rate: float) -> float:
+    if noise_rate <= 0.0 or rng.random() >= noise_rate:
+        return value
+    if value in (0.0, 1.0):
+        return 1.0 - value
+    jitter = (rng.random() - 0.5) * min(0.5, noise_rate)
+    return min(max(value + jitter, 0.0), 1.0)
+
+
+def _perturb_trajectories(
+    trajectories: list[PatientTrajectory],
+    *,
+    seed: int,
+    proxy_threshold: float,
+    label_variant: str,
+    context_dropout_rate: float = 0.0,
+    symptom_noise_rate: float = 0.0,
+) -> list[PatientTrajectory]:
+    rng = Random(seed)
+    perturbed: list[PatientTrajectory] = []
+    for trajectory in trajectories:
+        observations: list[PatientObservation] = []
+        for observation in trajectory.observations:
+            context_values: dict[str, float] = {}
+            for name, value in observation.context.values.items():
+                if context_dropout_rate > 0.0 and rng.random() < context_dropout_rate:
+                    context_values[name] = 0.0
+                    if not name.endswith("_missing"):
+                        context_values[f"{name}_missing"] = 1.0
+                else:
+                    context_values[name] = value
+            gi = {
+                name: _perturb_value(
+                    _transform_label(value, threshold=proxy_threshold, variant=label_variant),
+                    rng=rng,
+                    noise_rate=symptom_noise_rate,
+                )
+                for name, value in observation.symptoms.gi.items()
+            }
+            mh = {
+                name: _perturb_value(
+                    _transform_label(value, threshold=proxy_threshold, variant=label_variant),
+                    rng=rng,
+                    noise_rate=symptom_noise_rate,
+                )
+                for name, value in observation.symptoms.mh.items()
+            }
+            observations.append(
+                PatientObservation(
+                    time_index=observation.time_index,
+                    food=observation.food,
+                    symptoms=SymptomState(gi=gi, mh=mh),
+                    context=ContextFeatures(values=context_values),
+                )
+            )
+        perturbed.append(PatientTrajectory(patient_id=trajectory.patient_id, observations=observations))
+    return perturbed
+
+
 def ablate_joint_model(
     model: JointSymptomRiskModel,
     *,
     no_gba_coupling: bool = False,
     no_temporal_dependencies: bool = False,
+    no_pathway_features: bool = False,
+    no_symptom_history: bool = False,
+    no_context_variables: bool = False,
+    no_temporal_proxy: bool = False,
+    no_warmup_or_engineered_coupling: bool = False,
     gi_only: bool = False,
     mh_only: bool = False,
 ) -> JointSymptomRiskModel:
     params = model.parameters.clone()
+    config = replace(model.component_config)
     if no_gba_coupling:
         params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
         params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+        params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+        config = replace(config, use_cross_domain_coupling=False)
     if no_temporal_dependencies:
         params.gamma = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.gamma.items()}
         params.lambda_mh = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.lambda_mh.items()}
+        params.lambda_mh_burden = {symptom: 0.0 for symptom in params.lambda_mh_burden}
+        config = replace(config, use_temporal_recurrence=False)
+    if no_pathway_features:
+        params.eta_gi = {symptom: {} for symptom in params.gi_symptoms}
+        params.eta_mh = {symptom: {} for symptom in params.mh_symptoms}
+        params.eta_mh_burden = {}
+        config = replace(config, use_pathway_features=False)
+    if no_symptom_history:
+        config = replace(config, use_symptom_history=False)
+    if no_context_variables:
+        config = replace(config, use_context_variables=False)
+    if no_temporal_proxy:
+        config = replace(config, use_temporal_proxy=False)
+    if no_warmup_or_engineered_coupling:
+        params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
+        params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+        params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+        config = replace(config, use_cross_domain_coupling=False, use_patient_warmup=False)
     if gi_only:
         params.mh_symptoms = []
         params.beta_mh = {}
@@ -1169,7 +1330,12 @@ def ablate_joint_model(
         params.delta_gi = {}
         params.intercept_gi = {}
         params.rho = {symptom: {} for symptom in params.mh_symptoms}
-    return JointSymptomRiskModel(knowledge_graph=model.knowledge_graph, parameters=params)
+    return JointSymptomRiskModel(
+        knowledge_graph=model.knowledge_graph,
+        parameters=params,
+        treatment_model=model.treatment_model,
+        component_config=config,
+    )
 
 
 def run_ablation_suite(
@@ -1180,10 +1346,109 @@ def run_ablation_suite(
         "proposed": model,
         "no_gba_coupling": ablate_joint_model(model, no_gba_coupling=True),
         "no_temporal_dependencies": ablate_joint_model(model, no_temporal_dependencies=True),
+        "no_pathway_features": ablate_joint_model(model, no_pathway_features=True),
+        "no_symptom_history": ablate_joint_model(model, no_symptom_history=True),
+        "no_context_variables": ablate_joint_model(model, no_context_variables=True),
+        "no_temporal_proxy": ablate_joint_model(model, no_temporal_proxy=True),
+        "no_warmup_or_engineered_coupling": ablate_joint_model(model, no_warmup_or_engineered_coupling=True),
         "gi_only": ablate_joint_model(model, gi_only=True),
         "mh_only": ablate_joint_model(model, mh_only=True),
     }
     return compare_models(trajectories, variants)
+
+
+def run_proxy_robustness_suite(
+    trajectories: list[PatientTrajectory],
+    knowledge_graph,
+    food_library: list[FoodItem] | None = None,
+    *,
+    seeds: tuple[int, ...] = (0, 1, 2),
+    split_seeds: tuple[int, ...] = (0, 11, 23),
+    proxy_thresholds: tuple[float, ...] = (0.3, 0.38, 0.5),
+    label_variants: tuple[str, ...] = ("identity", "hard", "margin_soft"),
+    missingness_settings: tuple[tuple[float, float], ...] = ((0.0, 0.0), (0.1, 0.0), (0.0, 0.1), (0.15, 0.1)),
+    epochs: int = 80,
+    learning_rate: float = 0.01,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.002,
+    component_config: ModelComponentConfig | None = None,
+) -> tuple[list[RobustnessRunSummary], dict[str, RobustnessAggregateSummary]]:
+    runs: list[RobustnessRunSummary] = []
+    for split_seed in split_seeds:
+        train, validation, test = train_test_split_by_patient(trajectories, seed=split_seed)
+        del validation
+        if not train or not test:
+            continue
+        for seed in seeds:
+            for threshold in proxy_thresholds:
+                for label_variant in label_variants:
+                    for context_dropout_rate, symptom_noise_rate in missingness_settings:
+                        scenario = (
+                            f"split={split_seed}|seed={seed}|threshold={threshold:.2f}|"
+                            f"labels={label_variant}|dropout={context_dropout_rate:.2f}|noise={symptom_noise_rate:.2f}"
+                        )
+                        train_variant = _perturb_trajectories(
+                            train,
+                            seed=seed,
+                            proxy_threshold=threshold,
+                            label_variant=label_variant,
+                            context_dropout_rate=context_dropout_rate,
+                            symptom_noise_rate=symptom_noise_rate,
+                        )
+                        test_variant = _perturb_trajectories(
+                            test,
+                            seed=seed + 10_000,
+                            proxy_threshold=threshold,
+                            label_variant=label_variant,
+                            context_dropout_rate=context_dropout_rate,
+                            symptom_noise_rate=symptom_noise_rate,
+                        )
+                        model = build_population_model(
+                            train_variant,
+                            knowledge_graph,
+                            food_library=food_library,
+                            epochs=epochs,
+                            learning_rate=learning_rate,
+                            prior_strength=prior_strength,
+                            l1_cross_domain=l1_cross_domain,
+                            component_config=component_config,
+                        )
+                        evaluation = evaluate_model(test_variant, model, method_name=scenario)
+                        runs.append(
+                            RobustnessRunSummary(
+                                scenario=scenario,
+                                seed=seed,
+                                proxy_threshold=threshold,
+                                label_variant=label_variant,
+                                context_dropout_rate=context_dropout_rate,
+                                symptom_noise_rate=symptom_noise_rate,
+                                train_size=len(train_variant),
+                                validation_size=0,
+                                test_size=len(test_variant),
+                                evaluation=evaluation,
+                            )
+                        )
+
+    aggregates: dict[str, RobustnessAggregateSummary] = {}
+    if not runs:
+        return runs, aggregates
+    gi_auc_values = [run.evaluation.gi_auc for run in runs]
+    mh_auc_values = [run.evaluation.mh_auc for run in runs]
+    gi_pr_values = [run.evaluation.gi_pr for run in runs]
+    mh_pr_values = [run.evaluation.mh_pr for run in runs]
+    aggregates["proxy_robustness"] = RobustnessAggregateSummary(
+        scenario="proxy_robustness",
+        runs=len(runs),
+        gi_auc_mean=sum(gi_auc_values) / len(gi_auc_values),
+        gi_auc_min=min(gi_auc_values),
+        gi_auc_max=max(gi_auc_values),
+        mh_auc_mean=sum(mh_auc_values) / len(mh_auc_values),
+        mh_auc_min=min(mh_auc_values),
+        mh_auc_max=max(mh_auc_values),
+        gi_pr_mean=sum(gi_pr_values) / len(gi_pr_values),
+        mh_pr_mean=sum(mh_pr_values) / len(mh_pr_values),
+    )
+    return runs, aggregates
 
 
 def build_population_model(
@@ -1195,6 +1460,7 @@ def build_population_model(
     learning_rate: float = 0.01,
     prior_strength: float = 0.02,
     l1_cross_domain: float = 0.002,
+    component_config: ModelComponentConfig | None = None,
 ) -> JointSymptomRiskModel:
     parameters = PatientParameters.fit_population(
         trajectories,
@@ -1203,8 +1469,13 @@ def build_population_model(
         learning_rate=learning_rate,
         prior_strength=prior_strength,
         l1_cross_domain=l1_cross_domain,
+        component_config=component_config,
     )
-    return JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=parameters).fit_treatment_assignment(
+    return JointSymptomRiskModel(
+        knowledge_graph=knowledge_graph,
+        parameters=parameters,
+        component_config=component_config or ModelComponentConfig(),
+    ).fit_treatment_assignment(
         trajectories,
         candidate_foods=food_library,
     )

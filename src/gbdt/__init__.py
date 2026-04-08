@@ -48,6 +48,8 @@ from .evaluation import (
     EvaluationSummary,
     OffPolicyEvaluationSummary,
     PairedTestResult,
+    RobustnessAggregateSummary,
+    RobustnessRunSummary,
     ablate_joint_model,
     benchmark_significance,
     bootstrap_evaluate_model,
@@ -57,10 +59,11 @@ from .evaluation import (
     evaluate_recommendation_policy_offline,
     paired_wilcoxon_signed_rank,
     run_ablation_suite,
+    run_proxy_robustness_suite,
     train_test_split_by_patient,
 )
 from .knowledge_graph import MechanisticKnowledgeGraph
-from .model import JointSymptomRiskModel, PatientParameters
+from .model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
 from .recommender import GBDTRecommender
 from .schemas import (
     CandidateFoodScore,
@@ -94,6 +97,7 @@ __all__ = [
     "JointSymptomRiskModel",
     "KnowledgeGraphRuleBaseline",
     "MechanisticKnowledgeGraph",
+    "ModelComponentConfig",
     "OffPolicyEvaluationSummary",
     "PairedTestResult",
     "PatientObservation",
@@ -103,6 +107,8 @@ __all__ = [
     "PopulationLinearBaseline",
     "Recommendation",
     "RiskVector",
+    "RobustnessAggregateSummary",
+    "RobustnessRunSummary",
     "SensitivityResult",
     "SymptomState",
     "SymbolicSCM",
@@ -136,6 +142,7 @@ __all__ = [
     "r_sensitivity_analysis",
     "render_download_guide",
     "run_ablation_suite",
+    "run_proxy_robustness_suite",
     "run_full_analysis",
     "split_by_patient",
     "stage_all_datasets",

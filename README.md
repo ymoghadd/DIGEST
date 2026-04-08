@@ -7,7 +7,7 @@ compound families, gut-brain pathways, and joint GI / mental health symptom risk
 This implementation now includes:
 
 - explicit domain objects for foods, symptoms, context, and patient histories
-- dataset-backed loaders for FoodAtlas, FooDB, NHANES, and AI4FoodDB using the local data roots
+- dataset-backed loaders for FoodAtlas, FooDB, NHANES, and AI4FoodDB using the local data roots, including a temporal AI4FoodDB path with FoodNExtDB meal labels
 - a mechanistic knowledge graph abstraction with family and pathway priors
 - a joint symptom risk model with GI/MH coupling, regularized population training, and per-patient adaptation
 - a recommendation engine with counterfactual family attribution and online risk memory
@@ -81,19 +81,32 @@ retrieval instructions.
 `load_augmented_population_dataset()` performs cohort pooling, not patient-level
 record linkage. NHANES and AI4FoodDB are harmonized into the same
 `PatientTrajectory` schema using overlapping demographic, lifestyle, sleep,
-activity, and symptom proxies. AI4FoodDB is represented with proxy diet
-exposures unless you separately integrate DS3 / FoodNExtDB meal labels.
+activity, and symptom fields.
 
-For day-level AI4FoodDB temporal modeling with inferred GI symptom trajectories
-from FoodNExtDB meal logs, sleep, stress, activity, and CGM, use:
+There are two AI4FoodDB loader modes in this repository:
+
+1. `load_ai4fooddb_population_dataset()`: a coarse, non-temporal two-visit
+   loader that represents diet as proxy exposures derived from broad lifestyle
+   and intervention fields. It does not ingest DS3 / FoodNExtDB meal labels.
+2. `load_ai4fooddb_temporal_population_dataset()`: a day-level loader that
+   uses FoodNExtDB meal-image labels for food names, derives GI proxy targets
+   from the available longitudinal streams, and uses observed daily stress as
+   the mental-health label.
+
+To train, validate, and test on temporal AI4FoodDB only, with the built-in
+0.7 / 0.2 / 0.1 patient split and artifact export (`summary.json`,
+`test_recommendations.json`, plots, loss logs, and model checkpoint), use:
 
 ```bash
 python -m gbdt.analysis \
-  --output-dir /home/ubuntu/data/gbdt_augmented/full_temporal_analysis \
-  --include-ai4fooddb \
+  --output-dir /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis \
+  --ai4fooddb-only \
   --temporal-ai4fooddb \
   --epochs 40
 ```
+
+If you want pooled NHANES + temporal AI4FoodDB instead, replace
+`--ai4fooddb-only` with `--include-ai4fooddb`.
 
 ## Direction
 

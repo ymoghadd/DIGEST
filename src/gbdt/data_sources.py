@@ -1255,6 +1255,13 @@ def load_ai4fooddb_population_dataset(
     root_dir: str | Path = DEFAULT_AI4FOODDB_ROOT,
     max_patients: int | None = None,
 ) -> list[PatientTrajectory]:
+    """Load the coarse two-visit AI4FoodDB cohort using proxy diet exposures.
+
+    This path intentionally does not ingest DS3 / FoodNExtDB meal-image labels.
+    Each visit is summarized into a synthetic food exposure built from broad
+    lifestyle and intervention fields such as prescribed kcal, water intake,
+    meal frequency, appetite, and aggregate activity.
+    """
     root = _ensure_ai4fooddb_extracted(root_dir)
     participant_rows = _read_csv_rows(root / "participant_information.csv")
     participants_by_id = _rows_by_participant(participant_rows)
@@ -1680,6 +1687,12 @@ def load_ai4fooddb_temporal_population_dataset(
     max_patients: int | None = None,
     min_observations: int = 3,
 ) -> list[PatientTrajectory]:
+    """Load day-level AI4FoodDB trajectories with FoodNExtDB meal labels.
+
+    Foods come from DS3 / FoodNExtDB meal-image timestamps and labels when
+    present. GI targets remain inferred proxy labels derived from the available
+    longitudinal streams, while the MH target is observed daily stress.
+    """
     root = _ensure_ai4fooddb_extracted(root_dir)
     participant_rows = _read_csv_rows(root / "participant_information.csv")
     participants_by_id = _rows_by_participant(participant_rows)

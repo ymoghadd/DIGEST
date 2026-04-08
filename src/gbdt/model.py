@@ -35,6 +35,42 @@ class AbductionResult:
     food_noise: float | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class ModelComponentConfig:
+    use_pathway_features: bool = True
+    use_symptom_history: bool = True
+    use_context_variables: bool = True
+    use_temporal_recurrence: bool = True
+    use_cross_domain_coupling: bool = True
+    use_temporal_proxy: bool = True
+    use_patient_warmup: bool = True
+
+    def to_dict(self) -> dict[str, bool]:
+        return {
+            "use_pathway_features": self.use_pathway_features,
+            "use_symptom_history": self.use_symptom_history,
+            "use_context_variables": self.use_context_variables,
+            "use_temporal_recurrence": self.use_temporal_recurrence,
+            "use_cross_domain_coupling": self.use_cross_domain_coupling,
+            "use_temporal_proxy": self.use_temporal_proxy,
+            "use_patient_warmup": self.use_patient_warmup,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, object] | None) -> "ModelComponentConfig":
+        if not payload:
+            return cls()
+        return cls(
+            use_pathway_features=bool(payload.get("use_pathway_features", True)),
+            use_symptom_history=bool(payload.get("use_symptom_history", True)),
+            use_context_variables=bool(payload.get("use_context_variables", True)),
+            use_temporal_recurrence=bool(payload.get("use_temporal_recurrence", True)),
+            use_cross_domain_coupling=bool(payload.get("use_cross_domain_coupling", True)),
+            use_temporal_proxy=bool(payload.get("use_temporal_proxy", True)),
+            use_patient_warmup=bool(payload.get("use_patient_warmup", True)),
+        )
+
+
 @dataclass(slots=True)
 class TreatmentAssignmentModel:
     weights: dict[str, float] = field(default_factory=dict)
@@ -471,46 +507,52 @@ def _compose_model_context(
     history: list[PatientObservation],
     pathway_support: dict[str, float],
     history_family_values: dict[str, float] | None = None,
+    *,
+    use_context_variables: bool = True,
+    use_symptom_history: bool = True,
+    use_pathway_features: bool = True,
 ) -> dict[str, float]:
-    history_features = _history_feature_values(history)
-    features = dict(base_context_values)
-    features.update(
-        {
-            "hist_len": history_features["hist_len"],
-            "hist_gi_mean": history_features["hist_gi_mean"],
-            "hist_mh_mean": history_features["hist_mh_mean"],
-            "hist_joint_mean": history_features["hist_joint_mean"],
-            "hist_gi_last": history_features["hist_gi_last"],
-            "hist_mh_last": history_features["hist_mh_last"],
-            "hist_joint_last": history_features["hist_joint_last"],
-            "hist_gi_trend": history_features["hist_gi_trend"],
-            "hist_mh_trend": history_features["hist_mh_trend"],
-            "hist_joint_trend": history_features["hist_joint_trend"],
-            "hist_gi_mean_1": history_features["hist_gi_mean_1"],
-            "hist_gi_mean_3": history_features["hist_gi_mean_3"],
-            "hist_gi_mean_7": history_features["hist_gi_mean_7"],
-            "hist_mh_mean_1": history_features["hist_mh_mean_1"],
-            "hist_mh_mean_3": history_features["hist_mh_mean_3"],
-            "hist_mh_mean_7": history_features["hist_mh_mean_7"],
-            "hist_joint_mean_1": history_features["hist_joint_mean_1"],
-            "hist_joint_mean_3": history_features["hist_joint_mean_3"],
-            "hist_joint_mean_7": history_features["hist_joint_mean_7"],
-            "hist_gi_window_delta_1_3": history_features["hist_gi_window_delta_1_3"],
-            "hist_mh_window_delta_1_3": history_features["hist_mh_window_delta_1_3"],
-            "hist_joint_window_delta_1_3": history_features["hist_joint_window_delta_1_3"],
-            "hist_gi_window_delta_3_7": history_features["hist_gi_window_delta_3_7"],
-            "hist_mh_window_delta_3_7": history_features["hist_mh_window_delta_3_7"],
-            "hist_joint_window_delta_3_7": history_features["hist_joint_window_delta_3_7"],
-            "hist_time_gap_last": history_features["hist_time_gap_last"],
-            "hist_time_gap_mean_3": history_features["hist_time_gap_mean_3"],
-            "hist_time_gap_mean_7": history_features["hist_time_gap_mean_7"],
-        }
-    )
-    features.update(history_family_values or {})
-    pathway_gi = pathway_support.get("gi", 0.0)
-    pathway_mh = pathway_support.get("mh", 0.0)
-    features["pathway_support_gi"] = pathway_gi
-    features["pathway_support_mh"] = pathway_mh
+    history_features = _history_feature_values(history) if use_symptom_history else {}
+    features = dict(base_context_values) if use_context_variables else {}
+    if use_symptom_history:
+        features.update(
+            {
+                "hist_len": history_features["hist_len"],
+                "hist_gi_mean": history_features["hist_gi_mean"],
+                "hist_mh_mean": history_features["hist_mh_mean"],
+                "hist_joint_mean": history_features["hist_joint_mean"],
+                "hist_gi_last": history_features["hist_gi_last"],
+                "hist_mh_last": history_features["hist_mh_last"],
+                "hist_joint_last": history_features["hist_joint_last"],
+                "hist_gi_trend": history_features["hist_gi_trend"],
+                "hist_mh_trend": history_features["hist_mh_trend"],
+                "hist_joint_trend": history_features["hist_joint_trend"],
+                "hist_gi_mean_1": history_features["hist_gi_mean_1"],
+                "hist_gi_mean_3": history_features["hist_gi_mean_3"],
+                "hist_gi_mean_7": history_features["hist_gi_mean_7"],
+                "hist_mh_mean_1": history_features["hist_mh_mean_1"],
+                "hist_mh_mean_3": history_features["hist_mh_mean_3"],
+                "hist_mh_mean_7": history_features["hist_mh_mean_7"],
+                "hist_joint_mean_1": history_features["hist_joint_mean_1"],
+                "hist_joint_mean_3": history_features["hist_joint_mean_3"],
+                "hist_joint_mean_7": history_features["hist_joint_mean_7"],
+                "hist_gi_window_delta_1_3": history_features["hist_gi_window_delta_1_3"],
+                "hist_mh_window_delta_1_3": history_features["hist_mh_window_delta_1_3"],
+                "hist_joint_window_delta_1_3": history_features["hist_joint_window_delta_1_3"],
+                "hist_gi_window_delta_3_7": history_features["hist_gi_window_delta_3_7"],
+                "hist_mh_window_delta_3_7": history_features["hist_mh_window_delta_3_7"],
+                "hist_joint_window_delta_3_7": history_features["hist_joint_window_delta_3_7"],
+                "hist_time_gap_last": history_features["hist_time_gap_last"],
+                "hist_time_gap_mean_3": history_features["hist_time_gap_mean_3"],
+                "hist_time_gap_mean_7": history_features["hist_time_gap_mean_7"],
+            }
+        )
+        features.update(history_family_values or {})
+    if use_pathway_features:
+        pathway_gi = pathway_support.get("gi", 0.0)
+        pathway_mh = pathway_support.get("mh", 0.0)
+        features["pathway_support_gi"] = pathway_gi
+        features["pathway_support_mh"] = pathway_mh
     return _stabilize_dict(features)
 
 
@@ -555,6 +597,8 @@ def _prepare_population_transitions(
 def _prepare_patient_adaptation_transitions(
     trajectory: PatientTrajectory,
     symptom_template: SymptomState,
+    *,
+    use_neutral_warmup: bool = True,
 ) -> list[tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, float], list[PatientObservation], dict[str, float]]]:
     transitions: list[
         tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, float], list[PatientObservation], dict[str, float]]
@@ -562,18 +606,24 @@ def _prepare_patient_adaptation_transitions(
     ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
     if not ordered:
         return transitions
-    neutral_previous = PatientObservation(
-        time_index=0,
-        food=FoodItem(food_id="warmup-start", name="warmup-start", compounds={}),
-        symptoms=SymptomState(
-            gi={name: 0.0 for name in symptom_template.gi},
-            mh={name: 0.0 for name in symptom_template.mh},
-        ),
-        context=ordered[0].context,
-    )
-    history: list[PatientObservation] = [neutral_previous]
-    previous = neutral_previous
-    for current in ordered:
+    if use_neutral_warmup:
+        neutral_previous = PatientObservation(
+            time_index=0,
+            food=FoodItem(food_id="warmup-start", name="warmup-start", compounds={}),
+            symptoms=SymptomState(
+                gi={name: 0.0 for name in symptom_template.gi},
+                mh={name: 0.0 for name in symptom_template.mh},
+            ),
+            context=ordered[0].context,
+        )
+        history: list[PatientObservation] = [neutral_previous]
+        previous = neutral_previous
+        iterable = ordered
+    else:
+        history = [ordered[0]]
+        previous = ordered[0]
+        iterable = ordered[1:]
+    for current in iterable:
         transitions.append(
             (
                 _stabilize_dict(current.food.compounds),
@@ -1068,12 +1118,14 @@ class PatientParameters:
         learning_rate: float = 0.01,
         prior_strength: float = 0.02,
         l1_cross_domain: float = 0.002,
+        component_config: ModelComponentConfig | None = None,
     ) -> "PatientParameters":
         parameters = cls.from_population(trajectories, knowledge_graph)
         priors = parameters.clone()
         transitions = _prepare_population_transitions(trajectories)
         if not transitions:
             return parameters
+        config = component_config or ModelComponentConfig()
         for _ in range(epochs):
             parameters.train_epoch(
                 transitions,
@@ -1082,6 +1134,7 @@ class PatientParameters:
                 learning_rate=learning_rate,
                 prior_strength=prior_strength,
                 l1_cross_domain=l1_cross_domain,
+                component_config=config,
             )
         return parameters
 
@@ -1099,7 +1152,9 @@ class PatientParameters:
         pathway_prior_strength: float = 0.1,
         pathway_lr_scale: float = 0.25,
         compound_weight_lr_scale: float = 1.0,
+        component_config: ModelComponentConfig | None = None,
     ) -> None:
+        config = component_config or ModelComponentConfig()
         family_domain_support = {
             family: knowledge_graph.domain_support_from_pathways(
                 knowledge_graph.pathway_activations_from_families({family: 1.0})
@@ -1115,29 +1170,44 @@ class PatientParameters:
 
         for compounds, previous_gi, previous_mh, base_context_values, history, labels in transitions:
             families = self.family_exposures_from_compounds(compounds, knowledge_graph)
-            pathway_values = _stabilize_dict(knowledge_graph.pathway_activations_from_families(families))
-            pathway_support = _stabilize_dict(
-                knowledge_graph.domain_support_from_pathways(
-                    pathway_values
-                )
+            pathway_values = (
+                _stabilize_dict(knowledge_graph.pathway_activations_from_families(families))
+                if config.use_pathway_features
+                else {}
             )
-            history_family_values = _history_family_feature_values(history, self, knowledge_graph)
+            pathway_support = (
+                _stabilize_dict(knowledge_graph.domain_support_from_pathways(pathway_values))
+                if config.use_pathway_features
+                else {}
+            )
+            history_family_values = (
+                _history_family_feature_values(history, self, knowledge_graph)
+                if config.use_symptom_history
+                else {}
+            )
             context_values = _compose_model_context(
                 base_context_values,
                 history,
                 pathway_support,
                 history_family_values=history_family_values,
+                use_context_variables=config.use_context_variables,
+                use_symptom_history=config.use_symptom_history,
+                use_pathway_features=config.use_pathway_features,
             )
             cohort = _cohort_from_context(context_values)
             gi_label_weight = _label_weight(context_values, "gi")
             mh_label_weight = _label_weight(context_values, "mh")
+            same_domain_gi = previous_gi if config.use_temporal_recurrence else {name: 0.0 for name in previous_gi}
+            same_domain_mh = previous_mh if config.use_temporal_recurrence else {name: 0.0 for name in previous_mh}
+            cross_domain_gi = previous_gi if config.use_cross_domain_coupling else {name: 0.0 for name in previous_gi}
+            cross_domain_mh = previous_mh if config.use_cross_domain_coupling else {name: 0.0 for name in previous_mh}
 
             for symptom in self.gi_symptoms:
                 linear = self.intercept_gi.get(symptom, 0.0)
                 linear += _dot(self.alpha_gi[symptom], compounds)
                 linear += _dot(self.beta_gi[symptom], families)
-                linear += _dot(self.gamma[symptom], previous_gi)
-                linear += _dot(self.psi[symptom], previous_mh)
+                linear += _dot(self.gamma[symptom], same_domain_gi)
+                linear += _dot(self.psi[symptom], cross_domain_mh)
                 linear += _dot(self.delta_gi[symptom], context_values)
                 linear += _dot(self.eta_gi[symptom], pathway_values)
                 linear += self.cohort_head_gi[symptom].get(cohort, 0.0)
@@ -1160,11 +1230,11 @@ class PatientParameters:
                     self.beta_gi[symptom][family] -= learning_rate * (
                         error * value + prior_strength * (self.beta_gi[symptom][family] - priors.beta_gi[symptom][family])
                     )
-                for name, value in previous_gi.items():
+                for name, value in same_domain_gi.items():
                     self.gamma[symptom][name] -= learning_rate * (
                         error * value + prior_strength * (self.gamma[symptom][name] - priors.gamma[symptom][name])
                     )
-                for name, value in previous_mh.items():
+                for name, value in cross_domain_mh.items():
                     self.psi[symptom][name] -= learning_rate * (
                         error * value + prior_strength * (self.psi[symptom][name] - priors.psi[symptom][name])
                     )
@@ -1200,8 +1270,8 @@ class PatientParameters:
                 linear = self.intercept_mh.get(symptom, 0.0)
                 linear += _dot(self.alpha_mh[symptom], compounds)
                 linear += _dot(self.beta_mh[symptom], families)
-                linear += _dot(self.lambda_mh[symptom], previous_mh)
-                linear += _dot(self.rho[symptom], previous_gi)
+                linear += _dot(self.lambda_mh[symptom], same_domain_mh)
+                linear += _dot(self.rho[symptom], cross_domain_gi)
                 linear += _dot(self.delta_mh[symptom], context_values)
                 linear += _dot(self.eta_mh[symptom], pathway_values)
                 linear += self.cohort_head_mh[symptom].get(cohort, 0.0)
@@ -1224,11 +1294,11 @@ class PatientParameters:
                     self.beta_mh[symptom][family] -= learning_rate * (
                         error * value + prior_strength * (self.beta_mh[symptom][family] - priors.beta_mh[symptom][family])
                     )
-                for name, value in previous_mh.items():
+                for name, value in same_domain_mh.items():
                     self.lambda_mh[symptom][name] -= learning_rate * (
                         error * value + prior_strength * (self.lambda_mh[symptom][name] - priors.lambda_mh[symptom][name])
                     )
-                for name, value in previous_gi.items():
+                for name, value in cross_domain_gi.items():
                     self.rho[symptom][name] -= learning_rate * (
                         error * value + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
                     )
@@ -1263,8 +1333,8 @@ class PatientParameters:
             burden_linear = self.intercept_mh_burden
             burden_linear += _dot(self.alpha_mh_burden, compounds)
             burden_linear += _dot(self.beta_mh_burden, families)
-            burden_linear += _dot(self.lambda_mh_burden, previous_mh)
-            burden_linear += _dot(self.rho_mh_burden, previous_gi)
+            burden_linear += _dot(self.lambda_mh_burden, same_domain_mh)
+            burden_linear += _dot(self.rho_mh_burden, cross_domain_gi)
             burden_linear += _dot(self.delta_mh_burden, context_values)
             burden_linear += _dot(self.eta_mh_burden, pathway_values)
             burden_linear += self.cohort_head_mh_burden.get(cohort, 0.0)
@@ -1286,12 +1356,12 @@ class PatientParameters:
                 self.beta_mh_burden[family] -= learning_rate * (
                     burden_error * value + prior_strength * (self.beta_mh_burden[family] - priors.beta_mh_burden[family])
                 )
-            for name, value in previous_mh.items():
+            for name, value in same_domain_mh.items():
                 self.lambda_mh_burden[name] -= learning_rate * (
                     burden_error * value
                     + prior_strength * (self.lambda_mh_burden[name] - priors.lambda_mh_burden[name])
                 )
-            for name, value in previous_gi.items():
+            for name, value in cross_domain_gi.items():
                 self.rho_mh_burden[name] -= learning_rate * (
                     burden_error * value
                     + prior_strength * (self.rho_mh_burden[name] - priors.rho_mh_burden[name])
@@ -1318,6 +1388,7 @@ class JointSymptomRiskModel:
     knowledge_graph: MechanisticKnowledgeGraph
     parameters: PatientParameters
     treatment_model: TreatmentAssignmentModel | None = None
+    component_config: ModelComponentConfig = field(default_factory=ModelComponentConfig)
 
     def treatment_assignment_equation(self) -> StructuralEquation:
         treatment_feature_names = set(self.treatment_model.weights) if self.treatment_model is not None else set()
@@ -1409,26 +1480,65 @@ class JointSymptomRiskModel:
             remove_families=remove_families,
         )
         families = _stabilize_dict(raw_families)
-        pathway_values = _stabilize_dict(self.knowledge_graph.pathway_activations_from_families(families))
-        pathway_support = _stabilize_dict(
-            self.knowledge_graph.domain_support_from_pathways(pathway_values)
+        pathway_values = (
+            _stabilize_dict(self.knowledge_graph.pathway_activations_from_families(families))
+            if self.component_config.use_pathway_features
+            else {}
         )
-        effective_history = history or [
-            PatientObservation(
-                time_index=0,
-                food=FoodItem(food_id="history", name="history", compounds={}),
-                symptoms=previous_symptoms,
-                context=context or ContextFeatures(),
-            )
-        ]
-        history_family_values = _history_family_feature_values(effective_history, self.parameters, self.knowledge_graph)
+        pathway_support = (
+            _stabilize_dict(self.knowledge_graph.domain_support_from_pathways(pathway_values))
+            if self.component_config.use_pathway_features
+            else {}
+        )
+        effective_history = list(history or [])
+        if (
+            self.component_config.use_symptom_history
+            and self.component_config.use_patient_warmup
+            and not effective_history
+        ):
+            effective_history = [
+                PatientObservation(
+                    time_index=0,
+                    food=FoodItem(food_id="history", name="history", compounds={}),
+                    symptoms=previous_symptoms,
+                    context=context or ContextFeatures(),
+                )
+            ]
+        history_family_values = (
+            _history_family_feature_values(effective_history, self.parameters, self.knowledge_graph)
+            if self.component_config.use_symptom_history
+            else {}
+        )
         context_values = _compose_model_context(
             base_context_values,
             effective_history,
             pathway_support,
             history_family_values=history_family_values,
+            use_context_variables=self.component_config.use_context_variables,
+            use_symptom_history=self.component_config.use_symptom_history,
+            use_pathway_features=self.component_config.use_pathway_features,
         )
         cohort = _cohort_from_context(context_values)
+        same_domain_gi = (
+            previous_symptoms.gi
+            if self.component_config.use_temporal_recurrence
+            else {name: 0.0 for name in previous_symptoms.gi}
+        )
+        same_domain_mh = (
+            previous_symptoms.mh
+            if self.component_config.use_temporal_recurrence
+            else {name: 0.0 for name in previous_symptoms.mh}
+        )
+        cross_domain_gi = (
+            previous_symptoms.gi
+            if self.component_config.use_cross_domain_coupling
+            else {name: 0.0 for name in previous_symptoms.gi}
+        )
+        cross_domain_mh = (
+            previous_symptoms.mh
+            if self.component_config.use_cross_domain_coupling
+            else {name: 0.0 for name in previous_symptoms.mh}
+        )
 
         gi_linear: dict[str, float] = {}
         mh_linear: dict[str, float] = {}
@@ -1436,8 +1546,8 @@ class JointSymptomRiskModel:
             linear = self.parameters.intercept_gi.get(symptom, 0.0)
             linear += _dot(self.parameters.alpha_gi.get(symptom, {}), compounds)
             linear += _dot(self.parameters.beta_gi.get(symptom, {}), families)
-            linear += _dot(self.parameters.gamma.get(symptom, {}), previous_symptoms.gi)
-            linear += _dot(self.parameters.psi.get(symptom, {}), previous_symptoms.mh)
+            linear += _dot(self.parameters.gamma.get(symptom, {}), same_domain_gi)
+            linear += _dot(self.parameters.psi.get(symptom, {}), cross_domain_mh)
             linear += _dot(self.parameters.delta_gi.get(symptom, {}), context_values)
             linear += _dot(self.parameters.eta_gi.get(symptom, {}), pathway_values)
             linear += self.parameters.cohort_head_gi.get(symptom, {}).get(cohort, 0.0)
@@ -1446,8 +1556,8 @@ class JointSymptomRiskModel:
             linear = self.parameters.intercept_mh.get(symptom, 0.0)
             linear += _dot(self.parameters.alpha_mh.get(symptom, {}), compounds)
             linear += _dot(self.parameters.beta_mh.get(symptom, {}), families)
-            linear += _dot(self.parameters.lambda_mh.get(symptom, {}), previous_symptoms.mh)
-            linear += _dot(self.parameters.rho.get(symptom, {}), previous_symptoms.gi)
+            linear += _dot(self.parameters.lambda_mh.get(symptom, {}), same_domain_mh)
+            linear += _dot(self.parameters.rho.get(symptom, {}), cross_domain_gi)
             linear += _dot(self.parameters.delta_mh.get(symptom, {}), context_values)
             linear += _dot(self.parameters.eta_mh.get(symptom, {}), pathway_values)
             linear += self.parameters.cohort_head_mh.get(symptom, {}).get(cohort, 0.0)
@@ -1455,8 +1565,8 @@ class JointSymptomRiskModel:
         mh_burden_linear = self.parameters.intercept_mh_burden
         mh_burden_linear += _dot(self.parameters.alpha_mh_burden, compounds)
         mh_burden_linear += _dot(self.parameters.beta_mh_burden, families)
-        mh_burden_linear += _dot(self.parameters.lambda_mh_burden, previous_symptoms.mh)
-        mh_burden_linear += _dot(self.parameters.rho_mh_burden, previous_symptoms.gi)
+        mh_burden_linear += _dot(self.parameters.lambda_mh_burden, same_domain_mh)
+        mh_burden_linear += _dot(self.parameters.rho_mh_burden, cross_domain_gi)
         mh_burden_linear += _dot(self.parameters.delta_mh_burden, context_values)
         mh_burden_linear += _dot(self.parameters.eta_mh_burden, pathway_values)
         mh_burden_linear += self.parameters.cohort_head_mh_burden.get(cohort, 0.0)
@@ -1481,7 +1591,11 @@ class JointSymptomRiskModel:
         gi_prob = {symptom: _sigmoid(value) for symptom, value in gi_linear.items()}
         mh_prob = {symptom: _sigmoid(value) for symptom, value in mh_linear.items()}
         mh_burden_prob = _sigmoid(mh_burden_linear)
-        temporal_proxy_risk = self._temporal_proxy_risk(compounds, previous_symptoms, context)
+        temporal_proxy_risk = (
+            self._temporal_proxy_risk(compounds, previous_symptoms, context)
+            if self.component_config.use_temporal_proxy
+            else None
+        )
         if temporal_proxy_risk is not None:
             for symptom, probability in temporal_proxy_risk.gi.items():
                 gi_prob[symptom] = 0.25 * gi_prob.get(symptom, probability) + 0.75 * probability
@@ -1790,6 +1904,7 @@ class JointSymptomRiskModel:
             learning_rate=learning_rate,
             prior_strength=prior_strength,
             l1_cross_domain=l1_cross_domain,
+            component_config=self.component_config,
         )
         return replace(self, parameters=trained_parameters)
 
@@ -1822,6 +1937,7 @@ class JointSymptomRiskModel:
         payload = {
             "parameters": self.parameters.to_dict(),
             "treatment_model": self.treatment_model.to_dict() if self.treatment_model is not None else None,
+            "component_config": self.component_config.to_dict(),
             "knowledge_graph": {
                 "compound_to_family": self.knowledge_graph.compound_to_family,
                 "compound_aliases": self.knowledge_graph.compound_aliases,
@@ -1849,7 +1965,13 @@ class JointSymptomRiskModel:
             if isinstance(treatment_payload, dict)
             else None
         )
-        return cls(knowledge_graph=knowledge_graph, parameters=parameters, treatment_model=treatment_model)
+        component_config = ModelComponentConfig.from_dict(payload.get("component_config"))
+        return cls(
+            knowledge_graph=knowledge_graph,
+            parameters=parameters,
+            treatment_model=treatment_model,
+            component_config=component_config,
+        )
 
     def adapt_to_patient(
         self,
@@ -1869,6 +1991,7 @@ class JointSymptomRiskModel:
                 gi={symptom: 0.0 for symptom in adapted.gi_symptoms},
                 mh={symptom: 0.0 for symptom in adapted.mh_symptoms},
             ),
+            use_neutral_warmup=self.component_config.use_patient_warmup,
         )
         if transitions:
             for _ in range(epochs):
@@ -1882,5 +2005,6 @@ class JointSymptomRiskModel:
                     pathway_prior_strength=0.5,
                     pathway_lr_scale=0.1,
                     compound_weight_lr_scale=0.0,
+                    component_config=self.component_config,
                 )
         return replace(self, parameters=adapted, treatment_model=self.treatment_model)

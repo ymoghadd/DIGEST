@@ -73,6 +73,24 @@ class TestRecommendationRecord:
     predicted_mh: dict[str, float]
 
 
+def _food_report_label(food: FoodItem) -> str:
+    top_labels = str(food.metadata.get("top_labels") or "").strip()
+    if top_labels:
+        labels = [label.strip() for label in top_labels.split("|") if label.strip()]
+        if labels:
+            return ", ".join(labels)
+    return food.name
+
+
+def _report_explanation_label(explanation: str, *foods: FoodItem) -> str:
+    normalized = explanation
+    for food in foods:
+        label = _food_report_label(food)
+        if label != food.name:
+            normalized = normalized.replace(food.name, label)
+    return normalized
+
+
 @dataclass(slots=True, frozen=True)
 class AnalysisArtifacts:
     output_dir: Path
@@ -556,9 +574,13 @@ def _build_test_recommendation_report(
                 llm_text = f"LLM generation failed: {type(exc).__name__}: {exc}"
         record = TestRecommendationRecord(
             patient_id=trajectory.patient_id,
-            observed_food=target.food.name,
-            recommended_food=recommendation.chosen_food.name,
-            recommended_explanation=recommendation.explanation,
+            observed_food=_food_report_label(target.food),
+            recommended_food=_food_report_label(recommendation.chosen_food),
+            recommended_explanation=_report_explanation_label(
+                recommendation.explanation,
+                target.food,
+                recommendation.chosen_food,
+            ),
             llm_recommendation=llm_text,
             previous_gi=previous.symptoms.gi,
             previous_mh=previous.symptoms.mh,
@@ -601,14 +623,14 @@ def run_full_analysis(
 
     if ai4fooddb_only:
         if temporal_ai4fooddb:
-            print("loading AI4FoodDB temporal trajectories...")
+            print("loading AI4FoodDB temporal trajectories with FoodNExtDB meal labels...")
             trajectories = load_ai4fooddb_temporal_population_dataset(
                 ai4fooddb_root,
                 foodnextdb_root,
                 max_patients=max_ai4fooddb_patients,
             )
         else:
-            print("loading AI4FoodDB trajectories...")
+            print("loading AI4FoodDB proxy-diet trajectories (non-temporal)...")
             trajectories = load_ai4fooddb_population_dataset(
                 ai4fooddb_root,
                 max_patients=max_ai4fooddb_patients,
@@ -774,9 +796,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run GBDT training analysis and generate plots.")
     parser.add_argument("--output-dir", default="artifacts/analysis", help="Directory for plots and reports.")
     parser.add_argument("--max-patients", type=int, default=None, help="Optional cap on number of NHANES patients.")
-    parser.add_argument("--include-ai4fooddb", action="store_true", help="Pool AI4FoodDB trajectories with NHANES.")
-    parser.add_argument("--temporal-ai4fooddb", action="store_true", help="Use day-level AI4FoodDB trajectories with inferred GI targets plus observed stress from FoodNExtDB, wearables, and CGM.")
-    parser.add_argument("--ai4fooddb-only", action="store_true", help="Train/evaluate on AI4FoodDB only instead of NHANES or pooled cohorts.")
+    parser.add_argument("--include-ai4fooddb", action="store_true", help="Pool AI4FoodDB trajectories with NHANES. Pair with --temporal-ai4fooddb to use FoodNExtDB meal labels instead of proxy diet exposures.")
+    parser.add_argument("--temporal-ai4fooddb", action="store_true", help="Use day-level AI4FoodDB trajectories with FoodNExtDB meal labels, inferred GI proxy targets, and observed daily stress labels from the wearable/stress streams.")
+    parser.add_argument("--ai4fooddb-only", action="store_true", help="Train/evaluate on AI4FoodDB only instead of NHANES or pooled cohorts. Without --temporal-ai4fooddb this uses the coarse proxy-diet two-visit loader.")
     parser.add_argument("--max-ai4fooddb-patients", type=int, default=None, help="Optional cap on number of AI4FoodDB patients when pooled.")
     parser.add_argument("--epochs", type=int, default=40, help="Number of training epochs.")
     parser.add_argument("--foodb-compound-limit", type=int, default=5000, help="Compound rows to scan from FooDB.")

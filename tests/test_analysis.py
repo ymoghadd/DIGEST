@@ -95,6 +95,53 @@ class AnalysisTest(unittest.TestCase):
             self.assertTrue(lr_attempt_log.exists())
             self.assertTrue(report.exists())
 
+    def test_recommendation_report_prefers_top_labels_for_food_names(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id="ai4fooddb-temporal::u0",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem(
+                            "f0a",
+                            "AI4FoodDB proxy diet 2022-06-01",
+                            {"fiber": 1.0},
+                            metadata={"top_labels": "Fruits | Whole Grains | Yogurt"},
+                        ),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"stress": 0.1}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem(
+                            "f0b",
+                            "AI4FoodDB proxy diet 2022-06-02",
+                            {"fiber": 0.8},
+                            metadata={"top_labels": "Leafy Greens | Legumes | Fish"},
+                        ),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"stress": 0.1}),
+                    ),
+                ],
+            )
+        ]
+        training_trajectories = _trajectories()
+        training_split = split_by_patient(training_trajectories)
+        model, _curve = train_with_curves(
+            training_split.train,
+            training_split.validation,
+            training_split.test,
+            _knowledge_graph(),
+            epochs=1,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            report = _build_test_recommendation_report(model, trajectories, Path(tmpdir), llm_client=None, max_patients=1)
+            payload = report.read_text(encoding="utf-8")
+
+        self.assertIn("Leafy Greens, Legumes, Fish", payload)
+        self.assertNotIn("AI4FoodDB proxy diet 2022-06-02", payload)
+
     def test_run_full_analysis_can_skip_slow_post_training_steps(self) -> None:
         trajectories = _trajectories()[:8]
         split = split_by_patient(trajectories)
