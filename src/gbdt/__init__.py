@@ -29,6 +29,9 @@ from .data_sources import (
     download_dataset,
     get_dataset,
     list_datasets,
+    load_ai4fooddb_population_dataset,
+    load_ai4fooddb_temporal_population_dataset,
+    load_augmented_population_dataset,
     load_foodatlas_food_to_chemicals,
     load_foodatlas_tables,
     load_foodb_food_items,
@@ -38,6 +41,7 @@ from .data_sources import (
     stage_all_datasets,
     stage_dataset,
     write_catalog_json,
+    write_population_dataset_json,
 )
 from .evaluation import (
     ConfidenceInterval,
@@ -119,6 +123,9 @@ __all__ = [
     "evaluate_recommendation_policy_offline",
     "get_dataset",
     "list_datasets",
+    "load_ai4fooddb_population_dataset",
+    "load_ai4fooddb_temporal_population_dataset",
+    "load_augmented_population_dataset",
     "load_foodatlas_food_to_chemicals",
     "load_foodatlas_tables",
     "load_foodb_food_items",
@@ -135,4 +142,5 @@ __all__ = [
     "stage_dataset",
     "train_test_split_by_patient",
     "write_catalog_json",
+    "write_population_dataset_json",
 ]

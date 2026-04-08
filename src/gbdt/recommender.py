@@ -9,7 +9,7 @@ from .schemas import CandidateFoodScore, ContextFeatures, FoodItem, FoodSubstitu
 @dataclass(slots=True)
 class GBDTRecommender:
     """
-    Rank candidate foods by weighted joint GI and mental-health risk.
+    Rank candidate foods by weighted joint GI and neurobehavioral risk.
     """
 
     model: JointSymptomRiskModel
@@ -24,6 +24,81 @@ class GBDTRecommender:
     likely_safe_foods: set[str] = field(default_factory=set)
     preferred_safe_foods: set[str] = field(default_factory=set)
     rollout_horizon: int = 1
+
+    @staticmethod
+    def _clip01(value: float) -> float:
+        return max(0.0, min(1.0, value))
+
+    def _temporal_proxy_objective(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+    ) -> float | None:
+        context_values = context.values if context is not None else {}
+        if context_values.get("cohort_ai4fooddb_temporal", 0.0) < 0.5:
+            return None
+        compounds = food.compounds
+
+        def normalized(value: float, denominator: float) -> float:
+            return self._clip01(value / max(denominator, 1e-9))
+
+        water_norm = normalized(
+            compounds.get("water_ml", 0.0)
+            + 1000.0 * compounds.get("water", 0.0)
+            + 0.5 * compounds.get("other_beverages_ml", 0.0),
+            3000.0,
+        )
+        activity_norm = normalized(
+            compounds.get("avg_daily_steps", context_values.get("avg_daily_steps", 0.0)),
+            10000.0,
+        )
+        calories_norm = normalized(compounds.get("avg_daily_calories", 0.0), 2500.0)
+        meals_norm = normalized(compounds.get("meals_per_day", 0.0), 4.0)
+        appetite_norm = normalized(compounds.get("appetite_score", 0.0), 5.0)
+        alcohol_norm = normalized(
+            compounds.get("alcohol_units_midpoint", compounds.get("alcohol", 0.0)),
+            10.0,
+        )
+        sugar_norm = normalized(compounds.get("sugar", 0.0), 5.0)
+        fat_norm = normalized(compounds.get("total_fat", 0.0), 4.0)
+        caffeine_norm = normalized(compounds.get("caffeine", 0.0), 2.0)
+        fiber_norm = normalized(compounds.get("fiber", 0.0), 5.0)
+        stress_norm = normalized(context_values.get("daily_stress_score", 0.0), 100.0)
+        sleep_quality = context_values.get("sleep_quality_score", 0.0)
+        poor_sleep = 1.0 - normalized(sleep_quality, 100.0) if sleep_quality > 0.0 else 0.6
+        sleep_debt = self._clip01((420.0 - context_values.get("minutes_asleep", 420.0)) / 180.0)
+
+        constipation = self._clip01(
+            0.20 * previous_symptoms.gi.get("constipation", 0.0)
+            + 0.22 * (1.0 - water_norm)
+            + 0.16 * (1.0 - activity_norm)
+            + 0.14 * (1.0 - fiber_norm)
+            + 0.10 * poor_sleep
+            + 0.08 * sleep_debt
+            + 0.05 * stress_norm
+            + 0.05 * (1.0 - meals_norm)
+        )
+        diarrhea = self._clip01(
+            0.20 * previous_symptoms.gi.get("diarrhea", 0.0)
+            + 0.18 * stress_norm
+            + 0.12 * sugar_norm
+            + 0.10 * fat_norm
+            + 0.10 * alcohol_norm
+            + 0.07 * caffeine_norm
+            + 0.08 * calories_norm
+            + 0.05 * appetite_norm
+        )
+        urgency = self._clip01(0.65 * diarrhea + 0.15 * stress_norm + 0.10 * caffeine_norm + 0.10 * appetite_norm)
+        abnormal = max(constipation, diarrhea)
+        irregularity = max(
+            0.20 * previous_symptoms.gi.get("bowel_frequency_irregular", 0.0),
+            constipation,
+            diarrhea,
+            abs(constipation - diarrhea),
+            0.15 * (1.0 - meals_norm),
+        )
+        return sum((constipation, diarrhea, urgency, abnormal, irregularity)) / 5.0
 
     def score_candidate(
         self,
@@ -42,6 +117,11 @@ class GBDTRecommender:
         gi_total = sum(step.aggregate()[0] for step in rollout) / len(rollout)
         mh_total = sum(step.aggregate()[1] for step in rollout) / len(rollout)
         objective = self.alpha * gi_total + (1.0 - self.alpha) * mh_total
+        temporal_proxy_objective = self._temporal_proxy_objective(food, previous_symptoms, context)
+        if temporal_proxy_objective is not None:
+            # The temporal cohort's counterfactual risk head can collapse across candidate foods.
+            # Blend in a direct proxy-state objective so ranking still reflects actionable differences.
+            objective = 0.2 * objective + 0.8 * temporal_proxy_objective
         family_exposures = self.model.knowledge_graph.family_exposures(food)
         pathway_activations = self.model.knowledge_graph.pathway_activations(food)
         return CandidateFoodScore(
@@ -201,14 +281,14 @@ class GBDTRecommender:
                 "You are generating a patient-facing gut-brain dietary recommendation.",
                 f"Recommended food: {payload['food_name']}",
                 f"Predicted GI risk: {payload['gi_risk']:.3f}",
-                f"Predicted MH risk: {payload['mh_risk']:.3f}",
+                f"Predicted stress risk: {payload['mh_risk']:.3f}",
                 f"Recent GI history: {payload['recent_gi_history']}",
-                f"Recent MH history: {payload['recent_mh_history']}",
+                f"Recent stress history: {payload['recent_mh_history']}",
                 f"High-risk GI families: {', '.join(payload['memory']['high_risk_families_gi']) or 'none'}",
-                f"High-risk MH families: {', '.join(payload['memory']['high_risk_families_mh']) or 'none'}",
+                f"High-risk stress-linked families: {', '.join(payload['memory']['high_risk_families_mh']) or 'none'}",
                 "Substitutions:",
                 *substitution_lines,
-                "Write a concise explanation covering both GI and mental-health risk.",
+                "Write a concise explanation covering both GI and stress risk.",
             ]
         )
 
@@ -251,7 +331,7 @@ class GBDTRecommender:
 
         return (
             f"{score.food.name} has the lowest weighted joint risk among the candidates. "
-            f"Estimated GI risk={gi_total:.3f}, MH risk={mh_total:.3f}. "
+            f"Estimated GI risk={gi_total:.3f}, stress risk={mh_total:.3f}. "
             f"Dominant mapped families: {family_summary}. "
             f"Top pathways: {pathway_summary}.{coupling_text}"
         )

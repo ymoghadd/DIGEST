@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import exp, sqrt
+from math import exp, log, sqrt
 from random import Random
 
 from .causal import SensitivityResult, r_sensitivity_analysis
-from .model import JointSymptomRiskModel, PatientParameters
+from .model import JointSymptomRiskModel, PatientParameters, _transition_context
 from .recommender import GBDTRecommender
-from .schemas import FoodItem, PatientTrajectory, SymptomState
+from .schemas import ContextFeatures, FoodItem, PatientTrajectory, SymptomState
 
 SHORT_HORIZON_MH_ITEMS = (
     "sleep_disturbance",
@@ -15,6 +15,8 @@ SHORT_HORIZON_MH_ITEMS = (
     "appetite_change",
     "concentration_difficulty",
 )
+SOFT_LABEL_EVENT_THRESHOLD = 0.38
+TEMPORAL_ACTION_FOLLOW_SIMILARITY_THRESHOLD = 0.99
 
 
 def train_test_split_by_patient(
@@ -90,8 +92,9 @@ def _spearman(left: list[float], right: list[float]) -> float:
 
 
 def _auc(predictions: list[float], labels: list[float]) -> float:
-    positives = [(pred, label) for pred, label in zip(predictions, labels, strict=False) if label == 1.0]
-    negatives = [(pred, label) for pred, label in zip(predictions, labels, strict=False) if label == 0.0]
+    ranking_labels = _ranking_labels(labels)
+    positives = [(pred, label) for pred, label in zip(predictions, ranking_labels, strict=False) if label == 1.0]
+    negatives = [(pred, label) for pred, label in zip(predictions, ranking_labels, strict=False) if label == 0.0]
     if not positives or not negatives:
         return 0.5
     wins = 0.0
@@ -107,8 +110,9 @@ def _auc(predictions: list[float], labels: list[float]) -> float:
 
 
 def _average_precision(predictions: list[float], labels: list[float]) -> float:
-    pairs = sorted(zip(predictions, labels, strict=False), key=lambda item: item[0], reverse=True)
-    positives = sum(labels)
+    ranking_labels = _ranking_labels(labels)
+    pairs = sorted(zip(predictions, ranking_labels, strict=False), key=lambda item: item[0], reverse=True)
+    positives = sum(ranking_labels)
     if positives == 0:
         return 0.0
     true_positives = 0.0
@@ -140,6 +144,14 @@ def _regression_slope(predictions: list[float], labels: list[float]) -> float:
         for pred, label in zip(predictions, labels, strict=False)
     )
     return numerator / denominator
+
+
+def _ranking_labels(labels: list[float]) -> list[float]:
+    if not labels:
+        return []
+    if all(label in (0.0, 1.0) for label in labels):
+        return list(labels)
+    return [1.0 if label >= SOFT_LABEL_EVENT_THRESHOLD else 0.0 for label in labels]
 
 
 def _macro_metric(values_by_symptom: dict[str, tuple[list[float], list[float]]], fn, default: float) -> float:
@@ -236,6 +248,45 @@ class PairedTestResult:
     n_pairs: int
 
 
+@dataclass(slots=True, frozen=True)
+class PropensityModel:
+    weights: dict[str, float]
+    means: dict[str, float]
+    scales: dict[str, float]
+
+
+def _iter_evaluation_transitions(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    adapt_patients: bool = False,
+):
+    for trajectory in trajectories:
+        ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+        if len(ordered) < 2:
+            continue
+        for index, (previous, target) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
+            working_model = model
+            if adapt_patients and hasattr(model, "adapt_to_patient"):
+                working_model = model.adapt_to_patient(
+                    PatientTrajectory(patient_id=trajectory.patient_id, observations=ordered[:index])
+                )
+            yield trajectory, previous, target, ordered[:index], working_model
+
+
+def _predict_transition_risk(model, previous, target, history):
+    transition_context = ContextFeatures(values=_transition_context(previous, target))
+    try:
+        return model.predict_next_risk(
+            target.food,
+            previous.symptoms,
+            transition_context,
+            history=history,
+        )
+    except TypeError:
+        return model.predict_next_risk(target.food, previous.symptoms, transition_context)
+
+
 def _family_cosine(food: FoodItem, other: FoodItem, knowledge_graph) -> float:
     left = knowledge_graph.family_exposures(food)
     right = knowledge_graph.family_exposures(other)
@@ -250,6 +301,41 @@ def _family_cosine(food: FoodItem, other: FoodItem, knowledge_graph) -> float:
     return dot / max(left_norm * right_norm, 1e-9)
 
 
+def _cosine_similarity(left: dict[str, float], right: dict[str, float]) -> float:
+    overlap = set(left).intersection(right)
+    if not overlap:
+        return 1.0 if left == right and left else 0.0
+    dot = sum(left[key] * right[key] for key in overlap)
+    left_norm = sqrt(sum(value * value for value in left.values()))
+    right_norm = sqrt(sum(value * value for value in right.values()))
+    return dot / max(left_norm * right_norm, 1e-9)
+
+
+def _food_similarity(food: FoodItem, other: FoodItem, knowledge_graph) -> float:
+    left_families = knowledge_graph.family_exposures(food)
+    right_families = knowledge_graph.family_exposures(other)
+    if left_families and right_families:
+        return _cosine_similarity(left_families, right_families)
+    if food.compounds and other.compounds:
+        return _cosine_similarity(food.compounds, other.compounds)
+    return 1.0 if food.food_id == other.food_id else 0.0
+
+
+def _uses_temporal_action_space(trajectories: list[PatientTrajectory]) -> bool:
+    return bool(trajectories) and all(
+        trajectory.patient_id.startswith("ai4fooddb-temporal::")
+        for trajectory in trajectories
+    )
+
+
+def _observed_food_library(trajectories: list[PatientTrajectory]) -> list[FoodItem]:
+    foods: dict[str, FoodItem] = {}
+    for trajectory in trajectories:
+        for observation in trajectory.observations:
+            foods.setdefault(observation.food.food_id, observation.food)
+    return list(foods.values())
+
+
 def _candidate_foods_for_context(
     anchor_food: FoodItem,
     knowledge_graph,
@@ -257,22 +343,11 @@ def _candidate_foods_for_context(
     *,
     limit: int = 12,
 ) -> list[FoodItem]:
-    anchor_families = knowledge_graph.family_exposures(anchor_food)
-    if not anchor_families:
-        return food_library[:limit] or [anchor_food]
     ranked_candidates: list[tuple[float, FoodItem]] = []
-    anchor_norm = sqrt(sum(value * value for value in anchor_families.values()))
     for food in food_library:
-        candidate_families = knowledge_graph.family_exposures(food)
-        if not candidate_families:
+        if food.food_id == anchor_food.food_id:
             continue
-        overlap = set(anchor_families).intersection(candidate_families)
-        if not overlap:
-            continue
-        dot = sum(anchor_families[key] * candidate_families[key] for key in overlap)
-        candidate_norm = sqrt(sum(value * value for value in candidate_families.values()))
-        cosine = dot / max(anchor_norm * candidate_norm, 1e-9)
-        ranked_candidates.append((cosine, food))
+        ranked_candidates.append((_food_similarity(anchor_food, food, knowledge_graph), food))
     ranked_candidates.sort(key=lambda item: item[0], reverse=True)
     unique: dict[str, FoodItem] = {}
     for _score, food in ranked_candidates:
@@ -309,36 +384,70 @@ def _feature_vector(previous, target, knowledge_graph) -> dict[str, float]:
         "previous_mh_burden": mh_burden,
         "previous_joint_burden": gi_burden + mh_burden,
         "observed_food_similarity": target_similarity,
+        "time_gap_days": float(max(target.time_index - previous.time_index, 0)),
+        "previous_food_family_count": float(len(knowledge_graph.family_exposures(previous.food))),
+        "target_food_family_count": float(len(knowledge_graph.family_exposures(target.food))),
     }
     features.update(previous.context.values)
     return features
+
+
+def _standardize_features(
+    features: dict[str, float],
+    means: dict[str, float],
+    scales: dict[str, float],
+) -> dict[str, float]:
+    standardized = {"bias": 1.0}
+    for name, value in features.items():
+        if name == "bias":
+            continue
+        standardized[name] = (value - means.get(name, 0.0)) / max(scales.get(name, 1.0), 1e-6)
+    return standardized
 
 
 def _fit_logistic_propensity(
     rows: list[tuple[dict[str, float], float]],
     *,
     epochs: int = 200,
-    learning_rate: float = 0.1,
-) -> dict[str, float]:
+    learning_rate: float = 0.05,
+    l2_strength: float = 0.01,
+) -> PropensityModel:
     if not rows:
-        return {"bias": 0.0}
-    weights: dict[str, float] = {}
+        return PropensityModel(weights={"bias": 0.0}, means={}, scales={})
+    feature_names = sorted({name for features, _label in rows for name in features if name != "bias"})
+    means = {
+        name: sum(features.get(name, 0.0) for features, _label in rows) / len(rows)
+        for name in feature_names
+    }
+    scales = {}
+    for name in feature_names:
+        variance = sum((features.get(name, 0.0) - means[name]) ** 2 for features, _label in rows) / len(rows)
+        scales[name] = max(variance ** 0.5, 1.0)
+    standardized_rows = [(_standardize_features(features, means, scales), label) for features, label in rows]
+    positive_rate = sum(label for _features, label in rows) / len(rows)
+    bounded_rate = min(max(positive_rate, 1e-3), 1.0 - 1e-3)
+    weights: dict[str, float] = {"bias": log(bounded_rate / (1.0 - bounded_rate))}
+    positive_weight = 0.5 / max(positive_rate, 1e-3)
+    negative_weight = 0.5 / max(1.0 - positive_rate, 1e-3)
     for _ in range(epochs):
         gradient: dict[str, float] = {}
-        for features, label in rows:
+        for features, label in standardized_rows:
             linear = sum(weights.get(name, 0.0) * value for name, value in features.items())
             prediction = _stable_sigmoid(linear)
-            error = prediction - label
+            sample_weight = positive_weight if label >= 0.5 else negative_weight
+            error = sample_weight * (prediction - label)
             for name, value in features.items():
                 gradient[name] = gradient.get(name, 0.0) + error * value
-        scale = 1.0 / len(rows)
+        scale = 1.0 / len(standardized_rows)
         for name, value in gradient.items():
-            weights[name] = weights.get(name, 0.0) - learning_rate * scale * value
-    return weights
+            penalty = 0.0 if name == "bias" else l2_strength * weights.get(name, 0.0)
+            weights[name] = weights.get(name, 0.0) - learning_rate * (scale * value + penalty)
+    return PropensityModel(weights=weights, means=means, scales=scales)
 
 
-def _predict_logistic(weights: dict[str, float], features: dict[str, float]) -> float:
-    linear = sum(weights.get(name, 0.0) * value for name, value in features.items())
+def _predict_logistic(model: PropensityModel, features: dict[str, float]) -> float:
+    standardized = _standardize_features(features, model.means, model.scales)
+    linear = sum(model.weights.get(name, 0.0) * value for name, value in standardized.items())
     return _stable_sigmoid(linear)
 
 
@@ -369,10 +478,24 @@ def _observed_burden(trajectory: PatientTrajectory) -> float | None:
     return sum(target.symptoms.gi.values()) + sum(target.symptoms.mh.values())
 
 
+def _temporal_observed_cost(
+    previous,
+    target,
+    recommender: GBDTRecommender,
+) -> float:
+    scored = recommender.score_candidate(
+        target.food,
+        previous.symptoms,
+        previous.context,
+        history=[previous],
+    )
+    return scored.objective
+
+
 def _matched_action_id(target_food: FoodItem, candidates: list[FoodItem], knowledge_graph) -> str | None:
     if not candidates:
         return None
-    return max(candidates, key=lambda food: _family_cosine(target_food, food, knowledge_graph)).food_id
+    return max(candidates, key=lambda food: _food_similarity(target_food, food, knowledge_graph)).food_id
 
 
 def _ensure_candidate_foods(candidates: list[FoodItem], *foods: FoodItem) -> list[FoodItem]:
@@ -390,13 +513,14 @@ def _behavior_policy_counts(
     candidate_limit: int = 12,
 ) -> dict[str, dict[str, float]]:
     counts: dict[str, dict[str, float]] = {}
+    action_food_library = _observed_food_library(trajectories) if _uses_temporal_action_space(trajectories) else food_library
     for trajectory in trajectories:
         if len(trajectory.observations) < 2:
             continue
         previous = trajectory.observations[0]
         target = trajectory.observations[1]
         candidates = _ensure_candidate_foods(
-            _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit),
+            _candidate_foods_for_context(previous.food, knowledge_graph, action_food_library, limit=candidate_limit),
             previous.food,
             target.food,
         )
@@ -419,10 +543,16 @@ def evaluate_recommendation_policy_offline(
     adapt_patients: bool = True,
 ) -> OffPolicyEvaluationSummary:
     knowledge_graph = model.knowledge_graph
+    temporal_action_space = _uses_temporal_action_space(behavior_trajectories)
+    action_food_library = (
+        _observed_food_library(behavior_trajectories)
+        if temporal_action_space
+        else food_library
+    )
     behavior_counts = _behavior_policy_counts(
         behavior_trajectories,
         knowledge_graph,
-        food_library,
+        action_food_library,
         candidate_limit=candidate_limit,
     )
     dm_terms: list[float] = []
@@ -441,7 +571,7 @@ def evaluate_recommendation_policy_offline(
                 PatientTrajectory(patient_id=trajectory.patient_id, observations=[previous])
             )
         candidates = _ensure_candidate_foods(
-            _candidate_foods_for_context(previous.food, knowledge_graph, food_library, limit=candidate_limit),
+            _candidate_foods_for_context(previous.food, knowledge_graph, action_food_library, limit=candidate_limit),
             previous.food,
             target.food,
         )
@@ -451,11 +581,11 @@ def evaluate_recommendation_policy_offline(
 
         recommender = GBDTRecommender(model=working_model)
         scores = [
-            recommender.score_candidate(food, previous.symptoms, previous.context)
+            recommender.score_candidate(food, previous.symptoms, previous.context, history=[previous])
             for food in candidates
         ]
         action_costs = {
-            score.food.food_id: sum(score.risk.aggregate())
+            score.food.food_id: (score.objective if temporal_action_space else sum(score.risk.aggregate()))
             for score in scores
         }
         target_policy = _softmax_probabilities(
@@ -474,7 +604,11 @@ def evaluate_recommendation_policy_offline(
         target_probability = target_policy.get(logged_action_id, 0.0)
         weight = target_probability / max(behavior_probability, 1e-12)
 
-        observed_cost = _observed_burden(trajectory)
+        observed_cost = (
+            _temporal_observed_cost(previous, target, recommender)
+            if temporal_action_space
+            else _observed_burden(trajectory)
+        )
         if observed_cost is None:
             continue
 
@@ -517,6 +651,12 @@ def evaluate_recommendation_outcomes(
 ) -> tuple[RecommendationOutcomeSummary, list[SensitivityResult]]:
     records: list[RecommendationOutcomeRecord] = []
     propensity_rows: list[tuple[dict[str, float], float]] = []
+    action_food_library = _observed_food_library(trajectories) if _uses_temporal_action_space(trajectories) else food_library
+    follow_similarity_threshold = (
+        TEMPORAL_ACTION_FOLLOW_SIMILARITY_THRESHOLD
+        if _uses_temporal_action_space(trajectories)
+        else follow_similarity_threshold
+    )
 
     staged: list[tuple[dict[str, float], float, float, float, bool]] = []
     for trajectory in trajectories:
@@ -530,13 +670,18 @@ def evaluate_recommendation_outcomes(
                 PatientTrajectory(patient_id=trajectory.patient_id, observations=[previous])
             )
         candidates = _ensure_candidate_foods(
-            _candidate_foods_for_context(previous.food, working_model.knowledge_graph, food_library, limit=candidate_limit),
+            _candidate_foods_for_context(
+                previous.food,
+                working_model.knowledge_graph,
+                action_food_library,
+                limit=candidate_limit,
+            ),
             previous.food,
             target.food,
         )
         recommender = GBDTRecommender(model=working_model)
         recommendation = recommender.recommend(candidates, previous.symptoms, previous.context, history=[previous])
-        followed = _family_cosine(recommendation.chosen_food, target.food, working_model.knowledge_graph) >= follow_similarity_threshold
+        followed = _food_similarity(recommendation.chosen_food, target.food, working_model.knowledge_graph) >= follow_similarity_threshold
         gi_burden = sum(target.symptoms.gi.values())
         mh_burden = sum(target.symptoms.mh.values())
         joint_burden = gi_burden + mh_burden
@@ -564,7 +709,7 @@ def evaluate_recommendation_outcomes(
         )
         return empty, r_sensitivity_analysis([])
 
-    weights = _fit_logistic_propensity(propensity_rows)
+    propensity_model = _fit_logistic_propensity(propensity_rows)
     followed_joint: list[float] = []
     ignored_joint: list[float] = []
     followed_gi: list[float] = []
@@ -580,7 +725,7 @@ def evaluate_recommendation_outcomes(
     propensity_values: list[float] = []
 
     for features, joint_burden, gi_burden, mh_burden, followed in staged:
-        propensity = min(max(_predict_logistic(weights, features), 1e-3), 1.0 - 1e-3)
+        propensity = min(max(_predict_logistic(propensity_model, features), 1e-2), 1.0 - 1e-2)
         propensity_values.append(propensity)
         records.append(
             RecommendationOutcomeRecord(
@@ -637,61 +782,66 @@ def _patient_level_scores(
     trajectory: PatientTrajectory,
     model,
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> dict[str, float] | None:
-    if len(trajectory.observations) < 2:
-        return None
-    working_model = model
-    if adapt_patients and hasattr(model, "adapt_to_patient"):
-        working_model = model.adapt_to_patient(
-            PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]])
+    transition_scores: list[dict[str, float]] = []
+    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+        [trajectory],
+        model,
+        adapt_patients=adapt_patients,
+    ):
+        risk = _predict_transition_risk(working_model, previous, target, history)
+        gi_predictions = [risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi]
+        gi_labels = list(target.symptoms.gi.values())
+        mh_predictions = [risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh]
+        mh_labels = list(target.symptoms.mh.values())
+        target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+        previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
+        predicted_short_horizon_mh = {
+            symptom: risk.mh.get(symptom, 0.0)
+            for symptom in target_short_horizon_mh
+        }
+        predicted_mh_burden = risk.mh_burden if risk.mh_burden is not None else _burden(predicted_short_horizon_mh)
+        observed_mh_burden = _burden(target_short_horizon_mh)
+        previous_mh_burden = _burden(previous_short_horizon_mh)
+        predicted_mh_delta = predicted_mh_burden - previous_mh_burden
+        observed_mh_delta = observed_mh_burden - previous_mh_burden
+        coupled_predictions = list(risk.mh.values())
+        coupled_observations = list(target.symptoms.mh.values())
+        mean_prediction = sum(coupled_predictions) / len(coupled_predictions) if coupled_predictions else 0.0
+        mean_observation = sum(coupled_observations) / len(coupled_observations) if coupled_observations else 0.0
+        slope_denominator = sum((value - mean_prediction) ** 2 for value in coupled_predictions)
+        slope_numerator = sum(
+            (pred - mean_prediction) * (obs - mean_observation)
+            for pred, obs in zip(coupled_predictions, coupled_observations, strict=False)
         )
-    previous = trajectory.observations[0]
-    target = trajectory.observations[1]
-    risk = working_model.predict_next_risk(target.food, previous.symptoms, previous.context)
-    gi_predictions = [risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi]
-    gi_labels = list(target.symptoms.gi.values())
-    mh_predictions = [risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh]
-    mh_labels = list(target.symptoms.mh.values())
-    target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
-    previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
-    predicted_short_horizon_mh = {
-        symptom: risk.mh.get(symptom, 0.0)
-        for symptom in target_short_horizon_mh
-    }
-    predicted_mh_burden = risk.mh_burden if risk.mh_burden is not None else _burden(predicted_short_horizon_mh)
-    observed_mh_burden = _burden(target_short_horizon_mh)
-    previous_mh_burden = _burden(previous_short_horizon_mh)
-    predicted_mh_delta = predicted_mh_burden - previous_mh_burden
-    observed_mh_delta = observed_mh_burden - previous_mh_burden
-    coupled_predictions = list(risk.mh.values())
-    coupled_observations = list(target.symptoms.mh.values())
-    mean_prediction = sum(coupled_predictions) / len(coupled_predictions) if coupled_predictions else 0.0
-    mean_observation = sum(coupled_observations) / len(coupled_observations) if coupled_observations else 0.0
-    slope_denominator = sum((value - mean_prediction) ** 2 for value in coupled_predictions)
-    slope_numerator = sum(
-        (pred - mean_prediction) * (obs - mean_observation)
-        for pred, obs in zip(coupled_predictions, coupled_observations, strict=False)
-    )
+        transition_scores.append(
+            {
+                "gi_auc": _auc(gi_predictions, gi_labels),
+                "mh_auc": _auc(mh_predictions, mh_labels),
+                "gi_pr": _average_precision(gi_predictions, gi_labels),
+                "mh_pr": _average_precision(mh_predictions, mh_labels),
+                "gi_brier": _brier(gi_predictions, gi_labels),
+                "mh_brier": _brier(mh_predictions, mh_labels),
+                "gi_ece": _ece(gi_predictions, gi_labels),
+                "mh_ece": _ece(mh_predictions, mh_labels),
+                "mh_short_horizon_burden_mae": abs(predicted_mh_burden - observed_mh_burden),
+                "mh_short_horizon_burden_rmse": _rmse([predicted_mh_burden], [observed_mh_burden]),
+                "mh_short_horizon_delta_mae": abs(predicted_mh_delta - observed_mh_delta),
+                "mh_short_horizon_delta_rmse": _rmse([predicted_mh_delta], [observed_mh_delta]),
+                "coupling_slope": (slope_numerator / slope_denominator if slope_denominator > 1e-12 else 0.0),
+                "coupling_spearman": _spearman(coupled_predictions, coupled_observations),
+                "symptom_reduction_rate": (
+                    sum(previous.symptoms.gi.values()) + sum(previous.symptoms.mh.values())
+                    - sum(target.symptoms.gi.values()) - sum(target.symptoms.mh.values())
+                ),
+            }
+        )
+    if not transition_scores:
+        return None
     return {
-        "gi_auc": _auc(gi_predictions, gi_labels),
-        "mh_auc": _auc(mh_predictions, mh_labels),
-        "gi_pr": _average_precision(gi_predictions, gi_labels),
-        "mh_pr": _average_precision(mh_predictions, mh_labels),
-        "gi_brier": _brier(gi_predictions, gi_labels),
-        "mh_brier": _brier(mh_predictions, mh_labels),
-        "gi_ece": _ece(gi_predictions, gi_labels),
-        "mh_ece": _ece(mh_predictions, mh_labels),
-        "mh_short_horizon_burden_mae": abs(predicted_mh_burden - observed_mh_burden),
-        "mh_short_horizon_burden_rmse": _rmse([predicted_mh_burden], [observed_mh_burden]),
-        "mh_short_horizon_delta_mae": abs(predicted_mh_delta - observed_mh_delta),
-        "mh_short_horizon_delta_rmse": _rmse([predicted_mh_delta], [observed_mh_delta]),
-        "coupling_slope": (slope_numerator / slope_denominator if slope_denominator > 1e-12 else 0.0),
-        "coupling_spearman": _spearman(coupled_predictions, coupled_observations),
-        "symptom_reduction_rate": (
-            sum(previous.symptoms.gi.values()) + sum(previous.symptoms.mh.values())
-            - sum(target.symptoms.gi.values()) - sum(target.symptoms.mh.values())
-        ),
+        key: sum(score[key] for score in transition_scores) / len(transition_scores)
+        for key in transition_scores[0]
     }
 
 
@@ -699,7 +849,7 @@ def _population_level_predictions(
     trajectories: list[PatientTrajectory],
     model,
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> dict[str, list[float]]:
     pooled = {
         "gi_predictions": [],
@@ -709,17 +859,12 @@ def _population_level_predictions(
         "predicted_mh_delta": [],
         "observed_mh_delta": [],
     }
-    for trajectory in trajectories:
-        if len(trajectory.observations) < 2:
-            continue
-        working_model = model
-        if adapt_patients and hasattr(model, "adapt_to_patient"):
-            working_model = model.adapt_to_patient(
-                PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]])
-            )
-        previous = trajectory.observations[0]
-        target = trajectory.observations[1]
-        risk = working_model.predict_next_risk(target.food, previous.symptoms, previous.context)
+    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+    ):
+        risk = _predict_transition_risk(working_model, previous, target, history)
         pooled["gi_predictions"].extend(risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi)
         pooled["gi_labels"].extend(target.symptoms.gi.values())
         pooled["mh_predictions"].extend(risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh)
@@ -742,21 +887,16 @@ def _macro_domain_predictions(
     trajectories: list[PatientTrajectory],
     model,
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> dict[str, dict[str, tuple[list[float], list[float]]]]:
     gi_by_symptom: dict[str, tuple[list[float], list[float]]] = {}
     mh_by_symptom: dict[str, tuple[list[float], list[float]]] = {}
-    for trajectory in trajectories:
-        if len(trajectory.observations) < 2:
-            continue
-        working_model = model
-        if adapt_patients and hasattr(model, "adapt_to_patient"):
-            working_model = model.adapt_to_patient(
-                PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]])
-            )
-        previous = trajectory.observations[0]
-        target = trajectory.observations[1]
-        risk = working_model.predict_next_risk(target.food, previous.symptoms, previous.context)
+    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+    ):
+        risk = _predict_transition_risk(working_model, previous, target, history)
         for symptom, label in target.symptoms.gi.items():
             predictions, labels = gi_by_symptom.setdefault(symptom, ([], []))
             predictions.append(risk.gi.get(symptom, 0.0))
@@ -772,21 +912,22 @@ def _coupling_pair_metrics(
     trajectories: list[PatientTrajectory],
     model,
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> tuple[float, float]:
     pair_predictions: dict[tuple[str, str], list[float]] = {}
     pair_observations: dict[tuple[str, str], list[float]] = {}
-    for trajectory in trajectories:
-        if len(trajectory.observations) < 2:
-            continue
-        working_model = model
-        if adapt_patients and hasattr(model, "adapt_to_patient"):
-            working_model = model.adapt_to_patient(
-                PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]])
-            )
-        previous = trajectory.observations[0]
-        target = trajectory.observations[1]
-        base_risk = working_model.predict_next_risk(target.food, previous.symptoms, previous.context)
+    filtered = [
+        trajectory
+        for trajectory in trajectories
+        if not trajectory.patient_id.startswith("ai4fooddb-temporal::")
+    ]
+    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+        filtered,
+        model,
+        adapt_patients=adapt_patients,
+    ):
+        transition_context = ContextFeatures(values=_transition_context(previous, target))
+        base_risk = _predict_transition_risk(working_model, previous, target, history)
         for gi_symptom, gi_value in previous.symptoms.gi.items():
             if gi_value < 1.0:
                 continue
@@ -794,7 +935,15 @@ def _coupling_pair_metrics(
                 gi={**previous.symptoms.gi, gi_symptom: 0.0},
                 mh=dict(previous.symptoms.mh),
             )
-            ablated_risk = working_model.predict_next_risk(target.food, ablated_previous, previous.context)
+            try:
+                ablated_risk = working_model.predict_next_risk(
+                    target.food,
+                    ablated_previous,
+                    transition_context,
+                    history=history,
+                )
+            except TypeError:
+                ablated_risk = working_model.predict_next_risk(target.food, ablated_previous, transition_context)
             for mh_symptom, observed in target.symptoms.mh.items():
                 key = (gi_symptom, mh_symptom)
                 pair_predictions.setdefault(key, []).append(
@@ -824,7 +973,7 @@ def evaluate_model(
     model,
     method_name: str = "proposed",
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> EvaluationSummary:
     patient_scores = [
         score
@@ -832,7 +981,6 @@ def evaluate_model(
         if score is not None
     ]
     pooled = _population_level_predictions(trajectories, model, adapt_patients=adapt_patients)
-    macro_predictions = _macro_domain_predictions(trajectories, model, adapt_patients=adapt_patients)
     coupling_slope, coupling_spearman = _coupling_pair_metrics(trajectories, model, adapt_patients=adapt_patients)
     if not patient_scores:
         return EvaluationSummary(
@@ -856,10 +1004,10 @@ def evaluate_model(
 
     return EvaluationSummary(
         method=method_name,
-        gi_auc=_macro_metric(macro_predictions["gi"], _auc, 0.5),
-        mh_auc=_macro_metric(macro_predictions["mh"], _auc, 0.5),
-        gi_pr=_macro_metric(macro_predictions["gi"], _average_precision, 0.0),
-        mh_pr=_macro_metric(macro_predictions["mh"], _average_precision, 0.0),
+        gi_auc=_auc(pooled["gi_predictions"], pooled["gi_labels"]),
+        mh_auc=_auc(pooled["mh_predictions"], pooled["mh_labels"]),
+        gi_pr=_average_precision(pooled["gi_predictions"], pooled["gi_labels"]),
+        mh_pr=_average_precision(pooled["mh_predictions"], pooled["mh_labels"]),
         gi_brier=sum(score["gi_brier"] for score in patient_scores) / len(patient_scores),
         mh_brier=sum(score["mh_brier"] for score in patient_scores) / len(patient_scores),
         gi_ece=sum(score["gi_ece"] for score in patient_scores) / len(patient_scores),
@@ -881,7 +1029,7 @@ def bootstrap_evaluate_model(
     *,
     resamples: int = 200,
     seed: int = 0,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> dict[str, ConfidenceInterval]:
     rng = Random(seed)
     summaries: list[EvaluationSummary] = []

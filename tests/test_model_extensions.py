@@ -11,12 +11,41 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
+from gbdt.model import JointSymptomRiskModel, PatientParameters, _history_feature_values, _prepare_population_transitions
 from gbdt.recommender import GBDTRecommender
 from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
 
 class ModelExtensionTest(unittest.TestCase):
+    def test_history_feature_values_include_rolling_windows(self) -> None:
+        history = [
+            PatientObservation(
+                time_index=1,
+                food=FoodItem("f1", "meal1", {}),
+                symptoms=SymptomState(gi={"bloating": 0.1}, mh={"anxiety": 0.2}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=2,
+                food=FoodItem("f2", "meal2", {}),
+                symptoms=SymptomState(gi={"bloating": 0.4}, mh={"anxiety": 0.5}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=3,
+                food=FoodItem("f3", "meal3", {}),
+                symptoms=SymptomState(gi={"bloating": 0.7}, mh={"anxiety": 0.8}),
+                context=ContextFeatures(),
+            ),
+        ]
+
+        features = _history_feature_values(history)
+
+        self.assertIn("hist_gi_mean_3", features)
+        self.assertIn("hist_mh_mean_7", features)
+        self.assertIn("hist_joint_window_delta_1_3", features)
+        self.assertGreater(features["hist_gi_mean_1"], features["hist_gi_mean_3"])
+
     def _build_model(self) -> JointSymptomRiskModel:
         kg = MechanisticKnowledgeGraph(
             compound_to_family={
@@ -280,7 +309,7 @@ class ModelExtensionTest(unittest.TestCase):
 
         self.assertNotEqual(baseline.aggregate(), temporal.aggregate())
 
-    def test_population_transitions_use_previous_context(self) -> None:
+    def test_population_transitions_use_target_context_with_previous_deltas(self) -> None:
         trajectories = [
             PatientTrajectory(
                 patient_id="u1",
@@ -304,7 +333,9 @@ class ModelExtensionTest(unittest.TestCase):
         transitions = _prepare_population_transitions(trajectories)
 
         self.assertEqual(len(transitions), 1)
-        self.assertEqual(transitions[0][3]["stress"], 0.2)
+        self.assertEqual(transitions[0][3]["stress"], 0.9)
+        self.assertEqual(transitions[0][3]["prev_ctx::stress"], 0.2)
+        self.assertEqual(transitions[0][3]["delta_ctx::stress"], 0.7)
 
     def test_model_save_and_load_round_trip(self) -> None:
         model = self._build_model()

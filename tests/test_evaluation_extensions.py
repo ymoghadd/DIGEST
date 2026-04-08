@@ -11,6 +11,8 @@ if str(SRC) not in sys.path:
 from gbdt.baselines import PopulationLinearBaseline, make_proposal_baselines
 from gbdt.evaluation import (
     _auc,
+    _candidate_foods_for_context,
+    _matched_action_id,
     _patient_level_scores,
     benchmark_significance,
     bootstrap_evaluate_model,
@@ -82,6 +84,32 @@ def _trajectories() -> list[PatientTrajectory]:
     ]
 
 
+def _three_step_trajectory() -> PatientTrajectory:
+    return PatientTrajectory(
+        patient_id="u_temporal",
+        observations=[
+            PatientObservation(
+                time_index=1,
+                food=FoodItem("p1", "prev1", {}),
+                symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=2,
+                food=FoodItem("p2", "mid", {}),
+                symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=3,
+                food=FoodItem("p3", "target", {}),
+                symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                context=ContextFeatures(),
+            ),
+        ],
+    )
+
+
 def _knowledge_graph() -> MechanisticKnowledgeGraph:
     return MechanisticKnowledgeGraph(
         compound_to_family={
@@ -96,6 +124,44 @@ def _knowledge_graph() -> MechanisticKnowledgeGraph:
 
 
 class EvaluationExtensionsTest(unittest.TestCase):
+    def test_candidate_foods_fall_back_to_raw_compound_similarity(self) -> None:
+        kg = MechanisticKnowledgeGraph(compound_to_family={}, family_to_pathway={})
+        anchor = FoodItem("a", "anchor", {"fiber": 2.0, "water": 1.0})
+        close = FoodItem("b", "close", {"fiber": 2.1, "water": 1.0})
+        far = FoodItem("c", "far", {"fat": 4.0})
+
+        candidates = _candidate_foods_for_context(anchor, kg, [far, close], limit=2)
+
+        self.assertEqual([food.food_id for food in candidates], ["b", "c"])
+
+    def test_matched_action_id_falls_back_to_raw_compound_similarity(self) -> None:
+        kg = MechanisticKnowledgeGraph(compound_to_family={}, family_to_pathway={})
+        target = FoodItem("target", "target", {"fiber": 2.0, "water": 1.0})
+        close = FoodItem("close", "close", {"fiber": 2.1, "water": 1.0})
+        far = FoodItem("far", "far", {"fat": 4.0})
+
+        matched = _matched_action_id(target, [far, close], kg)
+
+        self.assertEqual(matched, "close")
+
+    def test_evaluate_model_uses_all_transitions_in_longer_trajectories(self) -> None:
+        class StubModel:
+            def predict_next_risk(self, food, previous_symptoms, context):
+                del previous_symptoms, context
+                if food.food_id == "p2":
+                    return RiskVector(gi={"bloating": 0.9}, mh={"anxiety": 0.1})
+                return RiskVector(gi={"bloating": 0.1}, mh={"anxiety": 0.9})
+
+        trajectory = _three_step_trajectory()
+        summary = evaluate_model([trajectory], StubModel(), adapt_patients=False)
+        patient_scores = _patient_level_scores(trajectory, StubModel(), adapt_patients=False)
+
+        self.assertAlmostEqual(summary.gi_auc, 1.0)
+        self.assertAlmostEqual(summary.mh_auc, 1.0)
+        self.assertIsNotNone(patient_scores)
+        self.assertAlmostEqual(patient_scores["gi_auc"], 0.5)
+        self.assertAlmostEqual(patient_scores["mh_auc"], 0.5)
+
     def test_evaluate_model_uses_macro_auc_across_symptoms(self) -> None:
         class StubModel:
             def predict_next_risk(self, food, previous_symptoms, context):
@@ -146,13 +212,17 @@ class EvaluationExtensionsTest(unittest.TestCase):
             _patient_level_scores(trajectory, StubModel(), adapt_patients=False)["gi_auc"] for trajectory in trajectories
         ) / len(trajectories)
         pooled_auc = _auc([0.9, 0.8, 0.6, 0.7], [1.0, 0.0, 0.0, 1.0])
-        macro_auc = (_auc([0.9, 0.6], [1.0, 0.0]) + _auc([0.8, 0.7], [0.0, 1.0])) / 2.0
 
         self.assertEqual(patient_gi_auc, 1.0)
         self.assertEqual(pooled_auc, 0.75)
-        self.assertEqual(macro_auc, 0.5)
-        self.assertEqual(summary.gi_auc, macro_auc)
-        self.assertEqual(summary.mh_auc, macro_auc)
+        self.assertEqual(summary.gi_auc, pooled_auc)
+        self.assertEqual(summary.mh_auc, pooled_auc)
+
+    def test_auc_binarizes_soft_labels_for_ranking(self) -> None:
+        predictions = [0.9, 0.8, 0.2, 0.1]
+        labels = [0.6, 0.4, 0.2, 0.1]
+
+        self.assertAlmostEqual(_auc(predictions, labels), 1.0)
 
     def test_bootstrap_returns_confidence_intervals(self) -> None:
         trajectories = _trajectories()

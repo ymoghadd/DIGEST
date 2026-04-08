@@ -4,6 +4,7 @@ import argparse
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+import random
 
 import matplotlib
 
@@ -13,9 +14,14 @@ import matplotlib.pyplot as plt
 from tqdm.auto import tqdm
 
 from .data_sources import (
+    DEFAULT_AI4FOODDB_ROOT,
     DEFAULT_FOODB_ROOT,
     DEFAULT_FOODATLAS_ROOT,
+    DEFAULT_FOODNEXTDB_ROOT,
     DEFAULT_NHANES_ROOT,
+    load_ai4fooddb_population_dataset,
+    load_ai4fooddb_temporal_population_dataset,
+    load_augmented_population_dataset,
     load_foodb_food_items,
     load_nhanes_population_dataset,
 )
@@ -28,7 +34,7 @@ from .evaluation import (
 )
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .llm_client import FrozenHuggingFaceRecommendationClient
-from .model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
+from .model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions, _transition_context
 from .recommender import GBDTRecommender
 from .schemas import ContextFeatures, FoodItem, PatientTrajectory
 
@@ -47,6 +53,8 @@ class TrainingCurve:
     validation_loss: list[float]
     best_epoch: int
     stopped_early: bool = False
+    lr_attempt_log: list[dict[str, float | int | bool | str]] | None = None
+    stop_reason: str | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -71,6 +79,8 @@ class AnalysisArtifacts:
     split: DatasetSplit
     curve: TrainingCurve
     evaluation: dict[str, EvaluationSummary]
+    cohort_evaluation: dict[str, dict[str, EvaluationSummary]]
+    prediction_diagnostics: dict[str, dict[str, float]]
     recommendation_outcome_evaluation: RecommendationOutcomeSummary
     sensitivity_analysis: list[dict[str, float | int]]
     off_policy_evaluation: OffPolicyEvaluationSummary
@@ -85,14 +95,44 @@ def split_by_patient(
     train_ratio: float = 0.7,
     validation_ratio: float = 0.2,
 ) -> DatasetSplit:
-    total = len(trajectories)
-    train_end = int(total * train_ratio)
-    validation_end = train_end + int(total * validation_ratio)
+    def cohort_key(trajectory: PatientTrajectory) -> str:
+        patient_id = trajectory.patient_id
+        if patient_id.startswith("ai4fooddb-temporal::"):
+            return "ai4fooddb_temporal"
+        if patient_id.startswith("ai4fooddb::"):
+            return "ai4fooddb"
+        return "nhanes"
+
+    by_cohort: dict[str, list[PatientTrajectory]] = {}
+    for trajectory in trajectories:
+        by_cohort.setdefault(cohort_key(trajectory), []).append(trajectory)
+
+    rng = random.Random(0)
+    train: list[PatientTrajectory] = []
+    validation: list[PatientTrajectory] = []
+    test: list[PatientTrajectory] = []
+    for cohort_trajectories in by_cohort.values():
+        shuffled = list(cohort_trajectories)
+        rng.shuffle(shuffled)
+        total = len(shuffled)
+        train_end = int(total * train_ratio)
+        validation_end = train_end + int(total * validation_ratio)
+        train.extend(shuffled[:train_end])
+        validation.extend(shuffled[train_end:validation_end])
+        test.extend(shuffled[validation_end:])
     return DatasetSplit(
-        train=trajectories[:train_end],
-        validation=trajectories[train_end:validation_end],
-        test=trajectories[validation_end:],
+        train=train,
+        validation=validation,
+        test=test,
     )
+
+
+def _cohort_key(patient_id: str) -> str:
+    if patient_id.startswith("ai4fooddb-temporal::"):
+        return "ai4fooddb_temporal"
+    if patient_id.startswith("ai4fooddb::"):
+        return "ai4fooddb"
+    return "nhanes"
 
 
 def _candidate_foods_for_patient(
@@ -101,21 +141,25 @@ def _candidate_foods_for_patient(
     food_library: list[FoodItem],
     limit: int = 12,
 ) -> list[FoodItem]:
-    target_families = knowledge_graph.family_exposures(anchor_food)
-    if not target_families:
-        return food_library[:limit] or [anchor_food]
-    ranked_candidates: list[tuple[float, FoodItem]] = []
-    target_norm = sum(value * value for value in target_families.values()) ** 0.5
-    for food in food_library:
-        candidate_families = knowledge_graph.family_exposures(food)
-        if not candidate_families:
-            continue
-        overlap = set(target_families).intersection(candidate_families)
+    def _cosine(left: dict[str, float], right: dict[str, float]) -> float:
+        overlap = set(left).intersection(right)
         if not overlap:
+            return 1.0 if left == right and left else 0.0
+        dot = sum(left[key] * right[key] for key in overlap)
+        left_norm = sum(value * value for value in left.values()) ** 0.5
+        right_norm = sum(value * value for value in right.values()) ** 0.5
+        return dot / max(left_norm * right_norm, 1e-9)
+
+    target_families = knowledge_graph.family_exposures(anchor_food)
+    ranked_candidates: list[tuple[float, FoodItem]] = []
+    for food in food_library:
+        if food.food_id == anchor_food.food_id:
             continue
-        dot = sum(target_families[key] * candidate_families[key] for key in overlap)
-        candidate_norm = sum(value * value for value in candidate_families.values()) ** 0.5
-        cosine = dot / max(target_norm * candidate_norm, 1e-9)
+        candidate_families = knowledge_graph.family_exposures(food)
+        if target_families and candidate_families:
+            cosine = _cosine(target_families, candidate_families)
+        else:
+            cosine = _cosine(anchor_food.compounds, food.compounds)
         ranked_candidates.append((cosine, food))
     ranked_candidates.sort(key=lambda item: item[0], reverse=True)
     unique: dict[str, FoodItem] = {}
@@ -134,9 +178,13 @@ def train_with_curves(
     food_library: list[FoodItem] | None = None,
     *,
     epochs: int = 40,
-    learning_rate: float = 0.005,
+    learning_rate: float = 0.001,
     prior_strength: float = 0.02,
-    l1_cross_domain: float = 0.002,
+    l1_cross_domain: float = 0.0005,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
 ) -> tuple[JointSymptomRiskModel, TrainingCurve]:
     parameters = PatientParameters.from_population(train, knowledge_graph)
     parameters.ensure_support(train, knowledge_graph)
@@ -151,25 +199,30 @@ def train_with_curves(
     best_epoch = 1
     best_validation = float("inf")
     best_parameters = parameters.clone()
-    last_validation_loss: float | None = None
     stopped_early = False
+    stop_reason: str | None = None
+    lr_attempt_log: list[dict[str, float | int | bool | str]] = []
+    patience_remaining = early_stopping_patience
 
     def _record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float) -> None:
-        nonlocal best_epoch, best_validation, best_parameters, last_validation_loss
+        nonlocal best_epoch, best_validation, best_parameters, patience_remaining
         epochs_axis.append(epoch)
         train_loss.append(current_train_loss)
         validation_loss.append(current_validation_loss)
-        last_validation_loss = current_validation_loss
-        if current_validation_loss < best_validation:
+        improved = current_validation_loss < (best_validation - min_improvement)
+        if improved:
             best_validation = current_validation_loss
             best_epoch = epoch
             best_parameters = model.parameters.clone()
+            patience_remaining = early_stopping_patience
+        else:
+            patience_remaining -= 1
 
     for epoch in tqdm(range(1, epochs + 1), desc="training", unit="epoch"):
         candidate_lr = learning_rate
         accepted = False
         snapshot = model.parameters.clone()
-        while candidate_lr >= learning_rate / 512.0:
+        while candidate_lr >= learning_rate * min_learning_rate_ratio:
             model.parameters = snapshot.clone()
             model.parameters.train_epoch(
                 train_transitions,
@@ -182,16 +235,39 @@ def train_with_curves(
             current_train_loss = model.training_loss(train)
             current_validation_loss = model.training_loss(validation) if validation else current_train_loss
 
-            validation_ok = last_validation_loss is None or current_validation_loss <= last_validation_loss + 1e-6
+            validation_ok = current_validation_loss <= best_validation + min_improvement
+            lr_attempt_log.append(
+                {
+                    "epoch": epoch,
+                    "learning_rate": candidate_lr,
+                    "train_loss": current_train_loss,
+                    "validation_loss": current_validation_loss,
+                    "accepted": validation_ok,
+                    "best_validation_before_attempt": best_validation,
+                }
+            )
             if validation_ok:
                 _record_epoch(epoch, current_train_loss, current_validation_loss)
                 accepted = True
                 break
-            candidate_lr *= 0.5
+            candidate_lr *= lr_decay
 
         if not accepted:
-            model.parameters = snapshot
+            model.parameters = best_parameters.clone()
+            rejected_train_loss = model.training_loss(train)
+            rejected_validation_loss = model.training_loss(validation) if validation else rejected_train_loss
+            epochs_axis.append(epoch)
+            train_loss.append(rejected_train_loss)
+            validation_loss.append(rejected_validation_loss)
+            patience_remaining -= 1
+            if patience_remaining <= 0:
+                stopped_early = True
+                stop_reason = f"no_acceptable_lr_patience_epoch_{epoch}"
+                break
+            continue
+        if patience_remaining <= 0:
             stopped_early = True
+            stop_reason = f"early_stopping_patience_epoch_{epoch}"
             break
 
     best_model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=best_parameters).fit_treatment_assignment(
@@ -206,6 +282,8 @@ def train_with_curves(
             validation_loss=validation_loss,
             best_epoch=best_epoch,
             stopped_early=stopped_early,
+            lr_attempt_log=lr_attempt_log,
+            stop_reason=stop_reason,
         ),
     )
 
@@ -242,6 +320,77 @@ def _write_epoch_loss_log(curve: TrainingCurve, output_dir: Path) -> Path:
     return path
 
 
+def _write_lr_attempt_log(curve: TrainingCurve, output_dir: Path) -> Path:
+    path = output_dir / "lr_attempts.tsv"
+    lines = [
+        "epoch\tlearning_rate\ttrain_loss\tvalidation_loss\taccepted\tbest_validation_before_attempt"
+    ]
+    for row in curve.lr_attempt_log or []:
+        lines.append(
+            "\t".join(
+                [
+                    str(row["epoch"]),
+                    f"{float(row['learning_rate']):.10f}",
+                    f"{float(row['train_loss']):.10f}",
+                    f"{float(row['validation_loss']):.10f}",
+                    str(int(bool(row["accepted"]))),
+                    f"{float(row['best_validation_before_attempt']):.10f}",
+                ]
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _cohort_subset(trajectories: list[PatientTrajectory], cohort: str) -> list[PatientTrajectory]:
+    return [trajectory for trajectory in trajectories if _cohort_key(trajectory.patient_id) == cohort]
+
+
+def _prediction_diagnostics(
+    trajectories: list[PatientTrajectory],
+    model: JointSymptomRiskModel,
+) -> dict[str, float]:
+    gi_values: list[float] = []
+    mh_values: list[float] = []
+    for trajectory in trajectories:
+        ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+        if len(ordered) < 2:
+            continue
+        adapted = model.adapt_to_patient(PatientTrajectory(patient_id=trajectory.patient_id, observations=[ordered[0]]))
+        previous = ordered[0]
+        target = ordered[1]
+        risk = adapted.predict_next_risk(
+            target.food,
+            previous.symptoms,
+            ContextFeatures(values=_transition_context(previous, target)),
+            history=[previous],
+        )
+        gi_values.extend(risk.gi.values())
+        mh_values.extend(risk.mh.values())
+
+    def _stats(values: list[float], prefix: str) -> dict[str, float]:
+        if not values:
+            return {
+                f"{prefix}_mean": 0.0,
+                f"{prefix}_std": 0.0,
+                f"{prefix}_min": 0.0,
+                f"{prefix}_max": 0.0,
+            }
+        mean_value = sum(values) / len(values)
+        variance = sum((value - mean_value) ** 2 for value in values) / len(values)
+        return {
+            f"{prefix}_mean": mean_value,
+            f"{prefix}_std": variance ** 0.5,
+            f"{prefix}_min": min(values),
+            f"{prefix}_max": max(values),
+        }
+
+    diagnostics = {}
+    diagnostics.update(_stats(gi_values, "gi_prediction"))
+    diagnostics.update(_stats(mh_values, "mh_prediction"))
+    return diagnostics
+
+
 def _plot_split_summary(evaluation: dict[str, EvaluationSummary], output_dir: Path) -> Path:
     path = output_dir / "split_metric_summary.png"
     labels = list(evaluation.keys())
@@ -275,7 +424,12 @@ def _plot_test_prediction_distributions(
         adapted = model.adapt_to_patient(PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]]))
         previous = trajectory.observations[0]
         target = trajectory.observations[1]
-        risk = adapted.predict_next_risk(target.food, previous.symptoms, previous.context)
+        risk = adapted.predict_next_risk(
+            target.food,
+            previous.symptoms,
+            ContextFeatures(values=_transition_context(previous, target)),
+            history=[previous],
+        )
         gi_values.extend(risk.gi.values())
         mh_values.extend(risk.mh.values())
     path = output_dir / "test_prediction_distributions.png"
@@ -305,7 +459,12 @@ def _plot_test_burden_scatter(
         adapted = model.adapt_to_patient(PatientTrajectory(patient_id=trajectory.patient_id, observations=[trajectory.observations[0]]))
         previous = trajectory.observations[0]
         target = trajectory.observations[1]
-        risk = adapted.predict_next_risk(target.food, previous.symptoms, previous.context)
+        risk = adapted.predict_next_risk(
+            target.food,
+            previous.symptoms,
+            ContextFeatures(values=_transition_context(previous, target)),
+            history=[previous],
+        )
         gi_total, mh_total = risk.aggregate()
         predicted.append(gi_total + mh_total)
         observed.append(sum(target.symptoms.gi.values()) + sum(target.symptoms.mh.values()))
@@ -362,6 +521,13 @@ def _build_test_recommendation_report(
 ) -> Path:
     report: list[dict[str, object]] = []
     limited_test = test[:max_patients]
+    candidate_library = food_library or []
+    if limited_test and all(trajectory.patient_id.startswith("ai4fooddb-temporal::") for trajectory in limited_test):
+        observed_foods: dict[str, FoodItem] = {}
+        for trajectory in limited_test:
+            for observation in trajectory.observations:
+                observed_foods.setdefault(observation.food.food_id, observation.food)
+        candidate_library = list(observed_foods.values())
     for trajectory in tqdm(limited_test, desc="building test recommendation report", unit="patient", leave=False):
         if len(trajectory.observations) < 2:
             continue
@@ -372,9 +538,14 @@ def _build_test_recommendation_report(
         candidates = _candidate_foods_for_patient(
             previous.food,
             model.knowledge_graph,
-            food_library or [target.food],
+            candidate_library or [target.food],
         )
-        recommendation = recommender.recommend(candidates, previous.symptoms, previous.context)
+        recommendation = recommender.recommend(
+            candidates,
+            previous.symptoms,
+            ContextFeatures(values=_transition_context(previous, target)),
+            history=[previous],
+        )
         best_score = recommendation.ranked_candidates[0]
         llm_text: str | None = None
         if llm_client is not None and llm_client.available():
@@ -408,9 +579,15 @@ def run_full_analysis(
     output_dir: str | Path,
     *,
     nhanes_root: str | Path = DEFAULT_NHANES_ROOT,
+    ai4fooddb_root: str | Path = DEFAULT_AI4FOODDB_ROOT,
+    foodnextdb_root: str | Path = DEFAULT_FOODNEXTDB_ROOT,
     foodb_root: str | Path = DEFAULT_FOODB_ROOT,
     foodatlas_root: str | Path = DEFAULT_FOODATLAS_ROOT,
     max_patients: int | None = None,
+    max_ai4fooddb_patients: int | None = None,
+    include_ai4fooddb: bool = False,
+    temporal_ai4fooddb: bool = False,
+    ai4fooddb_only: bool = False,
     epochs: int = 40,
     foodb_compound_limit: int = 5000,
     candidate_food_limit: int = 3000,
@@ -422,8 +599,33 @@ def run_full_analysis(
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
 
-    print("loading NHANES trajectories...")
-    trajectories = load_nhanes_population_dataset(nhanes_root, max_patients=max_patients)
+    if ai4fooddb_only:
+        if temporal_ai4fooddb:
+            print("loading AI4FoodDB temporal trajectories...")
+            trajectories = load_ai4fooddb_temporal_population_dataset(
+                ai4fooddb_root,
+                foodnextdb_root,
+                max_patients=max_ai4fooddb_patients,
+            )
+        else:
+            print("loading AI4FoodDB trajectories...")
+            trajectories = load_ai4fooddb_population_dataset(
+                ai4fooddb_root,
+                max_patients=max_ai4fooddb_patients,
+            )
+    elif include_ai4fooddb:
+        print("loading augmented NHANES + AI4FoodDB trajectories...")
+        trajectories = load_augmented_population_dataset(
+            nhanes_root_dir=nhanes_root,
+            ai4fooddb_root_dir=ai4fooddb_root,
+            foodnextdb_root_dir=foodnextdb_root,
+            max_nhanes_patients=max_patients,
+            max_ai4fooddb_patients=max_ai4fooddb_patients,
+            temporal_ai4fooddb=temporal_ai4fooddb,
+        )
+    else:
+        print("loading NHANES trajectories...")
+        trajectories = load_nhanes_population_dataset(nhanes_root, max_patients=max_patients)
     split = split_by_patient(trajectories, train_ratio=0.7, validation_ratio=0.2)
     print("building knowledge graph...")
     knowledge_graph = MechanisticKnowledgeGraph.from_foodb_compounds(
@@ -449,6 +651,26 @@ def run_full_analysis(
         "train": evaluate_model(split.train, model, method_name="train"),
         "validation": evaluate_model(split.validation, model, method_name="validation"),
         "test": evaluate_model(split.test, model, method_name="test"),
+    }
+    cohort_evaluation: dict[str, dict[str, EvaluationSummary]] = {}
+    for split_name, trajectories_for_split in {
+        "train": split.train,
+        "validation": split.validation,
+        "test": split.test,
+    }.items():
+        cohort_evaluation[split_name] = {}
+        for cohort in ("nhanes", "ai4fooddb", "ai4fooddb_temporal"):
+            subset = _cohort_subset(trajectories_for_split, cohort)
+            if subset:
+                cohort_evaluation[split_name][cohort] = evaluate_model(
+                    subset,
+                    model,
+                    method_name=f"{split_name}_{cohort}",
+                )
+    prediction_diagnostics = {
+        "train": _prediction_diagnostics(split.train, model),
+        "validation": _prediction_diagnostics(split.validation, model),
+        "test": _prediction_diagnostics(split.test, model),
     }
     if skip_off_policy:
         print("skipping offline policy evaluation")
@@ -488,6 +710,7 @@ def run_full_analysis(
             _plot_test_ground_truth_prevalence(split.test, output),
         ]
     epoch_loss_log = _write_epoch_loss_log(curve, output)
+    lr_attempt_log = _write_lr_attempt_log(curve, output)
     if skip_report:
         print("skipping recommendation report")
         recommendation_report = output / "test_recommendations.skipped.json"
@@ -511,9 +734,17 @@ def run_full_analysis(
             "test": len(split.test),
         },
         "best_epoch": curve.best_epoch,
+        "stopped_early": curve.stopped_early,
+        "stop_reason": curve.stop_reason,
         "best_model_path": str(best_model_path),
         "epoch_loss_log": str(epoch_loss_log),
+        "lr_attempt_log": str(lr_attempt_log),
         "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
+        "cohort_evaluation": {
+            split_name: {cohort: asdict(summary) for cohort, summary in summaries.items()}
+            for split_name, summaries in cohort_evaluation.items()
+        },
+        "prediction_diagnostics": prediction_diagnostics,
         "recommendation_outcome_evaluation": asdict(recommendation_outcome_evaluation),
         "sensitivity_analysis": [asdict(item) for item in sensitivity_analysis],
         "off_policy_evaluation": asdict(off_policy_evaluation),
@@ -527,6 +758,8 @@ def run_full_analysis(
         split=split,
         curve=curve,
         evaluation=evaluation,
+        cohort_evaluation=cohort_evaluation,
+        prediction_diagnostics=prediction_diagnostics,
         recommendation_outcome_evaluation=recommendation_outcome_evaluation,
         sensitivity_analysis=[asdict(item) for item in sensitivity_analysis],
         off_policy_evaluation=off_policy_evaluation,
@@ -541,6 +774,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run GBDT training analysis and generate plots.")
     parser.add_argument("--output-dir", default="artifacts/analysis", help="Directory for plots and reports.")
     parser.add_argument("--max-patients", type=int, default=None, help="Optional cap on number of NHANES patients.")
+    parser.add_argument("--include-ai4fooddb", action="store_true", help="Pool AI4FoodDB trajectories with NHANES.")
+    parser.add_argument("--temporal-ai4fooddb", action="store_true", help="Use day-level AI4FoodDB trajectories with inferred GI targets plus observed stress from FoodNExtDB, wearables, and CGM.")
+    parser.add_argument("--ai4fooddb-only", action="store_true", help="Train/evaluate on AI4FoodDB only instead of NHANES or pooled cohorts.")
+    parser.add_argument("--max-ai4fooddb-patients", type=int, default=None, help="Optional cap on number of AI4FoodDB patients when pooled.")
     parser.add_argument("--epochs", type=int, default=40, help="Number of training epochs.")
     parser.add_argument("--foodb-compound-limit", type=int, default=5000, help="Compound rows to scan from FooDB.")
     parser.add_argument("--candidate-food-limit", type=int, default=3000, help="Candidate food library size for policy evaluation and reporting.")
@@ -554,6 +791,10 @@ def main(argv: list[str] | None = None) -> int:
     artifacts = run_full_analysis(
         args.output_dir,
         max_patients=args.max_patients,
+        max_ai4fooddb_patients=args.max_ai4fooddb_patients,
+        include_ai4fooddb=args.include_ai4fooddb,
+        temporal_ai4fooddb=args.temporal_ai4fooddb,
+        ai4fooddb_only=args.ai4fooddb_only,
         epochs=args.epochs,
         foodb_compound_limit=args.foodb_compound_limit,
         candidate_food_limit=args.candidate_food_limit,

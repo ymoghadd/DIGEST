@@ -7,7 +7,7 @@ compound families, gut-brain pathways, and joint GI / mental health symptom risk
 This implementation now includes:
 
 - explicit domain objects for foods, symptoms, context, and patient histories
-- dataset-backed loaders for FoodAtlas, FooDB, and NHANES using the local data roots
+- dataset-backed loaders for FoodAtlas, FooDB, NHANES, and AI4FoodDB using the local data roots
 - a mechanistic knowledge graph abstraction with family and pathway priors
 - a joint symptom risk model with GI/MH coupling, regularized population training, and per-patient adaptation
 - a recommendation engine with counterfactual family attribution and online risk memory
@@ -51,12 +51,15 @@ from gbdt import (
     MechanisticKnowledgeGraph,
     build_population_model,
     evaluate_model,
+    load_augmented_population_dataset,
     load_foodb_food_items,
-    load_nhanes_population_dataset,
 )
 
 foods = load_foodb_food_items(limit_foods=50)
-trajectories = load_nhanes_population_dataset(max_patients=100)
+trajectories = load_augmented_population_dataset(
+    max_nhanes_patients=100,
+    max_ai4fooddb_patients=50,
+)
 kg = MechanisticKnowledgeGraph.from_foodb_compounds("~/data/foodb_2020_04_07_json")
 model = build_population_model(trajectories, kg)
 summary = evaluate_model(trajectories[:20], model)
@@ -74,6 +77,23 @@ gbdt-stage-datasets --root ~/data --slug foodon --slug ai4fooddb
 Direct-download datasets are fetched automatically. Access-restricted datasets are
 given their own subdirectory under `~/data` with a `README.txt` containing the
 retrieval instructions.
+
+`load_augmented_population_dataset()` performs cohort pooling, not patient-level
+record linkage. NHANES and AI4FoodDB are harmonized into the same
+`PatientTrajectory` schema using overlapping demographic, lifestyle, sleep,
+activity, and symptom proxies. AI4FoodDB is represented with proxy diet
+exposures unless you separately integrate DS3 / FoodNExtDB meal labels.
+
+For day-level AI4FoodDB temporal modeling with inferred GI symptom trajectories
+from FoodNExtDB meal logs, sleep, stress, activity, and CGM, use:
+
+```bash
+python -m gbdt.analysis \
+  --output-dir /home/ubuntu/data/gbdt_augmented/full_temporal_analysis \
+  --include-ai4fooddb \
+  --temporal-ai4fooddb \
+  --epochs 40
+```
 
 ## Direction
 

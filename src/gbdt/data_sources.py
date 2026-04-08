@@ -2,16 +2,47 @@ from __future__ import annotations
 
 import argparse
 import ast
+import csv
 import json
 import re
 import urllib.request
+import zipfile
 from collections import defaultdict
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
 from .schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+
+
+def _cohort_context_flags(cohort: str) -> dict[str, float]:
+    return {
+        "cohort_nhanes": 1.0 if cohort == "nhanes" else 0.0,
+        "cohort_ai4fooddb": 1.0 if cohort == "ai4fooddb" else 0.0,
+        "cohort_ai4fooddb_temporal": 1.0 if cohort == "ai4fooddb_temporal" else 0.0,
+    }
+
+
+def _label_provenance_flags(
+    *,
+    gi_observed: bool,
+    mh_observed: bool,
+) -> dict[str, float]:
+    return {
+        "gi_labels_observed": 1.0 if gi_observed else 0.0,
+        "gi_labels_inferred": 0.0 if gi_observed else 1.0,
+        "mh_labels_observed": 1.0 if mh_observed else 0.0,
+        "mh_labels_inferred": 0.0 if mh_observed else 1.0,
+    }
+
+
+def _missing_indicator(name: str, values: dict[str, float]) -> dict[str, float]:
+    return {
+        f"{name}_present": 1.0 if values else 0.0,
+        f"{name}_missing": 0.0 if values else 1.0,
+    }
 
 
 class AccessMode(StrEnum):
@@ -161,6 +192,8 @@ PROPOSAL_DATASETS: tuple[DatasetRecord, ...] = (
 DEFAULT_FOODATLAS_ROOT = Path("~/data/foodatlas").expanduser()
 DEFAULT_FOODB_ROOT = Path("~/data/foodb_2020_04_07_json").expanduser()
 DEFAULT_NHANES_ROOT = Path("~/data/nhanes_diet_bowel_health").expanduser()
+DEFAULT_AI4FOODDB_ROOT = Path("~/data/ai4fooddb").expanduser()
+DEFAULT_FOODNEXTDB_ROOT = Path("~/data/foodnextdb/FoodNExtDB").expanduser()
 DEFAULT_NHANES_FOOD_CODEBOOK = DEFAULT_NHANES_ROOT / "DRXFCD_F.xpt"
 
 GI_SYMPTOM_COLUMNS = {
@@ -324,6 +357,11 @@ def _read_jsonl(path: Path) -> list[dict[str, object]]:
         return [json.loads(line) for line in handle if line.strip()]
 
 
+def _read_csv_rows(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
 def _safe_float(value: object, default: float = 0.0) -> float:
     if value in (None, "", "NA"):
         return default
@@ -341,6 +379,106 @@ def _parse_list_literal(value: str) -> list[object]:
     except (ValueError, SyntaxError):
         return []
     return parsed if isinstance(parsed, list) else []
+
+
+def _safe_mean(values: list[float]) -> float:
+    usable = [value for value in values if value == value]
+    if not usable:
+        return 0.0
+    return sum(usable) / len(usable)
+
+
+def _sort_rows_by_visit(rows: list[dict[str, str | float]]) -> list[dict[str, str | float]]:
+    return sorted(rows, key=lambda row: (_safe_float(row.get("visit"), 0.0), _safe_float(row.get("period"), 0.0)))
+
+
+def _earliest_row(rows: list[dict[str, str | float]]) -> dict[str, str | float]:
+    return _sort_rows_by_visit(rows)[0] if rows else {}
+
+
+def _latest_row(rows: list[dict[str, str | float]]) -> dict[str, str | float]:
+    return _sort_rows_by_visit(rows)[-1] if rows else {}
+
+
+def _parse_range_value(value: object, default: float = 0.0) -> float:
+    if value in (None, "", "NA"):
+        return default
+    text = str(value).strip().casefold()
+    if not text:
+        return default
+    if re.fullmatch(r"\d+(\.\d+)?", text):
+        return float(text)
+    range_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", text)
+    if range_match:
+        return (float(range_match.group(1)) + float(range_match.group(2))) / 2.0
+    greater_match = re.fullmatch(r">=\s*(\d+(?:\.\d+)?)", text) or re.fullmatch(r">\s*(\d+(?:\.\d+)?)", text)
+    if greater_match:
+        return float(greater_match.group(1)) + 1.0
+    less_match = re.fullmatch(r"<=\s*(\d+(?:\.\d+)?)", text) or re.fullmatch(r"<\s*(\d+(?:\.\d+)?)", text)
+    if less_match:
+        return max(float(less_match.group(1)) - 1.0, 0.0)
+    return default
+
+
+def _bounded_score(value: object, maximum: float) -> float:
+    if maximum <= 0:
+        return 0.0
+    return min(max(_safe_float(value, 0.0) / maximum, 0.0), 1.0)
+
+
+def _defecation_rate_per_day(value: object) -> float:
+    text = str(value or "").strip().casefold()
+    if not text or text == "na":
+        return 0.0
+    known = {
+        "daily": 1.0,
+        "every_two": 0.5,
+        "every_three": 1.0 / 3.0,
+        "every_four": 0.25,
+        "twice_daily": 2.0,
+        "three_daily": 3.0,
+        "more_than_three_daily": 4.0,
+    }
+    if text in known:
+        return known[text]
+    if "daily" in text and "three" in text:
+        return 3.0
+    if "daily" in text and "two" in text:
+        return 2.0
+    if "every" in text and "two" in text:
+        return 0.5
+    if "every" in text and "three" in text:
+        return 1.0 / 3.0
+    return _parse_range_value(text, default=0.0)
+
+
+def _clip01(value: float) -> float:
+    return min(max(value, 0.0), 1.0)
+
+
+def _normalize_by(value: float, scale: float) -> float:
+    if scale <= 0.0:
+        return 0.0
+    return _clip01(value / scale)
+
+
+def _safe_std(values: list[float]) -> float:
+    usable = [value for value in values if value == value]
+    if len(usable) < 2:
+        return 0.0
+    mean = sum(usable) / len(usable)
+    variance = sum((value - mean) ** 2 for value in usable) / (len(usable) - 1)
+    return variance ** 0.5
+
+
+def _date_key(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        return datetime.fromisoformat(text).date().isoformat()
+    except ValueError:
+        return text[:10]
 
 
 def _normalize_food_text(value: str) -> str:
@@ -774,7 +912,7 @@ def _gi_symptoms(row: dict[str, float]) -> dict[str, float]:
 
 def _mh_symptoms(row: dict[str, float]) -> dict[str, float]:
     return {
-        name: 1.0 if _safe_float(row.get(column), 0.0) >= 2.0 else 0.0
+        name: 1.0 if _safe_float(row.get(column), 0.0) >= 1.0 else 0.0
         for name, column in MH_SYMPTOM_COLUMNS.items()
     }
 
@@ -891,9 +1029,756 @@ def _context(
             "alcohol_days_per_year": normalized_alcohol_frequency,
             "ever_smoked_flag": 1.0 if _safe_float(smq.get("SMQ020")) == 1.0 else 0.0,
             "current_smoker_flag": 1.0 if current_smoking_code in (1.0, 2.0) else 0.0,
+            "sleep_context_missing": 0.0 if sleep else 1.0,
+            "activity_context_missing": 0.0 if activity else 1.0,
+            "mcq_context_missing": 0.0 if mcq else 1.0,
+            "diq_context_missing": 0.0 if diq else 1.0,
+            "alq_context_missing": 0.0 if alq else 1.0,
+            "smq_context_missing": 0.0 if smq else 1.0,
+            "rx_context_missing": 0.0 if rx_rows else 1.0,
+            **_cohort_context_flags("nhanes"),
+            **_label_provenance_flags(gi_observed=True, mh_observed=True),
             **rx_context,
         }
     )
+
+
+def _ensure_ai4fooddb_extracted(root_dir: str | Path) -> Path:
+    root = Path(root_dir).expanduser()
+    participant_info = root / "participant_information.csv"
+    if participant_info.exists():
+        return root
+    archive_path = root / "AI4FoodDB.zip"
+    if archive_path.exists():
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(root)
+        if participant_info.exists():
+            return root
+    raise FileNotFoundError(
+        f"Could not find extracted AI4FoodDB files under {root}. "
+        "Expected participant_information.csv or AI4FoodDB.zip."
+    )
+
+
+def _rows_by_participant(rows: list[dict[str, str]]) -> dict[str, dict[str, str]]:
+    return {str(row.get("id") or ""): row for row in rows if row.get("id")}
+
+
+def _group_rows_by_participant(rows: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]:
+    grouped: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for row in rows:
+        participant_id = str(row.get("id") or "")
+        if participant_id:
+            grouped[participant_id].append(row)
+    return grouped
+
+
+def _aggregate_ai4fooddb_daily_directory(directory: Path) -> dict[str, dict[str, float]]:
+    if not directory.exists():
+        return {}
+    grouped_values: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for path in sorted(directory.glob("*.csv")):
+        participant_id = path.name.split("_", 2)[0] + "_" + path.name.split("_", 2)[1]
+        for row in _read_csv_rows(path):
+            for key, value in row.items():
+                if key == "timestamp":
+                    continue
+                grouped_values[participant_id][key].append(_safe_float(value, 0.0))
+    aggregates: dict[str, dict[str, float]] = {}
+    for participant_id, columns in grouped_values.items():
+        aggregates[participant_id] = {key: _safe_mean(values) for key, values in columns.items()}
+    return aggregates
+
+
+def _ai4fooddb_medication_context(row: dict[str, str]) -> dict[str, float]:
+    medication_columns = (
+        "oral_contraceptive",
+        "ring_contraceptive",
+        "antidepressants",
+        "antiacids",
+        "antihistamines",
+        "antiinflamatory",
+        "iron",
+        "calcium",
+        "antihypertensives",
+        "thyroid_hormone",
+        "antibiotics",
+        "other_medication",
+    )
+    medication_count = sum(1.0 for column in medication_columns if _safe_float(row.get(column), 0.0) >= 1.0)
+    return {
+        "medication_count": medication_count,
+        "any_medication": 1.0 if medication_count > 0.0 else 0.0,
+        "psych_medication_count": 1.0 if _safe_float(row.get("antidepressants"), 0.0) >= 1.0 else 0.0,
+        "gi_medication_count": 1.0 if _safe_float(row.get("antiacids"), 0.0) >= 1.0 else 0.0,
+        "any_psych_medication": 1.0 if _safe_float(row.get("antidepressants"), 0.0) >= 1.0 else 0.0,
+        "any_gi_medication": 1.0 if _safe_float(row.get("antiacids"), 0.0) >= 1.0 else 0.0,
+    }
+
+
+def _ai4fooddb_food_item(
+    participant: dict[str, str],
+    lifestyle: dict[str, str],
+    activity_summary: dict[str, float],
+    label: str,
+) -> FoodItem:
+    alcohol_midpoint = _parse_range_value(lifestyle.get("alcohol"), default=0.0)
+    compounds = {
+        "prescribed_kcal": _safe_float(participant.get("intervention_diet_kcal"), 0.0),
+        "water_ml": _safe_float(lifestyle.get("water_ml"), 0.0),
+        "other_beverages_ml": _safe_float(lifestyle.get("others_ml"), 0.0),
+        "meals_per_day": _safe_float(lifestyle.get("daily_meals"), 0.0),
+        "appetite_score": _safe_float(lifestyle.get("appetite"), 0.0),
+        "alcohol_units_midpoint": alcohol_midpoint,
+        "avg_daily_steps": activity_summary.get("steps", 0.0),
+        "avg_daily_calories": activity_summary.get("calories", 0.0),
+    }
+    return FoodItem(
+        food_id=f"ai4fooddb::{participant.get('id', 'unknown')}::{label}",
+        name=f"AI4FoodDB proxy diet {label}",
+        compounds={key: value for key, value in compounds.items() if value > 0.0},
+        metadata={
+            "source": "AI4FoodDB-proxy",
+            "participant_id": str(participant.get("id") or ""),
+            "diet_kcal": str(participant.get("intervention_diet_kcal") or ""),
+        },
+    )
+
+
+def _ai4fooddb_context(
+    participant: dict[str, str],
+    lifestyle: dict[str, str],
+    health: dict[str, str],
+    anthropometrics: dict[str, str],
+    biomarkers: dict[str, str],
+    oviedo: dict[str, str],
+    activity_summary: dict[str, float],
+) -> ContextFeatures:
+    illness_columns = (
+        "hyperthyroidism",
+        "hypothyroidism",
+        "hypercholesterolemia",
+        "triglyceridemia",
+        "hypertension",
+        "depression",
+        "diabetes",
+        "lactose_intolerance",
+        "other_illness",
+    )
+    chronic_condition_count = sum(1.0 for column in illness_columns if _safe_float(health.get(column), 0.0) >= 1.0)
+    cigarettes_per_day = sum(
+        _safe_float(lifestyle.get(column), 0.0) for column in ("cigarettes_day", "cigars_day", "pipe_day")
+    )
+    alcohol_midpoint = _parse_range_value(lifestyle.get("alcohol"), default=0.0)
+    sleep_hours = _safe_mean(
+        [
+            _safe_float(lifestyle.get("sleep_weekdays"), 0.0),
+            _safe_float(lifestyle.get("sleep_weekend"), 0.0),
+            _safe_float(oviedo.get("6a_hours_sleep"), 0.0),
+        ]
+    )
+    values = {
+        "age_years": _safe_float(participant.get("age"), 0.0),
+        "female": 1.0 if str(participant.get("sex") or "").strip().casefold() == "female" else 0.0,
+        "sleep_hours": sleep_hours,
+        "vigorous_work": 1.0 if activity_summary.get("minutes_in_default_zone_3", 0.0) > 0.0 else 0.0,
+        "moderate_work": 1.0 if activity_summary.get("minutes_in_default_zone_2", 0.0) > 0.0 else 0.0,
+        "walk_bike": 1.0 if activity_summary.get("distance", 0.0) > 0.0 else 0.0,
+        "activity_days": 7.0 if activity_summary else 0.0,
+        "avg_daily_steps": activity_summary.get("steps", 0.0),
+        "avg_daily_distance": activity_summary.get("distance", 0.0),
+        "resting_heart_rate": activity_summary.get("resting_heart_rate", 0.0),
+        "chronic_condition_count": chronic_condition_count,
+        "any_chronic_condition": 1.0 if chronic_condition_count > 0.0 else 0.0,
+        "diabetes_flag": 1.0 if _safe_float(health.get("diabetes"), 0.0) >= 1.0 else 0.0,
+        "borderline_diabetes_flag": 0.0,
+        "alcohol_use_flag": 1.0 if alcohol_midpoint > 0.0 else 0.0,
+        "heavy_alcohol_flag": 1.0 if alcohol_midpoint >= 10.0 else 0.0,
+        "alcohol_days_per_year": 365.0 if alcohol_midpoint > 0.0 else 0.0,
+        "ever_smoked_flag": 1.0 if cigarettes_per_day > 0.0 else 0.0,
+        "current_smoker_flag": 1.0 if cigarettes_per_day > 0.0 else 0.0,
+        "bmi_kg_m2": _safe_float(anthropometrics.get("bmi_kg_m2"), 0.0),
+        "waist_cm": _safe_float(anthropometrics.get("waist_cm"), 0.0),
+        "visceral_fat_level": _safe_float(anthropometrics.get("visceral_fat_level"), 0.0),
+        "glucose_mg_dl": _safe_float(biomarkers.get("glu_mg_dl"), 0.0),
+        "hba1c_perc": _safe_float(biomarkers.get("hba1c_perc"), 0.0),
+        "cholesterol_mg_dl": _safe_float(biomarkers.get("chol_mg_dl"), 0.0),
+        "triglycerides_mg_dl": _safe_float(biomarkers.get("tri_mg_dl"), 0.0),
+        "hdl_mg_dl": _safe_float(biomarkers.get("hdl_mg_dl"), 0.0),
+        "ldl_mg_dl": _safe_float(biomarkers.get("ldl_mg_dl"), 0.0),
+        "crp_mg_dl": _safe_float(biomarkers.get("crp_mg_dl"), 0.0),
+        "sleep_satisfaction_score": _safe_float(oviedo.get("sleep_satisfaction_score"), 0.0),
+        "insomnia_score": _safe_float(oviedo.get("insomnia_score"), 0.0),
+        "somnolence_score": _safe_float(oviedo.get("somnolence_score"), 0.0),
+        **_cohort_context_flags("ai4fooddb"),
+        **_label_provenance_flags(gi_observed=True, mh_observed=True),
+    }
+    values.update(_ai4fooddb_medication_context(health))
+    return ContextFeatures(values=values)
+
+
+def _ai4fooddb_symptoms(
+    lifestyle: dict[str, str],
+    oviedo: dict[str, str],
+    dass: dict[str, str],
+) -> SymptomState:
+    defecation_rate = _defecation_rate_per_day(lifestyle.get("defecation"))
+    constipation = 1.0 if 0.0 < defecation_rate < 1.0 else 0.0
+    diarrhea = 1.0 if defecation_rate > 2.0 else 0.0
+    gi = {
+        "bowel_urgency": diarrhea,
+        "constipation": constipation,
+        "diarrhea": diarrhea,
+        "abnormal_stool_form": 1.0 if constipation or diarrhea else 0.0,
+        "bowel_frequency_irregular": 1.0 if defecation_rate not in (0.0, 1.0) else 0.0,
+    }
+    mh = {
+        "anhedonia": _bounded_score(dass.get("16_no_enthusiasm"), 3.0),
+        "depressed_mood": _bounded_score(dass.get("depression_score"), 21.0),
+        "sleep_disturbance": max(
+            _bounded_score(oviedo.get("insomnia_score"), 45.0),
+            _bounded_score(lifestyle.get("insomnia"), 1.0),
+        ),
+        "fatigue": max(
+            _bounded_score(oviedo.get("somnolence_score"), 30.0),
+            _bounded_score(oviedo.get("7_tiredness_not_sleep"), 4.0),
+        ),
+        "appetite_change": _bounded_score(lifestyle.get("appetite"), 5.0),
+        "low_self_worth": _bounded_score(dass.get("17_selfworth"), 3.0),
+        "concentration_difficulty": _bounded_score(dass.get("stress_score"), 21.0),
+        "psychomotor_change": _bounded_score(dass.get("11_agitation"), 3.0),
+    }
+    return SymptomState(gi=gi, mh=mh)
+
+
+def load_ai4fooddb_population_dataset(
+    root_dir: str | Path = DEFAULT_AI4FOODDB_ROOT,
+    max_patients: int | None = None,
+) -> list[PatientTrajectory]:
+    root = _ensure_ai4fooddb_extracted(root_dir)
+    participant_rows = _read_csv_rows(root / "participant_information.csv")
+    participants_by_id = _rows_by_participant(participant_rows)
+    lifestyle_by_id = _rows_by_participant(_read_csv_rows(root / "DS2_LifestyleHealth" / "lifestyle.csv"))
+    health_by_id = _rows_by_participant(_read_csv_rows(root / "DS2_LifestyleHealth" / "health.csv"))
+    anthropometrics_by_id = _group_rows_by_participant(
+        _read_csv_rows(root / "DS1_AnthropometricMeasurements" / "anthropometrics.csv")
+    )
+    biomarkers_by_id = _group_rows_by_participant(_read_csv_rows(root / "DS4_Biomarkers" / "biomarkers.csv"))
+    oviedo_by_id = _group_rows_by_participant(_read_csv_rows(root / "DS8_SleepActivity" / "OviedoSleepQuestionnaire.csv"))
+    dass_by_id = _group_rows_by_participant(_read_csv_rows(root / "DS9_EmotionalState" / "DASS-21.csv"))
+    activity_by_id = _aggregate_ai4fooddb_daily_directory(root / "DS7_PhysicalActivity" / "additional_physical_activity_data")
+
+    trajectories: list[PatientTrajectory] = []
+    for participant_id in sorted(participants_by_id):
+        participant = participants_by_id[participant_id]
+        lifestyle = lifestyle_by_id.get(participant_id, {})
+        health = health_by_id.get(participant_id, {})
+        baseline_anthropometrics = _earliest_row(anthropometrics_by_id.get(participant_id, []))
+        followup_anthropometrics = _latest_row(anthropometrics_by_id.get(participant_id, []))
+        baseline_biomarkers = _earliest_row(biomarkers_by_id.get(participant_id, []))
+        followup_biomarkers = _latest_row(biomarkers_by_id.get(participant_id, []))
+        baseline_oviedo = _earliest_row(oviedo_by_id.get(participant_id, []))
+        followup_oviedo = _latest_row(oviedo_by_id.get(participant_id, []))
+        followup_dass = _latest_row(dass_by_id.get(participant_id, []))
+        activity_summary = activity_by_id.get(participant_id, {})
+
+        baseline_context = _ai4fooddb_context(
+            participant,
+            lifestyle,
+            health,
+            baseline_anthropometrics,
+            baseline_biomarkers,
+            baseline_oviedo,
+            activity_summary,
+        )
+        followup_context = _ai4fooddb_context(
+            participant,
+            lifestyle,
+            health,
+            followup_anthropometrics or baseline_anthropometrics,
+            followup_biomarkers or baseline_biomarkers,
+            followup_oviedo or baseline_oviedo,
+            activity_summary,
+        )
+        target_symptoms = _ai4fooddb_symptoms(lifestyle, followup_oviedo or baseline_oviedo, followup_dass)
+        baseline_symptoms = _neutral_symptoms(target_symptoms)
+        observations = [
+            PatientObservation(
+                time_index=1,
+                food=_ai4fooddb_food_item(participant, lifestyle, activity_summary, "baseline"),
+                symptoms=baseline_symptoms,
+                context=baseline_context,
+            ),
+            PatientObservation(
+                time_index=2,
+                food=_ai4fooddb_food_item(participant, lifestyle, activity_summary, "followup"),
+                symptoms=target_symptoms,
+                context=followup_context,
+            ),
+        ]
+        trajectories.append(
+            PatientTrajectory(
+                patient_id=f"ai4fooddb::{participant_id}",
+                observations=observations,
+            )
+        )
+        if max_patients is not None and len(trajectories) >= max_patients:
+            break
+    return trajectories
+
+
+def _foodnextdb_majority_labels(path: Path) -> dict[str, tuple[str, str, str]]:
+    grouped: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    for row in _read_csv_rows(path):
+        image_id = str(row.get("id") or "")
+        if not image_id:
+            continue
+        for field in ("category", "subcategory", "cooking_style"):
+            value = str(row.get(field) or "").strip()
+            if value:
+                grouped[image_id][field][value] += 1
+    resolved: dict[str, tuple[str, str, str]] = {}
+    for image_id, fields in grouped.items():
+        category = max(fields.get("category", {"": 1}).items(), key=lambda item: item[1])[0]
+        subcategory = max(fields.get("subcategory", {"": 1}).items(), key=lambda item: item[1])[0]
+        cooking_style = max(fields.get("cooking_style", {"": 1}).items(), key=lambda item: item[1])[0]
+        resolved[image_id] = (category, subcategory, cooking_style)
+    return resolved
+
+
+def _food_label_proxy_compounds(category: str, subcategory: str, cooking_style: str) -> dict[str, float]:
+    category_text = f"{category} {subcategory}".casefold()
+    style_text = cooking_style.casefold()
+    compounds: dict[str, float] = defaultdict(float)
+
+    if "water" in category_text:
+        compounds["water"] += 1.5
+    if "fruit" in category_text:
+        compounds["fiber"] += 1.0
+        compounds["sugar"] += 0.4
+        compounds["carbohydrate"] += 0.4
+        compounds["water"] += 0.5
+    if "vegetable" in category_text or "greens" in category_text or "gazpacho" in category_text or "salmorejo" in category_text:
+        compounds["fiber"] += 1.0
+        compounds["carbohydrate"] += 0.2
+        compounds["water"] += 0.4
+    if "bread" in category_text or "pasta" in category_text or "potato" in category_text or "cereal" in category_text:
+        compounds["carbohydrate"] += 1.0
+        compounds["kcal"] += 0.6
+    if "whole grain" in category_text or "legume" in category_text or "nut" in category_text:
+        compounds["fiber"] += 0.9
+        compounds["protein"] += 0.4
+        compounds["carbohydrate"] += 0.5
+    if "fish" in category_text or "seafood" in category_text:
+        compounds["protein"] += 0.8
+        compounds["polyunsaturated_fat"] += 0.4
+        compounds["kcal"] += 0.5
+    if "meat" in category_text or "poultry" in category_text or "egg" in category_text:
+        compounds["protein"] += 0.9
+        compounds["total_fat"] += 0.5
+        compounds["cholesterol"] += 0.4
+        compounds["kcal"] += 0.7
+    if "cured meat" in category_text or "cold cut" in category_text:
+        compounds["sodium"] += 0.8
+        compounds["saturated_fat"] += 0.6
+    if "cheese" in category_text or "dairy" in category_text or "milk" in category_text or "yogurt" in category_text:
+        compounds["protein"] += 0.5
+        compounds["total_fat"] += 0.4
+        compounds["saturated_fat"] += 0.3
+    if "olive oil" in category_text or "oil" in category_text or "fat" in category_text:
+        compounds["monounsaturated_fat"] += 0.8
+        compounds["total_fat"] += 1.0
+        compounds["kcal"] += 0.8
+    if "soft drink" in category_text or "sweet" in category_text or "pastr" in category_text or "biscuit" in category_text:
+        compounds["sugar"] += 1.1
+        compounds["carbohydrate"] += 0.8
+        compounds["kcal"] += 0.8
+    if "alcohol" in category_text:
+        compounds["alcohol"] += 1.0
+        compounds["water"] += 0.2
+    if "coffee" in category_text or "infusion" in category_text:
+        compounds["caffeine"] += 0.7
+        compounds["water"] += 0.3
+    if "fast food" in category_text:
+        compounds["total_fat"] += 1.0
+        compounds["saturated_fat"] += 0.7
+        compounds["sodium"] += 0.8
+        compounds["carbohydrate"] += 0.7
+        compounds["kcal"] += 1.0
+    if "sauce" in category_text or "condiment" in category_text or "olive" in category_text:
+        compounds["sodium"] += 0.4
+        compounds["total_fat"] += 0.3
+    if "traditional mediterranean dishes" in category.casefold():
+        compounds["fiber"] += 0.4
+        compounds["protein"] += 0.5
+        compounds["carbohydrate"] += 0.6
+        compounds["total_fat"] += 0.3
+        compounds["kcal"] += 0.9
+
+    if "fried" in style_text:
+        compounds["total_fat"] += 0.5
+        compounds["saturated_fat"] += 0.2
+        compounds["kcal"] += 0.4
+    if "preserved" in style_text or "canned" in style_text or "jarred" in style_text:
+        compounds["sodium"] += 0.4
+    if "fresh" in style_text:
+        compounds["water"] += 0.2
+    if "fermented" in style_text:
+        compounds["sodium"] += 0.1
+
+    return dict(compounds)
+
+
+def _load_foodnextdb_daily_foods(root_dir: str | Path = DEFAULT_FOODNEXTDB_ROOT) -> dict[str, dict[str, FoodItem]]:
+    root = Path(root_dir).expanduser()
+    if not root.exists():
+        return {}
+    participant_foods: dict[str, dict[str, FoodItem]] = {}
+    for participant_dir in sorted(path for path in root.iterdir() if path.is_dir()):
+        participant_id = participant_dir.name
+        timestamp_path = participant_dir / f"{participant_id}_timestamps.csv"
+        labels_path = participant_dir / f"{participant_id}_labeled_data.csv"
+        if not timestamp_path.exists() or not labels_path.exists():
+            continue
+        labels_by_image = _foodnextdb_majority_labels(labels_path)
+        timestamps = _read_csv_rows(timestamp_path)
+        compounds_by_date: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        categories_by_date: dict[str, list[str]] = defaultdict(list)
+        for row in timestamps:
+            image_id = str(row.get("id") or "")
+            date = _date_key(row.get("timestamp"))
+            if not image_id or not date or image_id not in labels_by_image:
+                continue
+            category, subcategory, cooking_style = labels_by_image[image_id]
+            categories_by_date[date].append(subcategory or category)
+            for compound, amount in _food_label_proxy_compounds(category, subcategory, cooking_style).items():
+                compounds_by_date[date][compound] += amount
+        if not compounds_by_date:
+            continue
+        participant_foods[participant_id] = {
+            date: FoodItem(
+                food_id=f"foodnextdb::{participant_id}::{date}",
+                name=", ".join(categories_by_date[date][:3]) or "FoodNExtDB day",
+                compounds=dict(compounds),
+                metadata={
+                    "source": "FoodNExtDB",
+                    "meal_event_count": float(len(categories_by_date[date])),
+                    "top_labels": " | ".join(categories_by_date[date][:5]),
+                },
+            )
+            for date, compounds in compounds_by_date.items()
+        }
+    return participant_foods
+
+
+def _aggregate_daily_time_series_directory(
+    directory: Path,
+    *,
+    timestamp_column: str,
+) -> dict[str, dict[str, dict[str, float]]]:
+    if not directory.exists():
+        return {}
+    result: dict[str, dict[str, dict[str, list[float]]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for path in sorted(directory.glob("*.csv")):
+        participant_id = path.name.split("_", 2)[0] + "_" + path.name.split("_", 2)[1]
+        for row in _read_csv_rows(path):
+            date = _date_key(row.get(timestamp_column))
+            if not date:
+                continue
+            for key, value in row.items():
+                if key == timestamp_column:
+                    continue
+                result[participant_id][date][key].append(_safe_float(value, 0.0))
+    aggregated: dict[str, dict[str, dict[str, float]]] = {}
+    for participant_id, by_date in result.items():
+        aggregated[participant_id] = {}
+        for date, columns in by_date.items():
+            aggregated[participant_id][date] = {key: _safe_mean(values) for key, values in columns.items()}
+    return aggregated
+
+
+def _aggregate_daily_sleep_sessions(directory: Path) -> dict[str, dict[str, dict[str, float]]]:
+    if not directory.exists():
+        return {}
+    result: dict[str, dict[str, dict[str, list[float]]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for path in sorted(directory.glob("*.csv")):
+        participant_id = path.name.split("_", 2)[0] + "_" + path.name.split("_", 2)[1]
+        for row in _read_csv_rows(path):
+            date = _date_key(row.get("start_time"))
+            if not date:
+                continue
+            for key, value in row.items():
+                if key in {"sleep_id", "start_time", "end_time", "main_sleep"}:
+                    continue
+                result[participant_id][date][key].append(_safe_float(value, 0.0))
+    aggregated: dict[str, dict[str, dict[str, float]]] = {}
+    for participant_id, by_date in result.items():
+        aggregated[participant_id] = {}
+        for date, columns in by_date.items():
+            aggregated[participant_id][date] = {key: _safe_mean(values) for key, values in columns.items()}
+    return aggregated
+
+
+def _aggregate_daily_glucose(directory: Path) -> dict[str, dict[str, dict[str, float]]]:
+    if not directory.exists():
+        return {}
+    aggregated: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
+    for path in sorted(directory.glob("*.csv")):
+        participant_id = path.name.split("_", 2)[0] + "_" + path.name.split("_", 2)[1]
+        values_by_date: dict[str, list[float]] = defaultdict(list)
+        for row in _read_csv_rows(path):
+            date = _date_key(row.get("timestamp"))
+            if not date:
+                continue
+            values_by_date[date].append(_safe_float(row.get("glucose_value_in_mg_dl"), 0.0))
+        for date, values in values_by_date.items():
+            usable = [value for value in values if value > 0.0]
+            if not usable:
+                continue
+            aggregated[participant_id][date] = {
+                "glucose_mean": _safe_mean(usable),
+                "glucose_max": max(usable),
+                "glucose_std": _safe_std(usable),
+                "glucose_excursion": max(usable) - min(usable),
+                "glucose_readings": float(len(usable)),
+            }
+    return dict(aggregated)
+
+
+def _dass_by_visit(rows: list[dict[str, str]]) -> dict[float, dict[str, str]]:
+    return {_safe_float(row.get("visit"), 0.0): row for row in rows}
+
+
+def _baseline_gi_priors(lifestyle: dict[str, str]) -> tuple[float, float, float]:
+    defecation_rate = _defecation_rate_per_day(lifestyle.get("defecation"))
+    constipation_prior = 0.7 if 0.0 < defecation_rate < 1.0 else 0.1
+    diarrhea_prior = 0.7 if defecation_rate > 2.0 else 0.1
+    irregular_prior = 0.7 if defecation_rate not in (0.0, 1.0) else 0.1
+    return constipation_prior, diarrhea_prior, irregular_prior
+
+
+def _temporal_ai4fooddb_symptoms(
+    *,
+    date: str,
+    lifestyle: dict[str, str],
+    participant: dict[str, str],
+    daily_food: FoodItem | None,
+    daily_activity: dict[str, float],
+    daily_stress: dict[str, float],
+    daily_sleep_quality: dict[str, float],
+    daily_sleep_session: dict[str, float],
+    daily_hrv: dict[str, float],
+    daily_glucose: dict[str, float],
+    dass_rows: list[dict[str, str]],
+) -> SymptomState:
+    food_compounds = daily_food.compounds if daily_food is not None else {}
+    constipation_prior, diarrhea_prior, irregular_prior = _baseline_gi_priors(lifestyle)
+    stress_norm = _normalize_by(daily_stress.get("stress_score", 0.0), 100.0)
+    poor_sleep = 1.0 - _normalize_by(daily_sleep_quality.get("overall_score", 0.0), 100.0)
+    sleep_debt = _clip01((420.0 - daily_sleep_session.get("minutes_asleep", 420.0)) / 180.0)
+    low_activity = 1.0 - _normalize_by(daily_activity.get("steps", 0.0), 8000.0)
+    low_water = 1.0 - _normalize_by(food_compounds.get("water", 0.0) + _safe_float(lifestyle.get("water_ml"), 0.0) / 1000.0, 3.0)
+    fiber_norm = _normalize_by(food_compounds.get("fiber", 0.0), 5.0)
+    sugar_norm = _normalize_by(food_compounds.get("sugar", 0.0), 5.0)
+    fat_norm = _normalize_by(food_compounds.get("total_fat", 0.0), 4.0)
+    alcohol_norm = _normalize_by(food_compounds.get("alcohol", 0.0), 2.0)
+    caffeine_norm = _normalize_by(food_compounds.get("caffeine", 0.0), 2.0)
+    glucose_variability = _normalize_by(daily_glucose.get("glucose_excursion", 0.0), 80.0)
+    constipation = _clip01(
+        0.35 * constipation_prior
+        + 0.15 * low_water
+        + 0.15 * low_activity
+        + 0.15 * (1.0 - fiber_norm)
+        + 0.10 * poor_sleep
+        + 0.10 * sleep_debt
+        + 0.10 * stress_norm
+    )
+    diarrhea = _clip01(
+        0.30 * diarrhea_prior
+        + 0.20 * stress_norm
+        + 0.15 * sugar_norm
+        + 0.10 * fat_norm
+        + 0.10 * alcohol_norm
+        + 0.10 * caffeine_norm
+        + 0.05 * glucose_variability
+    )
+    irregularity = _clip01(max(irregular_prior, constipation, diarrhea, abs(constipation - diarrhea)))
+    bowel_urgency = _clip01(0.65 * diarrhea + 0.20 * stress_norm + 0.15 * caffeine_norm)
+    abnormal_stool = _clip01(max(constipation, diarrhea))
+
+    dass_visit_map = _dass_by_visit(dass_rows)
+    participant_mood_anchor = _bounded_score(dass_visit_map.get(3.0, dass_visit_map.get(2.0, {})).get("depression_score"), 21.0)
+    baseline_anxiety_anchor = _bounded_score(dass_visit_map.get(3.0, dass_visit_map.get(2.0, {})).get("anxiety_score"), 21.0)
+    stress_level = _clip01(0.75 * stress_norm + 0.15 * poor_sleep + 0.10 * baseline_anxiety_anchor)
+    gi_scores = {
+        "bowel_urgency": bowel_urgency,
+        "constipation": constipation,
+        "diarrhea": diarrhea,
+        "abnormal_stool_form": abnormal_stool,
+        "bowel_frequency_irregular": irregularity,
+    }
+    gi = dict(gi_scores)
+    mh = {"stress_level": 1.0 if stress_level >= 0.45 else 0.0}
+    return SymptomState(gi=gi, mh=mh)
+
+
+def _temporal_ai4fooddb_context(
+    *,
+    participant: dict[str, str],
+    lifestyle: dict[str, str],
+    health: dict[str, str],
+    anthropometrics: dict[str, str],
+    daily_activity: dict[str, float],
+    daily_stress: dict[str, float],
+    daily_sleep_quality: dict[str, float],
+    daily_sleep_session: dict[str, float],
+    daily_hrv: dict[str, float],
+    daily_glucose: dict[str, float],
+) -> ContextFeatures:
+    base_context = _ai4fooddb_context(
+        participant,
+        lifestyle,
+        health,
+        anthropometrics,
+        {},
+        {},
+        daily_activity,
+    ).values
+    base_context.update(
+        {
+            "daily_stress_score": daily_stress.get("stress_score", 0.0),
+            "daily_sleep_points": daily_stress.get("sleep_points", 0.0),
+            "daily_responsiveness_points": daily_stress.get("responsiveness_points", 0.0),
+            "daily_exertion_points": daily_stress.get("exertion_points", 0.0),
+            "sleep_quality_score": daily_sleep_quality.get("overall_score", 0.0),
+            "sleep_restlessness": daily_sleep_quality.get("restlessness", 0.0),
+            "minutes_asleep": daily_sleep_session.get("minutes_asleep", 0.0),
+            "minutes_awake": daily_sleep_session.get("minutes_awake", 0.0),
+            "rmssd": daily_hrv.get("rmssd", 0.0),
+            "nrem_hr": daily_hrv.get("nrem_hr", 0.0),
+            "hrv_entropy": daily_hrv.get("entropy", 0.0),
+            "glucose_mean": daily_glucose.get("glucose_mean", 0.0),
+            "glucose_max": daily_glucose.get("glucose_max", 0.0),
+            "glucose_std": daily_glucose.get("glucose_std", 0.0),
+            "glucose_excursion": daily_glucose.get("glucose_excursion", 0.0),
+            **_cohort_context_flags("ai4fooddb_temporal"),
+            **_label_provenance_flags(gi_observed=False, mh_observed=True),
+        }
+    )
+    base_context.update(_missing_indicator("activity_stream", daily_activity))
+    base_context.update(_missing_indicator("stress_stream", daily_stress))
+    base_context.update(_missing_indicator("sleep_quality_stream", daily_sleep_quality))
+    base_context.update(_missing_indicator("sleep_session_stream", daily_sleep_session))
+    base_context.update(_missing_indicator("hrv_stream", daily_hrv))
+    base_context.update(_missing_indicator("glucose_stream", daily_glucose))
+    return ContextFeatures(values=base_context)
+
+
+def load_ai4fooddb_temporal_population_dataset(
+    root_dir: str | Path = DEFAULT_AI4FOODDB_ROOT,
+    foodnextdb_root_dir: str | Path = DEFAULT_FOODNEXTDB_ROOT,
+    max_patients: int | None = None,
+    min_observations: int = 3,
+) -> list[PatientTrajectory]:
+    root = _ensure_ai4fooddb_extracted(root_dir)
+    participant_rows = _read_csv_rows(root / "participant_information.csv")
+    participants_by_id = _rows_by_participant(participant_rows)
+    lifestyle_by_id = _rows_by_participant(_read_csv_rows(root / "DS2_LifestyleHealth" / "lifestyle.csv"))
+    health_by_id = _rows_by_participant(_read_csv_rows(root / "DS2_LifestyleHealth" / "health.csv"))
+    anthropometrics_by_id = _group_rows_by_participant(
+        _read_csv_rows(root / "DS1_AnthropometricMeasurements" / "anthropometrics.csv")
+    )
+    dass_by_id = _group_rows_by_participant(_read_csv_rows(root / "DS9_EmotionalState" / "DASS-21.csv"))
+    food_by_id = _load_foodnextdb_daily_foods(foodnextdb_root_dir)
+    activity_by_id = _aggregate_daily_time_series_directory(
+        root / "DS7_PhysicalActivity" / "additional_physical_activity_data",
+        timestamp_column="timestamp",
+    )
+    stress_by_id = _aggregate_daily_time_series_directory(
+        root / "DS9_EmotionalState" / "stress_score",
+        timestamp_column="timestamp",
+    )
+    sleep_quality_by_id = _aggregate_daily_sleep_sessions(root / "DS8_SleepActivity" / "sleep_quality")
+    sleep_session_by_id = _aggregate_daily_sleep_sessions(root / "DS8_SleepActivity" / "additional_sleep_data")
+    hrv_by_id = _aggregate_daily_time_series_directory(
+        root / "DS8_SleepActivity" / "heart_rate_variability",
+        timestamp_column="timestamp",
+    )
+    glucose_by_id = _aggregate_daily_glucose(root / "DS4_Biomarkers" / "glucose_levels")
+
+    trajectories: list[PatientTrajectory] = []
+    for participant_id in sorted(participants_by_id):
+        participant = participants_by_id[participant_id]
+        lifestyle = lifestyle_by_id.get(participant_id, {})
+        health = health_by_id.get(participant_id, {})
+        anthropometrics = _latest_row(anthropometrics_by_id.get(participant_id, []))
+        dates = sorted(
+            set(food_by_id.get(participant_id, {}))
+            | set(activity_by_id.get(participant_id, {}))
+            | set(stress_by_id.get(participant_id, {}))
+            | set(sleep_quality_by_id.get(participant_id, {}))
+            | set(sleep_session_by_id.get(participant_id, {}))
+            | set(hrv_by_id.get(participant_id, {}))
+            | set(glucose_by_id.get(participant_id, {}))
+        )
+        observations: list[PatientObservation] = []
+        first_date = datetime.fromisoformat(dates[0]).date() if dates else None
+        for index, date in enumerate(dates, start=1):
+            daily_activity = activity_by_id.get(participant_id, {}).get(date, {})
+            daily_stress = stress_by_id.get(participant_id, {}).get(date, {})
+            daily_sleep_quality = sleep_quality_by_id.get(participant_id, {}).get(date, {})
+            daily_sleep_session = sleep_session_by_id.get(participant_id, {}).get(date, {})
+            daily_hrv = hrv_by_id.get(participant_id, {}).get(date, {})
+            daily_glucose = glucose_by_id.get(participant_id, {}).get(date, {})
+            daily_food = food_by_id.get(participant_id, {}).get(
+                date,
+                _ai4fooddb_food_item(participant, lifestyle, daily_activity, date),
+            )
+            symptoms = _temporal_ai4fooddb_symptoms(
+                date=date,
+                lifestyle=lifestyle,
+                participant=participant,
+                daily_food=daily_food,
+                daily_activity=daily_activity,
+                daily_stress=daily_stress,
+                daily_sleep_quality=daily_sleep_quality,
+                daily_sleep_session=daily_sleep_session,
+                daily_hrv=daily_hrv,
+                daily_glucose=daily_glucose,
+                dass_rows=dass_by_id.get(participant_id, []),
+            )
+            context = _temporal_ai4fooddb_context(
+                participant=participant,
+                lifestyle=lifestyle,
+                health=health,
+                anthropometrics=anthropometrics,
+                daily_activity=daily_activity,
+                daily_stress=daily_stress,
+                daily_sleep_quality=daily_sleep_quality,
+                daily_sleep_session=daily_sleep_session,
+                daily_hrv=daily_hrv,
+                daily_glucose=daily_glucose,
+            )
+            context.values.update(_missing_indicator("food_log", daily_food.compounds))
+            observations.append(
+                PatientObservation(
+                    time_index=((datetime.fromisoformat(date).date() - first_date).days + 1) if first_date is not None else index,
+                    food=FoodItem(
+                        food_id=daily_food.food_id,
+                        name=daily_food.name,
+                        compounds=daily_food.compounds,
+                        metadata={**daily_food.metadata, "date": date, "source": "AI4FoodDB-temporal"},
+                    ),
+                    symptoms=symptoms,
+                    context=context,
+                )
+            )
+        if len(observations) < min_observations:
+            continue
+        trajectories.append(PatientTrajectory(patient_id=f"ai4fooddb-temporal::{participant_id}", observations=observations))
+        if max_patients is not None and len(trajectories) >= max_patients:
+            break
+    return trajectories
 
 
 def load_nhanes_population_dataset(
@@ -985,6 +1870,42 @@ def load_nhanes_population_dataset(
             break
 
     return trajectories
+
+
+def load_augmented_population_dataset(
+    nhanes_root_dir: str | Path = DEFAULT_NHANES_ROOT,
+    ai4fooddb_root_dir: str | Path = DEFAULT_AI4FOODDB_ROOT,
+    foodnextdb_root_dir: str | Path = DEFAULT_FOODNEXTDB_ROOT,
+    max_nhanes_patients: int | None = None,
+    max_ai4fooddb_patients: int | None = None,
+    temporal_ai4fooddb: bool = False,
+) -> list[PatientTrajectory]:
+    if temporal_ai4fooddb:
+        ai4fooddb_trajectories = load_ai4fooddb_temporal_population_dataset(
+            ai4fooddb_root_dir,
+            foodnextdb_root_dir,
+            max_patients=max_ai4fooddb_patients,
+        )
+    else:
+        ai4fooddb_trajectories = load_ai4fooddb_population_dataset(
+            ai4fooddb_root_dir,
+            max_patients=max_ai4fooddb_patients,
+        )
+    return [
+        *load_nhanes_population_dataset(nhanes_root_dir, max_patients=max_nhanes_patients),
+        *ai4fooddb_trajectories,
+    ]
+
+
+def write_population_dataset_json(
+    trajectories: list[PatientTrajectory],
+    path: str | Path,
+) -> Path:
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = [asdict(trajectory) for trajectory in trajectories]
+    output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output_path
 
 
 def main(argv: list[str] | None = None) -> int:

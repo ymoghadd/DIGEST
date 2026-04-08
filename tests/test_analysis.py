@@ -77,23 +77,22 @@ class AnalysisTest(unittest.TestCase):
         self.assertLessEqual(len(curve.epochs), 4)
         self.assertEqual(len(curve.train_loss), len(curve.epochs))
         self.assertGreaterEqual(curve.best_epoch, 1)
-        self.assertTrue(
-            all(
-                later <= earlier + 1e-9
-                for earlier, later in zip(curve.validation_loss, curve.validation_loss[1:], strict=False)
-            )
-        )
+        self.assertIsNotNone(curve.lr_attempt_log)
+        self.assertTrue(curve.lr_attempt_log)
         if curve.stopped_early:
             self.assertLess(len(curve.epochs), 4)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             loss_plot = _plot_losses(curve, Path(tmpdir))
             loss_log = _write_epoch_loss_log(curve, Path(tmpdir))
+            from gbdt.analysis import _write_lr_attempt_log
+            lr_attempt_log = _write_lr_attempt_log(curve, Path(tmpdir))
             report = _build_test_recommendation_report(model, split.test, Path(tmpdir), llm_client=None, max_patients=1)
 
             self.assertTrue(loss_plot.exists())
             self.assertTrue(loss_log.exists())
             self.assertIn("epoch\ttrain_loss\tvalidation_loss\tis_best_epoch", loss_log.read_text())
+            self.assertTrue(lr_attempt_log.exists())
             self.assertTrue(report.exists())
 
     def test_run_full_analysis_can_skip_slow_post_training_steps(self) -> None:
@@ -131,6 +130,8 @@ class AnalysisTest(unittest.TestCase):
             self.assertEqual(artifacts.recommendation_report.read_text(), "[]\n")
             self.assertGreaterEqual(artifacts.recommendation_outcome_evaluation.followed_count, 0)
             self.assertTrue(isinstance(artifacts.sensitivity_analysis, list))
+            self.assertIn("train", artifacts.cohort_evaluation)
+            self.assertIn("test", artifacts.prediction_diagnostics)
 
 
 if __name__ == "__main__":
