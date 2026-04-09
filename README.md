@@ -108,6 +108,128 @@ python -m gbdt.analysis \
 If you want pooled NHANES + temporal AI4FoodDB instead, replace
 `--ai4fooddb-only` with `--include-ai4fooddb`.
 
+## IBS Transfer
+
+The repository now includes a transfer-learning path that:
+
+1. pretrains on temporal AI4FoodDB with proxy GI labels and observed daily stress
+2. creates a patient-level held-out split for the IBS multi-omics cohort
+3. fine-tunes on IBS-train
+4. selects on IBS-validation
+5. reports once on IBS-test
+
+Pretrain on temporal AI4FoodDB:
+
+```bash
+python -m gbdt.analysis \
+  --output-dir /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned \
+  --ai4fooddb-only \
+  --temporal-ai4fooddb \
+  --epochs 40
+```
+
+Write the IBS patient-level split manifest:
+
+```bash
+python -m gbdt.data_sources \
+  --write-ibs-split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --ibs-train-ratio 0.7 \
+  --ibs-validation-ratio 0.15 \
+  --ibs-seed 0
+```
+
+Fine-tune the pretrained model on IBS and evaluate the held-out test set:
+
+```bash
+python -m gbdt.transfer \
+  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --output-dir /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal \
+  --epochs 20 \
+  --learning-rate 0.001 \
+  --prior-strength 0.02 \
+  --l1-cross-domain 0.0005
+```
+
+Train the IBS-only scratch baseline on the same patient split:
+
+```bash
+python -m gbdt.transfer_eval scratch \
+  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --output-dir /home/ubuntu/data/IBS_multi_omics/scratch_on_ibs_split \
+  --epochs 20 \
+  --learning-rate 0.001 \
+  --prior-strength 0.02 \
+  --l1-cross-domain 0.0005
+```
+
+Audit which manifest patients were dropped by the IBS loader because they did
+not yield usable trajectories:
+
+```bash
+python -m gbdt.transfer_eval audit \
+  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --output /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json
+```
+
+Bootstrap confidence intervals on the held-out IBS test set for a trained model:
+
+```bash
+python -m gbdt.transfer_eval bootstrap \
+  --model /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/best_model.json \
+  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --output /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json \
+  --resamples 200 \
+  --seed 0
+```
+
+Run a multi-seed fine-tuned-vs-scratch suite:
+
+```bash
+python -m gbdt.transfer_eval suite \
+  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --output-dir /home/ubuntu/data/IBS_multi_omics/multi_seed_suite \
+  --seeds 0,1,2 \
+  --epochs 20 \
+  --learning-rate 0.001 \
+  --prior-strength 0.02 \
+  --l1-cross-domain 0.0005
+```
+
+Key outputs:
+
+- AI4FoodDB pretraining summary: `/home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/summary.json`
+- IBS transfer summary: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/summary.json`
+- IBS scratch summary: `/home/ubuntu/data/IBS_multi_omics/scratch_on_ibs_split/summary.json`
+- IBS dropped-patient audit: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json`
+- IBS bootstrap confidence intervals: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json`
+- Multi-seed suite summary: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/suite_summary.json`
+
+If you add `--use-llm`, the recommender will still score foods with the GBDT
+model first, then ask a local OpenAI-compatible endpoint to choose among the
+top model-ranked candidates using the structured risky/safe family memory,
+habitual-food history, and substitution options. Without `--use-llm`, final
+recommendation selection remains purely model-driven.
+
+The default local endpoint configuration targets Ollama with `qwen3:8b`:
+
+```bash
+ollama pull qwen3:8b
+ollama serve
+```
+
+Optional environment variables:
+
+- `GBDT_LLM_BASE_URL` default: `http://127.0.0.1:11434/v1`
+- `GBDT_LLM_API_KEY` optional for endpoints that require auth
+
 ## Direction
 
 Useful next steps are:

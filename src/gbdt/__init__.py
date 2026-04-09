@@ -20,13 +20,14 @@ from .causal import (
     estimate_interventional_risk,
     r_sensitivity_analysis,
 )
-from .llm_client import FrozenHuggingFaceRecommendationClient
+from .llm_client import FrozenHuggingFaceRecommendationClient, LocalOpenAICompatibleRecommendationClient
 from .data_sources import (
     AccessMode,
     DatasetRecord,
     DatasetStageResult,
     default_data_root,
     download_dataset,
+    extract_ibs_multi_omics_patient_ids,
     get_dataset,
     list_datasets,
     load_ai4fooddb_population_dataset,
@@ -35,11 +36,13 @@ from .data_sources import (
     load_foodatlas_food_to_chemicals,
     load_foodatlas_tables,
     load_foodb_food_items,
+    load_ibs_multi_omics_population_dataset,
     load_nhanes_population_dataset,
     public_downloadable_datasets,
     render_download_guide,
     stage_all_datasets,
     stage_dataset,
+    write_ibs_multi_omics_split_manifest,
     write_catalog_json,
     write_population_dataset_json,
 )
@@ -123,6 +126,7 @@ __all__ = [
     "compare_models",
     "default_data_root",
     "download_dataset",
+    "extract_ibs_multi_omics_patient_ids",
     "estimate_family_counterfactuals",
     "estimate_interventional_risk",
     "evaluate_model",
@@ -135,7 +139,9 @@ __all__ = [
     "load_foodatlas_food_to_chemicals",
     "load_foodatlas_tables",
     "load_foodb_food_items",
+    "load_ibs_multi_omics_population_dataset",
     "load_nhanes_population_dataset",
+    "LocalOpenAICompatibleRecommendationClient",
     "make_proposal_baselines",
     "paired_wilcoxon_signed_rank",
     "public_downloadable_datasets",
@@ -149,5 +155,6 @@ __all__ = [
     "stage_dataset",
     "train_test_split_by_patient",
     "write_catalog_json",
+    "write_ibs_multi_omics_split_manifest",
     "write_population_dataset_json",
 ]

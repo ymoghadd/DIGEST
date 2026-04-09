@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import json
 
+from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import JointSymptomRiskModel
 from .schemas import CandidateFoodScore, ContextFeatures, FoodItem, FoodSubstitution, PatientObservation, Recommendation, SymptomState
 
@@ -24,6 +26,9 @@ class GBDTRecommender:
     likely_safe_foods: set[str] = field(default_factory=set)
     preferred_safe_foods: set[str] = field(default_factory=set)
     rollout_horizon: int = 1
+    temporal_proxy_min_range: float = 0.03
+    temporal_proxy_max_weight: float = 0.35
+    anchor_family_retention_weight: float = 0.2
 
     @staticmethod
     def _clip01(value: float) -> float:
@@ -117,11 +122,6 @@ class GBDTRecommender:
         gi_total = sum(step.aggregate()[0] for step in rollout) / len(rollout)
         mh_total = sum(step.aggregate()[1] for step in rollout) / len(rollout)
         objective = self.alpha * gi_total + (1.0 - self.alpha) * mh_total
-        temporal_proxy_objective = self._temporal_proxy_objective(food, previous_symptoms, context)
-        if temporal_proxy_objective is not None:
-            # The temporal cohort's counterfactual risk head can collapse across candidate foods.
-            # Blend in a direct proxy-state objective so ranking still reflects actionable differences.
-            objective = 0.2 * objective + 0.8 * temporal_proxy_objective
         family_exposures = self.model.knowledge_graph.family_exposures(food)
         pathway_activations = self.model.knowledge_graph.pathway_activations(food)
         return CandidateFoodScore(
@@ -132,15 +132,104 @@ class GBDTRecommender:
             pathway_activations=pathway_activations,
         )
 
+    def _apply_temporal_proxy_backstop(
+        self,
+        ranked_all: list[CandidateFoodScore],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+    ) -> list[CandidateFoodScore]:
+        if not ranked_all:
+            return ranked_all
+        proxy_values = {
+            score.food.food_id: self._temporal_proxy_objective(score.food, previous_symptoms, context)
+            for score in ranked_all
+        }
+        usable_proxy_values = [value for value in proxy_values.values() if value is not None]
+        if not usable_proxy_values:
+            return ranked_all
+        model_values = [score.objective for score in ranked_all]
+        model_range = max(model_values) - min(model_values)
+        if model_range >= self.temporal_proxy_min_range:
+            return ranked_all
+        collapse_ratio = 1.0 - (model_range / max(self.temporal_proxy_min_range, 1e-9))
+        proxy_weight = self.temporal_proxy_max_weight * self._clip01(collapse_ratio)
+        if proxy_weight <= 0.0:
+            return ranked_all
+        adjusted = []
+        for score in ranked_all:
+            proxy_objective = proxy_values.get(score.food.food_id)
+            if proxy_objective is None:
+                adjusted.append(score)
+                continue
+            adjusted.append(
+                replace(
+                    score,
+                    objective=(1.0 - proxy_weight) * score.objective + proxy_weight * proxy_objective,
+                )
+            )
+        return adjusted
+
+    def _apply_anchor_delta_objective(
+        self,
+        ranked_all: list[CandidateFoodScore],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        history: list[PatientObservation] | None = None,
+    ) -> list[CandidateFoodScore]:
+        if not ranked_all or not history:
+            return ranked_all
+        anchor_food = history[-1].food
+        anchor_score = self.score_candidate(
+            anchor_food,
+            previous_symptoms,
+            context,
+            history=history,
+        )
+        anchor_contributions = self.model.estimate_family_contributions(
+            anchor_food,
+            previous_symptoms,
+            context,
+            history=history,
+        )
+        previous_joint_burden = (
+            sum(previous_symptoms.gi.values()) / max(len(previous_symptoms.gi), 1)
+            + sum(previous_symptoms.mh.values()) / max(len(previous_symptoms.mh), 1)
+        )
+        adjusted: list[CandidateFoodScore] = []
+        for score in ranked_all:
+            retained_anchor_risk = sum(
+                max(gi_delta, mh_delta) * score.family_exposures.get(family, 0.0)
+                for family, (gi_delta, mh_delta) in anchor_contributions.items()
+            )
+            adjusted.append(
+                replace(
+                    score,
+                    objective=(
+                        (score.objective - anchor_score.objective)
+                        + self.anchor_family_retention_weight * previous_joint_burden * retained_anchor_risk
+                    ),
+                )
+            )
+        return adjusted
+
     def recommend(
         self,
         candidate_foods: list[FoodItem],
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
         history: list[PatientObservation] | None = None,
+        llm_client: FrozenHuggingFaceRecommendationClient | None = None,
     ) -> Recommendation:
         ranked_all = sorted(
             (self.score_candidate(food, previous_symptoms, context, history=history) for food in candidate_foods),
+            key=lambda score: score.objective,
+        )
+        ranked_all = sorted(
+            self._apply_temporal_proxy_backstop(ranked_all, previous_symptoms, context),
+            key=lambda score: score.objective,
+        )
+        ranked_all = sorted(
+            self._apply_anchor_delta_objective(ranked_all, previous_symptoms, context, history=history),
             key=lambda score: score.objective,
         )
         disallowed_families = (
@@ -155,15 +244,154 @@ class GBDTRecommender:
         ] or ranked_all
         for score in ranked:
             self.update_memory(score, previous_symptoms, context, history=history)
-        chosen = ranked[0]
-        explanation = self._build_explanation(chosen, previous_symptoms, context, history=history)
         substitutions = self.suggest_substitutions(ranked, previous_symptoms, context, history=history)
+        chosen = ranked[0]
+        selection_source = "model"
+        llm_rationale: str | None = None
+        if llm_client is not None and llm_client.available():
+            llm_choice, llm_rationale = self._choose_with_llm(
+                ranked,
+                previous_symptoms,
+                context,
+                substitutions,
+                llm_client,
+                history=history,
+            )
+            if llm_choice is not None:
+                chosen = llm_choice
+                selection_source = "llm"
+        explanation = self._build_explanation(chosen, previous_symptoms, context, history=history)
         return Recommendation(
             chosen_food=chosen.food,
             ranked_candidates=ranked,
             explanation=explanation,
             substitutions=substitutions,
+            selection_source=selection_source,
+            llm_rationale=llm_rationale,
         )
+
+    def _habitual_foods(self, history: list[PatientObservation] | None) -> list[str]:
+        if not history:
+            return []
+        counts: dict[str, int] = {}
+        for observation in history:
+            counts[observation.food.name] = counts.get(observation.food.name, 0) + 1
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        return [name for name, _count in ranked[:5]]
+
+    def _llm_selection_payload(
+        self,
+        ranked_candidates: list[CandidateFoodScore],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        substitutions: list[FoodSubstitution],
+        history: list[PatientObservation] | None = None,
+        top_k: int = 5,
+    ) -> dict[str, object]:
+        candidates = ranked_candidates[:max(top_k, 1)]
+        candidate_payload = []
+        for rank, score in enumerate(candidates, start=1):
+            gi_risk, mh_risk = score.risk.aggregate()
+            family_contributions = self.model.estimate_family_contributions(score.food, previous_symptoms, context, history=history)
+            candidate_payload.append(
+                {
+                    "rank": rank,
+                    "food_id": score.food.food_id,
+                    "food_name": score.food.name,
+                    "objective": round(score.objective, 6),
+                    "gi_risk": round(gi_risk, 6),
+                    "mh_risk": round(mh_risk, 6),
+                    "family_exposures": score.family_exposures,
+                    "pathway_activations": score.pathway_activations,
+                    "family_contributions": {
+                        family: {"gi_delta": round(gi_delta, 6), "mh_delta": round(mh_delta, 6)}
+                        for family, (gi_delta, mh_delta) in family_contributions.items()
+                    },
+                }
+            )
+        return {
+            "recent_gi_history": previous_symptoms.gi,
+            "recent_mh_history": previous_symptoms.mh,
+            "habitual_foods": self._habitual_foods(history),
+            "memory": {
+                "high_risk_families_gi": sorted(self.high_risk_families_gi),
+                "high_risk_families_mh": sorted(self.high_risk_families_mh),
+                "high_risk_families_cross_domain": sorted(self.high_risk_families_cross_domain),
+                "high_risk_foods": sorted(self.high_risk_foods),
+                "likely_safe_foods": sorted(self.likely_safe_foods),
+                "preferred_safe_foods": sorted(self.preferred_safe_foods),
+            },
+            "substitutions": [
+                {
+                    "source_food": item.source_food.name,
+                    "alternative_food": item.alternative_food.name,
+                    "removed_families": item.removed_families,
+                    "gi_risk_delta": round(item.gi_risk_delta, 6),
+                    "mh_risk_delta": round(item.mh_risk_delta, 6),
+                    "rationale": item.rationale,
+                }
+                for item in substitutions
+            ],
+            "candidates": candidate_payload,
+            "selection_rules": [
+                "Prefer lower joint GI and stress risk.",
+                "Avoid foods that match high-risk families or previously high-risk foods when possible.",
+                "Prefer foods compatible with the patient's habitual foods only when risk is comparable.",
+                "Return valid JSON with keys chosen_food_id and rationale.",
+            ],
+            "context": context.values if context is not None else {},
+        }
+
+    def build_llm_selection_prompt(
+        self,
+        ranked_candidates: list[CandidateFoodScore],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        substitutions: list[FoodSubstitution],
+        history: list[PatientObservation] | None = None,
+    ) -> str:
+        payload = self._llm_selection_payload(
+            ranked_candidates,
+            previous_symptoms,
+            context,
+            substitutions,
+            history=history,
+        )
+        return "\n".join(
+            [
+                "Choose the best food recommendation from the candidate set.",
+                "Use the candidate risks, risky/safe memory, habitual foods, and substitutions.",
+                "Respond with JSON only: {\"chosen_food_id\": \"...\", \"rationale\": \"...\"}",
+                json.dumps(payload, indent=2, sort_keys=True),
+            ]
+        )
+
+    def _choose_with_llm(
+        self,
+        ranked_candidates: list[CandidateFoodScore],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        substitutions: list[FoodSubstitution],
+        llm_client: FrozenHuggingFaceRecommendationClient,
+        history: list[PatientObservation] | None = None,
+    ) -> tuple[CandidateFoodScore | None, str | None]:
+        prompt = self.build_llm_selection_prompt(
+            ranked_candidates,
+            previous_symptoms,
+            context,
+            substitutions,
+            history=history,
+        )
+        chosen_food_id, rationale = llm_client.choose_food(
+            prompt,
+            [score.food.food_id for score in ranked_candidates[:5]],
+        )
+        if chosen_food_id is None:
+            return None, rationale or None
+        for score in ranked_candidates:
+            if score.food.food_id == chosen_food_id:
+                return score, rationale or None
+        return None, rationale or None
 
     def update_memory(
         self,
@@ -270,8 +498,15 @@ class GBDTRecommender:
         previous_symptoms: SymptomState,
         context: ContextFeatures | None = None,
     ) -> str:
-        top_score = recommendation.ranked_candidates[0]
-        payload = self.build_llm_payload(top_score, previous_symptoms, context)
+        chosen_score = next(
+            (
+                score
+                for score in recommendation.ranked_candidates
+                if score.food.food_id == recommendation.chosen_food.food_id
+            ),
+            recommendation.ranked_candidates[0],
+        )
+        payload = self.build_llm_payload(chosen_score, previous_symptoms, context)
         substitution_lines = [
             f"- swap {item.source_food.name} -> {item.alternative_food.name}: {item.rationale}"
             for item in recommendation.substitutions

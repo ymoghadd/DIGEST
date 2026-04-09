@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from tqdm.auto import tqdm
+
+from .data_sources import DEFAULT_IBS_MULTI_OMICS_ROOT, load_ibs_multi_omics_population_dataset
+from .evaluation import EvaluationSummary, evaluate_model
+from .model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
+
+
+@dataclass(slots=True, frozen=True)
+class TransferCurve:
+    epochs: list[int]
+    train_loss: list[float]
+    validation_loss: list[float]
+    best_epoch: int
+    stopped_early: bool
+    lr_attempt_log: list[dict[str, float | int | bool | str]]
+    stop_reason: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class TransferArtifacts:
+    output_dir: Path
+    best_model_path: Path
+    summary_path: Path
+    epoch_loss_log: Path
+    lr_attempt_log: Path
+    curve: TransferCurve
+    evaluation: dict[str, EvaluationSummary]
+
+
+def load_ibs_transfer_split(
+    split_manifest_path: str | Path,
+    *,
+    ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+) -> tuple[list, list, list, dict[str, object], list]:
+    trajectories = load_ibs_multi_omics_population_dataset(ibs_root)
+    manifest = _load_split_manifest(split_manifest_path)
+    train, validation, test = _split_trajectories_by_manifest(trajectories, manifest)
+    return train, validation, test, manifest, trajectories
+
+
+def _load_split_manifest(path: str | Path) -> dict[str, object]:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _split_trajectories_by_manifest(
+    trajectories: list,
+    manifest: dict[str, object],
+) -> tuple[list, list, list]:
+    by_patient = {trajectory.patient_id.split("::", 1)[-1]: trajectory for trajectory in trajectories}
+
+    def resolve(ids: list[str]) -> list:
+        return [by_patient[patient_id] for patient_id in ids if patient_id in by_patient]
+
+    train = resolve(list(manifest.get("train_patients", [])))
+    validation = resolve(list(manifest.get("validation_patients", [])))
+    test = resolve(list(manifest.get("test_patients", [])))
+    return train, validation, test
+
+
+def _write_epoch_loss_log(curve: TransferCurve, output_dir: Path) -> Path:
+    path = output_dir / "epoch_losses.tsv"
+    lines = ["epoch\ttrain_loss\tvalidation_loss\tis_best_epoch"]
+    for epoch, train_loss, validation_loss in zip(curve.epochs, curve.train_loss, curve.validation_loss, strict=False):
+        lines.append(f"{epoch}\t{train_loss:.10f}\t{validation_loss:.10f}\t{int(epoch == curve.best_epoch)}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_lr_attempt_log(curve: TransferCurve, output_dir: Path) -> Path:
+    path = output_dir / "lr_attempts.tsv"
+    lines = ["epoch\tlearning_rate\ttrain_loss\tvalidation_loss\taccepted\tbest_validation_before_attempt"]
+    for row in curve.lr_attempt_log:
+        lines.append(
+            "\t".join(
+                [
+                    str(row["epoch"]),
+                    f"{float(row['learning_rate']):.10f}",
+                    f"{float(row['train_loss']):.10f}",
+                    f"{float(row['validation_loss']):.10f}",
+                    str(int(bool(row["accepted"]))),
+                    f"{float(row['best_validation_before_attempt']):.10f}",
+                ]
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _train_transfer_model(
+    *,
+    initial_model: JointSymptomRiskModel,
+    priors: PatientParameters,
+    train: list,
+    validation: list,
+    output_dir: str | Path,
+    summary_payload: dict[str, object],
+    epochs: int = 20,
+    learning_rate: float = 0.001,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.0005,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
+) -> TransferArtifacts:
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    model = initial_model
+    train_transitions = _prepare_population_transitions(train)
+    epochs_axis: list[int] = []
+    train_loss: list[float] = []
+    validation_loss: list[float] = []
+    best_epoch = 1
+    best_validation = float("inf")
+    best_parameters = model.parameters.clone()
+    stopped_early = False
+    stop_reason: str | None = None
+    lr_attempt_log: list[dict[str, float | int | bool | str]] = []
+    patience_remaining = early_stopping_patience
+
+    def record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float) -> None:
+        nonlocal best_epoch, best_validation, best_parameters, patience_remaining
+        epochs_axis.append(epoch)
+        train_loss.append(current_train_loss)
+        validation_loss.append(current_validation_loss)
+        improved = current_validation_loss < (best_validation - min_improvement)
+        if improved:
+            best_validation = current_validation_loss
+            best_epoch = epoch
+            best_parameters = model.parameters.clone()
+            patience_remaining = early_stopping_patience
+        else:
+            patience_remaining -= 1
+
+    for epoch in tqdm(range(1, epochs + 1), desc="transfer", unit="epoch"):
+        candidate_lr = learning_rate
+        accepted = False
+        snapshot = model.parameters.clone()
+        while candidate_lr >= learning_rate * min_learning_rate_ratio:
+            model.parameters = snapshot.clone()
+            model.parameters.train_epoch(
+                train_transitions,
+                model.knowledge_graph,
+                priors,
+                learning_rate=candidate_lr,
+                prior_strength=prior_strength,
+                l1_cross_domain=l1_cross_domain,
+                component_config=model.component_config,
+            )
+            current_train_loss = model.training_loss(train)
+            current_validation_loss = model.training_loss(validation)
+            validation_ok = current_validation_loss <= best_validation + min_improvement
+            lr_attempt_log.append(
+                {
+                    "epoch": epoch,
+                    "learning_rate": candidate_lr,
+                    "train_loss": current_train_loss,
+                    "validation_loss": current_validation_loss,
+                    "accepted": validation_ok,
+                    "best_validation_before_attempt": best_validation,
+                }
+            )
+            if validation_ok:
+                record_epoch(epoch, current_train_loss, current_validation_loss)
+                accepted = True
+                break
+            candidate_lr *= lr_decay
+        if not accepted:
+            model.parameters = best_parameters.clone()
+            rejected_train_loss = model.training_loss(train)
+            rejected_validation_loss = model.training_loss(validation)
+            epochs_axis.append(epoch)
+            train_loss.append(rejected_train_loss)
+            validation_loss.append(rejected_validation_loss)
+            patience_remaining -= 1
+            if patience_remaining <= 0:
+                stopped_early = True
+                stop_reason = f"no_acceptable_lr_patience_epoch_{epoch}"
+                break
+            continue
+        if patience_remaining <= 0:
+            stopped_early = True
+            stop_reason = f"early_stopping_patience_epoch_{epoch}"
+            break
+
+    best_model = JointSymptomRiskModel(
+        knowledge_graph=model.knowledge_graph,
+        parameters=best_parameters,
+        treatment_model=model.treatment_model,
+        component_config=model.component_config,
+    )
+    curve = TransferCurve(
+        epochs=epochs_axis,
+        train_loss=train_loss,
+        validation_loss=validation_loss,
+        best_epoch=best_epoch,
+        stopped_early=stopped_early,
+        lr_attempt_log=lr_attempt_log,
+        stop_reason=stop_reason,
+    )
+    evaluation = {
+        "train": evaluate_model(train, best_model, method_name="ibs_train"),
+        "validation": evaluate_model(validation, best_model, method_name="ibs_validation"),
+        "test": evaluate_model(summary_payload.pop("_test_trajectories"), best_model, method_name="ibs_test"),
+    }
+    epoch_loss_log = _write_epoch_loss_log(curve, output)
+    lr_log = _write_lr_attempt_log(curve, output)
+    best_model_path = best_model.save(output / "best_model.json")
+    summary = {
+        **summary_payload,
+        "best_epoch": curve.best_epoch,
+        "stopped_early": curve.stopped_early,
+        "stop_reason": curve.stop_reason,
+        "best_model_path": str(best_model_path),
+        "epoch_loss_log": str(epoch_loss_log),
+        "lr_attempt_log": str(lr_log),
+        "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
+    }
+    summary_path = output / "summary.json"
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return TransferArtifacts(
+        output_dir=output,
+        best_model_path=best_model_path,
+        summary_path=summary_path,
+        epoch_loss_log=epoch_loss_log,
+        lr_attempt_log=lr_log,
+        curve=curve,
+        evaluation=evaluation,
+    )
+
+
+def fine_tune_transfer_model(
+    *,
+    pretrained_model_path: str | Path,
+    split_manifest_path: str | Path,
+    output_dir: str | Path,
+    ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+    epochs: int = 20,
+    learning_rate: float = 0.001,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.0005,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
+) -> TransferArtifacts:
+    pretrained = JointSymptomRiskModel.load(pretrained_model_path)
+    train, validation, test, _manifest, _trajectories = load_ibs_transfer_split(
+        split_manifest_path,
+        ibs_root=ibs_root,
+    )
+    if not train:
+        raise ValueError("No IBS train trajectories matched the split manifest.")
+    if not validation:
+        raise ValueError("No IBS validation trajectories matched the split manifest.")
+    if not test:
+        raise ValueError("No IBS test trajectories matched the split manifest.")
+
+    parameters = pretrained.parameters.clone()
+    parameters.ensure_support(train, pretrained.knowledge_graph)
+    priors = pretrained.parameters.clone()
+    priors.ensure_support(train, pretrained.knowledge_graph)
+    model = JointSymptomRiskModel(
+        knowledge_graph=pretrained.knowledge_graph,
+        parameters=parameters,
+        treatment_model=pretrained.treatment_model,
+        component_config=pretrained.component_config,
+    )
+    summary_payload = {
+        "pretrained_model_path": str(pretrained_model_path),
+        "split_manifest_path": str(split_manifest_path),
+        "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
+        "_test_trajectories": test,
+    }
+    return _train_transfer_model(
+        initial_model=model,
+        priors=priors,
+        train=train,
+        validation=validation,
+        output_dir=output_dir,
+        summary_payload=summary_payload,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        prior_strength=prior_strength,
+        l1_cross_domain=l1_cross_domain,
+        lr_decay=lr_decay,
+        min_learning_rate_ratio=min_learning_rate_ratio,
+        early_stopping_patience=early_stopping_patience,
+        min_improvement=min_improvement,
+    )
+
+
+def train_transfer_model_from_scratch(
+    *,
+    pretrained_model_path: str | Path,
+    split_manifest_path: str | Path,
+    output_dir: str | Path,
+    ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+    epochs: int = 20,
+    learning_rate: float = 0.001,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.0005,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
+) -> TransferArtifacts:
+    pretrained = JointSymptomRiskModel.load(pretrained_model_path)
+    train, validation, test, _manifest, _trajectories = load_ibs_transfer_split(
+        split_manifest_path,
+        ibs_root=ibs_root,
+    )
+    if not train or not validation or not test:
+        raise ValueError("IBS split manifest did not resolve to non-empty train/validation/test sets.")
+    parameters = PatientParameters.from_population(train, pretrained.knowledge_graph)
+    parameters.ensure_support(train, pretrained.knowledge_graph)
+    priors = parameters.clone()
+    model = JointSymptomRiskModel(
+        knowledge_graph=pretrained.knowledge_graph,
+        parameters=parameters,
+        treatment_model=None,
+        component_config=pretrained.component_config,
+    )
+    summary_payload = {
+        "pretrained_model_path": str(pretrained_model_path),
+        "split_manifest_path": str(split_manifest_path),
+        "training_mode": "scratch",
+        "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
+        "_test_trajectories": test,
+    }
+    return _train_transfer_model(
+        initial_model=model,
+        priors=priors,
+        train=train,
+        validation=validation,
+        output_dir=output_dir,
+        summary_payload=summary_payload,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        prior_strength=prior_strength,
+        l1_cross_domain=l1_cross_domain,
+        lr_decay=lr_decay,
+        min_learning_rate_ratio=min_learning_rate_ratio,
+        early_stopping_patience=early_stopping_patience,
+        min_improvement=min_improvement,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Fine-tune a pretrained AI4FoodDB model on the IBS multi-omics cohort.")
+    parser.add_argument("--pretrained-model", required=True, help="Path to the pretrained AI4FoodDB temporal model JSON.")
+    parser.add_argument("--split-manifest", required=True, help="Path to the IBS patient-level split manifest JSON.")
+    parser.add_argument("--output-dir", required=True, help="Output directory for the fine-tuned model and summary.")
+    parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT), help="Root directory for the IBS multi-omics workbooks.")
+    parser.add_argument("--epochs", type=int, default=20, help="Fine-tuning epochs.")
+    parser.add_argument("--learning-rate", type=float, default=0.001, help="Fine-tuning learning rate.")
+    parser.add_argument("--prior-strength", type=float, default=0.02, help="L2-style pull toward pretrained parameters.")
+    parser.add_argument("--l1-cross-domain", type=float, default=0.0005, help="Cross-domain shrinkage strength during fine-tuning.")
+    args = parser.parse_args(argv)
+
+    artifacts = fine_tune_transfer_model(
+        pretrained_model_path=args.pretrained_model,
+        split_manifest_path=args.split_manifest,
+        output_dir=args.output_dir,
+        ibs_root=args.ibs_root,
+        epochs=args.epochs,
+        learning_rate=args.learning_rate,
+        prior_strength=args.prior_strength,
+        l1_cross_domain=args.l1_cross_domain,
+    )
+    print(f"transfer complete: {artifacts.output_dir}")
+    print(artifacts.epoch_loss_log)
+    print(artifacts.best_model_path)
+    print(artifacts.summary_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

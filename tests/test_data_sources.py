@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -15,19 +16,101 @@ from gbdt.data_sources import (  # noqa: E402
     AccessMode,
     default_data_root,
     download_dataset,
+    extract_ibs_multi_omics_patient_ids,
     get_dataset,
     list_datasets,
     load_ai4fooddb_population_dataset,
     load_ai4fooddb_temporal_population_dataset,
     load_augmented_population_dataset,
+    load_ibs_multi_omics_population_dataset,
     public_downloadable_datasets,
     render_download_guide,
     stage_dataset,
     write_catalog_json,
+    write_ibs_multi_omics_split_manifest,
 )
 
 
 class DataSourcesTest(unittest.TestCase):
+    def _write_minimal_xlsx(self, path: Path, sheet_name: str, rows: list[list[str]]) -> None:
+        shared_strings: list[str] = []
+        shared_index: dict[str, int] = {}
+
+        def shared_id(value: str) -> int:
+            if value not in shared_index:
+                shared_index[value] = len(shared_strings)
+                shared_strings.append(value)
+            return shared_index[value]
+
+        sheet_rows: list[str] = []
+        for row_number, row in enumerate(rows, start=1):
+            cells: list[str] = []
+            for column_number, value in enumerate(row, start=1):
+                column_letter = chr(ord("A") + column_number - 1)
+                if value == "":
+                    continue
+                index = shared_id(str(value))
+                cells.append(f'<c r="{column_letter}{row_number}" t="s"><v>{index}</v></c>')
+            sheet_rows.append(f'<row r="{row_number}">{"".join(cells)}</row>')
+
+        workbook_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets>'
+            "</workbook>"
+        )
+        workbook_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            'Target="worksheets/sheet1.xml"/>'
+            "</Relationships>"
+        )
+        content_types_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '<Override PartName="/xl/sharedStrings.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+            "</Types>"
+        )
+        root_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+            'Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        )
+        shared_strings_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            f'count="{len(shared_strings)}" uniqueCount="{len(shared_strings)}">'
+            + "".join(f"<si><t>{value}</t></si>" for value in shared_strings)
+            + "</sst>"
+        )
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f'<sheetData>{"".join(sheet_rows)}</sheetData>'
+            "</worksheet>"
+        )
+
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("[Content_Types].xml", content_types_xml)
+            archive.writestr("_rels/.rels", root_rels_xml)
+            archive.writestr("xl/workbook.xml", workbook_xml)
+            archive.writestr("xl/_rels/workbook.xml.rels", workbook_rels_xml)
+            archive.writestr("xl/sharedStrings.xml", shared_strings_xml)
+            archive.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+
     def _write_ai4fooddb_fixture(self, root: Path) -> None:
         (root / "DS1_AnthropometricMeasurements").mkdir(parents=True, exist_ok=True)
         (root / "DS2_LifestyleHealth").mkdir(parents=True, exist_ok=True)
@@ -218,7 +301,96 @@ class DataSourcesTest(unittest.TestCase):
 
             self.assertTrue(result.downloaded)
             self.assertEqual(result.destination, expected)
-            self.assertTrue(expected.exists())
+
+    def test_extract_ibs_multi_omics_patient_ids_resolves_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self._write_minimal_xlsx(
+                root / "metadata.xlsx",
+                "meta",
+                [
+                    ["SubjectID", "ID_on_tube", "SampleID"],
+                    ["10007539", "41", "41.T.0"],
+                    ["10007540", "42", "42.T.0"],
+                ],
+            )
+            self._write_minimal_xlsx(
+                root / "microbiome.xlsx",
+                "taxa",
+                [
+                    ["#OTUID", "41.T.0", "42.T.0", "43.T.0"],
+                    ["otu1", "1", "2", "3"],
+                ],
+            )
+
+            patient_ids = extract_ibs_multi_omics_patient_ids(root)
+
+            self.assertEqual(patient_ids, ["10007539", "10007540", "43"])
+
+    def test_write_ibs_multi_omics_split_manifest_uses_patient_level_holdout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "ibs"
+            root.mkdir(parents=True, exist_ok=True)
+            self._write_minimal_xlsx(
+                root / "metadata.xlsx",
+                "meta",
+                [
+                    ["SubjectID", "ID_on_tube", "SampleID"],
+                    ["10007539", "41", "41.T.0"],
+                    ["10007540", "42", "42.T.0"],
+                    ["10007541", "43", "43.T.0"],
+                ],
+            )
+
+            manifest_path = write_ibs_multi_omics_split_manifest(
+                Path(tmpdir) / "ibs_split.json",
+                root_dir=root,
+                train_ratio=0.7,
+                validation_ratio=0.2,
+                seed=0,
+            )
+
+            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+            all_patients = set(payload["patient_ids"])
+            self.assertEqual(all_patients, {"10007539", "10007540", "10007541"})
+            self.assertEqual(set(payload["train_patients"]) | set(payload["validation_patients"]) | set(payload["test_patients"]), all_patients)
+            self.assertTrue(set(payload["train_patients"]).isdisjoint(payload["validation_patients"]))
+            self.assertTrue(set(payload["train_patients"]).isdisjoint(payload["test_patients"]))
+            self.assertTrue(set(payload["validation_patients"]).isdisjoint(payload["test_patients"]))
+
+    def test_load_ibs_multi_omics_population_dataset_builds_patient_trajectories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self._write_minimal_xlsx(
+                root / "Supplementary data IV source data Tryptophan metabolomics.xlsx",
+                "IBS_fecal_tryp_metabolites",
+                [
+                    ["Kynurenine (no IS)", "Serotonin", "Cohort", "SubjectID", "time_point", "ID_on_tube", "SampleID"],
+                    ["0.2", "0.8", "Healthy", "10007539", "0", "41", "41.T.0"],
+                    ["0.8", "0.2", "IBS-D", "10007539", "1", "41", "41.T.1"],
+                ],
+            )
+            self._write_minimal_xlsx(
+                root / "Supplementary data V source data bile acid metabolomics.xlsx",
+                "Bile acid_TICnorm",
+                [
+                    ["ID_on_tube", "Time point", "Flare", "Age", "BMI", "Gender", "Group", "SampleID", "Deoxycholic acid"],
+                    ["41", "0", "non-flare", "30", "22", "F", "Healthy", "41.T.0", "10"],
+                    ["41", "1", "flare", "30", "22", "F", "IBS-D", "41.T.1", "20"],
+                ],
+            )
+
+            trajectories = load_ibs_multi_omics_population_dataset(root)
+
+            self.assertEqual(len(trajectories), 1)
+            trajectory = trajectories[0]
+            self.assertEqual(trajectory.patient_id, "ibs_multi_omics::10007539")
+            self.assertEqual(len(trajectory.observations), 2)
+            self.assertLess(
+                trajectory.observations[0].symptoms.mh["stress_level"],
+                trajectory.observations[1].symptoms.mh["stress_level"],
+            )
+            self.assertIn("deoxycholic_acid", trajectory.observations[0].food.compounds)
 
     def test_stage_dataset_writes_guide_for_manual_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

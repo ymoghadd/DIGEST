@@ -28,6 +28,7 @@ from .data_sources import (
 from .evaluation import (
     OffPolicyEvaluationSummary,
     RecommendationOutcomeSummary,
+    _allocate_split_counts,
     evaluate_model,
     evaluate_recommendation_outcomes,
     evaluate_recommendation_policy_offline,
@@ -60,9 +61,13 @@ class TrainingCurve:
 @dataclass(slots=True, frozen=True)
 class TestRecommendationRecord:
     patient_id: str
+    previous_time_index: int
+    target_time_index: int
     observed_food: str
     recommended_food: str
     recommended_explanation: str
+    selection_source: str
+    llm_selection_rationale: str | None
     llm_recommendation: str | None
     previous_gi: dict[str, float]
     previous_mh: dict[str, float]
@@ -115,6 +120,8 @@ def split_by_patient(
 ) -> DatasetSplit:
     def cohort_key(trajectory: PatientTrajectory) -> str:
         patient_id = trajectory.patient_id
+        if patient_id.startswith("ibs_multi_omics::"):
+            return "ibs_multi_omics"
         if patient_id.startswith("ai4fooddb-temporal::"):
             return "ai4fooddb_temporal"
         if patient_id.startswith("ai4fooddb::"):
@@ -132,12 +139,16 @@ def split_by_patient(
     for cohort_trajectories in by_cohort.values():
         shuffled = list(cohort_trajectories)
         rng.shuffle(shuffled)
-        total = len(shuffled)
-        train_end = int(total * train_ratio)
-        validation_end = train_end + int(total * validation_ratio)
+        train_count, validation_count, test_count = _allocate_split_counts(
+            len(shuffled),
+            train_ratio,
+            validation_ratio,
+        )
+        train_end = train_count
+        validation_end = train_count + validation_count
         train.extend(shuffled[:train_end])
         validation.extend(shuffled[train_end:validation_end])
-        test.extend(shuffled[validation_end:])
+        test.extend(shuffled[validation_end:validation_end + test_count])
     return DatasetSplit(
         train=train,
         validation=validation,
@@ -146,6 +157,8 @@ def split_by_patient(
 
 
 def _cohort_key(patient_id: str) -> str:
+    if patient_id.startswith("ibs_multi_omics::"):
+        return "ibs_multi_omics"
     if patient_id.startswith("ai4fooddb-temporal::"):
         return "ai4fooddb_temporal"
     if patient_id.startswith("ai4fooddb::"):
@@ -409,6 +422,10 @@ def _prediction_diagnostics(
     return diagnostics
 
 
+def _transition_count(trajectories: list[PatientTrajectory]) -> int:
+    return sum(max(len(trajectory.observations) - 1, 0) for trajectory in trajectories)
+
+
 def _plot_split_summary(evaluation: dict[str, EvaluationSummary], output_dir: Path) -> Path:
     path = output_dir / "split_metric_summary.png"
     labels = list(evaluation.keys())
@@ -547,50 +564,64 @@ def _build_test_recommendation_report(
                 observed_foods.setdefault(observation.food.food_id, observation.food)
         candidate_library = list(observed_foods.values())
     for trajectory in tqdm(limited_test, desc="building test recommendation report", unit="patient", leave=False):
-        if len(trajectory.observations) < 2:
+        ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+        if len(ordered) < 2:
             continue
-        previous = trajectory.observations[0]
-        target = trajectory.observations[1]
-        adapted = model.adapt_to_patient(PatientTrajectory(patient_id=trajectory.patient_id, observations=[previous]))
-        recommender = GBDTRecommender(model=adapted)
-        candidates = _candidate_foods_for_patient(
-            previous.food,
-            model.knowledge_graph,
-            candidate_library or [target.food],
-        )
-        recommendation = recommender.recommend(
-            candidates,
-            previous.symptoms,
-            ContextFeatures(values=_transition_context(previous, target)),
-            history=[previous],
-        )
-        best_score = recommendation.ranked_candidates[0]
-        llm_text: str | None = None
-        if llm_client is not None and llm_client.available():
-            prompt = recommender.build_llm_prompt(recommendation, previous.symptoms, previous.context)
-            try:
-                llm_text = llm_client.generate(prompt)
-            except Exception as exc:
-                llm_text = f"LLM generation failed: {type(exc).__name__}: {exc}"
-        record = TestRecommendationRecord(
-            patient_id=trajectory.patient_id,
-            observed_food=_food_report_label(target.food),
-            recommended_food=_food_report_label(recommendation.chosen_food),
-            recommended_explanation=_report_explanation_label(
-                recommendation.explanation,
-                target.food,
-                recommendation.chosen_food,
-            ),
-            llm_recommendation=llm_text,
-            previous_gi=previous.symptoms.gi,
-            previous_mh=previous.symptoms.mh,
-            context=previous.context.values,
-            ground_truth_gi=target.symptoms.gi,
-            ground_truth_mh=target.symptoms.mh,
-            predicted_gi=best_score.risk.gi,
-            predicted_mh=best_score.risk.mh,
-        )
-        report.append(asdict(record))
+        for index, (previous, target) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
+            adapted = model.adapt_to_patient(
+                PatientTrajectory(patient_id=trajectory.patient_id, observations=ordered[:index])
+            )
+            recommender = GBDTRecommender(model=adapted)
+            candidates = _candidate_foods_for_patient(
+                previous.food,
+                model.knowledge_graph,
+                candidate_library or [target.food],
+            )
+            recommendation = recommender.recommend(
+                candidates,
+                previous.symptoms,
+                ContextFeatures(values=_transition_context(previous, target)),
+                history=ordered[:index],
+                llm_client=llm_client,
+            )
+            chosen_score = next(
+                (
+                    score
+                    for score in recommendation.ranked_candidates
+                    if score.food.food_id == recommendation.chosen_food.food_id
+                ),
+                recommendation.ranked_candidates[0],
+            )
+            llm_text: str | None = None
+            if llm_client is not None and llm_client.available():
+                prompt = recommender.build_llm_prompt(recommendation, previous.symptoms, previous.context)
+                try:
+                    llm_text = llm_client.generate(prompt)
+                except Exception as exc:
+                    llm_text = f"LLM generation failed: {type(exc).__name__}: {exc}"
+            record = TestRecommendationRecord(
+                patient_id=trajectory.patient_id,
+                previous_time_index=previous.time_index,
+                target_time_index=target.time_index,
+                observed_food=_food_report_label(target.food),
+                recommended_food=_food_report_label(recommendation.chosen_food),
+                recommended_explanation=_report_explanation_label(
+                    recommendation.explanation,
+                    target.food,
+                    recommendation.chosen_food,
+                ),
+                selection_source=recommendation.selection_source,
+                llm_selection_rationale=recommendation.llm_rationale,
+                llm_recommendation=llm_text,
+                previous_gi=previous.symptoms.gi,
+                previous_mh=previous.symptoms.mh,
+                context=previous.context.values,
+                ground_truth_gi=target.symptoms.gi,
+                ground_truth_mh=target.symptoms.mh,
+                predicted_gi=chosen_score.risk.gi,
+                predicted_mh=chosen_score.risk.mh,
+            )
+            report.append(asdict(record))
 
     path = output_dir / "test_recommendations.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -755,6 +786,11 @@ def run_full_analysis(
             "validation": len(split.validation),
             "test": len(split.test),
         },
+        "split_transition_counts": {
+            "train": _transition_count(split.train),
+            "validation": _transition_count(split.validation),
+            "test": _transition_count(split.test),
+        },
         "best_epoch": curve.best_epoch,
         "stopped_early": curve.stopped_early,
         "stop_reason": curve.stop_reason,
@@ -770,6 +806,15 @@ def run_full_analysis(
         "recommendation_outcome_evaluation": asdict(recommendation_outcome_evaluation),
         "sensitivity_analysis": [asdict(item) for item in sensitivity_analysis],
         "off_policy_evaluation": asdict(off_policy_evaluation),
+        "policy_fragility": {
+            "effective_sample_size_fraction": (
+                off_policy_evaluation.effective_sample_size / max(off_policy_evaluation.num_trajectories, 1)
+            ),
+            "low_effective_sample_warning": (
+                off_policy_evaluation.num_trajectories > 0
+                and off_policy_evaluation.effective_sample_size < max(10.0, 0.5 * off_policy_evaluation.num_trajectories)
+            ),
+        },
         "plots": [str(path) for path in plot_paths],
         "recommendation_report": str(recommendation_report),
     }
@@ -803,7 +848,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=40, help="Number of training epochs.")
     parser.add_argument("--foodb-compound-limit", type=int, default=5000, help="Compound rows to scan from FooDB.")
     parser.add_argument("--candidate-food-limit", type=int, default=3000, help="Candidate food library size for policy evaluation and reporting.")
-    parser.add_argument("--use-llm", action="store_true", help="Generate LLM recommendation text when HF_TOKEN is set.")
+    parser.add_argument("--use-llm", action="store_true", help="Let a local OpenAI-compatible LLM endpoint choose among top model-ranked candidates for the report and generate recommendation text.")
     parser.add_argument("--skip-off-policy", action="store_true", help="Skip offline policy evaluation.")
     parser.add_argument("--skip-report", action="store_true", help="Skip test recommendation report generation.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip plot generation.")
@@ -830,6 +875,7 @@ def main(argv: list[str] | None = None) -> int:
         print(path)
     print(artifacts.epoch_loss_log)
     print(artifacts.best_model_path)
+    print(artifacts.output_dir / "summary.json")
     print(artifacts.recommendation_report)
     return 0
 

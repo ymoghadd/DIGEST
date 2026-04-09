@@ -220,6 +220,310 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertEqual(summary.gi_auc, pooled_auc)
         self.assertEqual(summary.mh_auc, pooled_auc)
 
+    def test_evaluate_model_reports_nonzero_coupling_for_transition_level_gi_to_mh_effect(self) -> None:
+        class CoupledStubModel:
+            def predict_next_risk(self, food, previous_symptoms, context):
+                del food, context
+                coupling = previous_symptoms.gi.get("bloating", 0.0)
+                return RiskVector(
+                    gi={"bloating": coupling},
+                    mh={"anxiety": coupling},
+                    mh_burden=coupling,
+                )
+
+        trajectories = [
+            PatientTrajectory(
+                patient_id="c1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("c1-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("c1-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="c2",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("c2-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("c2-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="c3",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("c3-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("c3-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+        ]
+
+        summary = evaluate_model(trajectories, CoupledStubModel(), adapt_patients=False)
+
+        self.assertGreater(summary.coupling_slope, 0.0)
+        self.assertGreater(summary.coupling_spearman, 0.0)
+        self.assertEqual(summary.coupling_transition_count, 3)
+        self.assertEqual(summary.coupling_usable_transition_count, 2)
+
+    def test_evaluate_model_coupling_ignores_zero_previous_gi_transitions(self) -> None:
+        class CoupledStubModel:
+            def predict_next_risk(self, food, previous_symptoms, context):
+                del food, context
+                coupling = previous_symptoms.gi.get("bloating", 0.0)
+                return RiskVector(
+                    gi={"bloating": coupling},
+                    mh={"anxiety": coupling},
+                    mh_burden=coupling,
+                )
+
+        trajectories = [
+            PatientTrajectory(
+                patient_id="z1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("z1-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("z1-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="z2",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("z2-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("z2-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="z3",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("z3-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("z3-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+        ]
+
+        summary = evaluate_model(trajectories, CoupledStubModel(), adapt_patients=False)
+
+        self.assertGreater(summary.coupling_slope, 0.0)
+        self.assertGreater(summary.coupling_spearman, 0.0)
+        self.assertEqual(summary.coupling_transition_count, 3)
+        self.assertEqual(summary.coupling_usable_transition_count, 2)
+
+    def test_evaluate_model_ablation_scrubs_gi_signal_from_history(self) -> None:
+        class HistoryCoupledStubModel:
+            def predict_next_risk(self, food, previous_symptoms, context, history=None):
+                del food, previous_symptoms, context
+                coupling = history[-1].symptoms.gi.get("bloating", 0.0) if history else 0.0
+                return RiskVector(
+                    gi={"bloating": 0.0},
+                    mh={"anxiety": coupling},
+                    mh_burden=coupling,
+                )
+
+        trajectories = [
+            PatientTrajectory(
+                patient_id="h1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("h1-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("h1-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="h2",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("h2-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("h2-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="h3",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("h3-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("h3-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+        ]
+
+        summary = evaluate_model(trajectories, HistoryCoupledStubModel(), adapt_patients=False)
+
+        self.assertGreater(summary.coupling_slope, 0.0)
+        self.assertGreater(summary.coupling_spearman, 0.0)
+        self.assertEqual(summary.coupling_transition_count, 3)
+        self.assertEqual(summary.coupling_usable_transition_count, 2)
+
+    def test_evaluate_model_coupling_slope_preserves_negative_signed_association(self) -> None:
+        class CoupledStubModel:
+            def predict_next_risk(self, food, previous_symptoms, context):
+                del food, context
+                coupling = previous_symptoms.gi.get("bloating", 0.0)
+                return RiskVector(
+                    gi={"bloating": coupling},
+                    mh={"anxiety": coupling},
+                    mh_burden=coupling,
+                )
+
+        trajectories = [
+            PatientTrajectory(
+                patient_id="w1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("w1-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("w1-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.2}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="w2",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("w2-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.8}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("w2-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="w3",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("w3-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.2}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("w3-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="w4",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("w4-prev", "prev", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("w4-target", "target", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            ),
+        ]
+
+        summary = evaluate_model(trajectories, CoupledStubModel(), adapt_patients=False)
+
+        self.assertLess(summary.coupling_slope, 0.0)
+        self.assertEqual(summary.coupling_transition_count, 4)
+        self.assertEqual(summary.coupling_usable_transition_count, 3)
+
     def test_auc_binarizes_soft_labels_for_ranking(self) -> None:
         predictions = [0.9, 0.8, 0.2, 0.1]
         labels = [0.6, 0.4, 0.2, 0.1]

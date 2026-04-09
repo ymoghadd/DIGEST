@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, replace
 import json
 from math import exp, log
 from pathlib import Path
+from random import Random
 
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
@@ -16,9 +17,15 @@ SHORT_HORIZON_MH_ITEMS = (
 )
 
 MH_LOSS_WEIGHT = 1.0
+MH_BURDEN_LOSS_WEIGHT = 1.5
 INFERRED_GI_LABEL_WEIGHT = 0.5
 INFERRED_MH_LABEL_WEIGHT = 0.6
-COHORT_HEADS = ("nhanes", "ai4fooddb", "ai4fooddb_temporal")
+GI_TO_MH_COUPLING_FLOOR = 0.05
+GI_TO_MH_BURDEN_COUPLING_FLOOR = 0.02
+MH_TO_GI_COUPLING_FLOOR = 0.0
+CROSS_DOMAIN_BURDEN_AUX_WEIGHT = 0.35
+DIRECT_COUPLING_AUX_WEIGHT = 0.5
+COHORT_HEADS = ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics")
 
 
 @dataclass(slots=True, frozen=True)
@@ -163,11 +170,14 @@ class TreatmentAssignmentModel:
             available_foods = list(deduped.values())
         rows: list[tuple[dict[str, float], float]] = []
         for previous, current, history in _iter_population_transition_targets(trajectories):
-            negatives = [
+            negative_pool = [
                 food
                 for food in available_foods
                 if food.food_id != current.food.food_id
-            ][:negatives_per_observation]
+            ]
+            rng = Random(f"{current.food.food_id}:{previous.time_index}:{current.time_index}:{len(history)}")
+            rng.shuffle(negative_pool)
+            negatives = negative_pool[:negatives_per_observation]
             rows.append(
                 (cls._pair_features(current.food, previous.symptoms, previous.context, history, knowledge_graph), 1.0)
             )
@@ -287,14 +297,13 @@ def _compute_positive_class_weights(
         for name, value in symptoms.items():
             totals[name] = totals.get(name, 0.0) + 1.0
             positives[name] = positives.get(name, 0.0) + value
-    for trajectory in trajectories:
-        if any(total > 0.0 for total in totals.values()):
-            break
-        for observation in trajectory.observations:
-            symptoms = observation.symptoms.gi if domain == "gi" else observation.symptoms.mh
-            for name, value in symptoms.items():
-                totals[name] = totals.get(name, 0.0) + 1.0
-                positives[name] = positives.get(name, 0.0) + value
+    if not any(total > 0.0 for total in totals.values()):
+        for trajectory in trajectories:
+            for observation in trajectory.observations:
+                symptoms = observation.symptoms.gi if domain == "gi" else observation.symptoms.mh
+                for name, value in symptoms.items():
+                    totals[name] = totals.get(name, 0.0) + 1.0
+                    positives[name] = positives.get(name, 0.0) + value
     weights: dict[str, float] = {}
     for name, total in totals.items():
         positive = positives.get(name, 0.0)
@@ -319,7 +328,14 @@ def _mh_burden(values: dict[str, float]) -> float:
     return _symptom_burden(_select_short_horizon_mh(values))
 
 
+def _mh_coupling_target(previous: SymptomState, current: SymptomState) -> float:
+    observed_delta = _mh_burden(current.mh) - _mh_burden(previous.mh)
+    return max(0.0, observed_delta)
+
+
 def _cohort_from_context(values: dict[str, float]) -> str:
+    if values.get("cohort_ibs_multi_omics", 0.0) >= 0.5:
+        return "ibs_multi_omics"
     if values.get("cohort_ai4fooddb_temporal", 0.0) >= 0.5:
         return "ai4fooddb_temporal"
     if values.get("cohort_ai4fooddb", 0.0) >= 0.5:
@@ -557,12 +573,12 @@ def _compose_model_context(
 
 
 def _transition_context(previous: PatientObservation, current: PatientObservation) -> dict[str, float]:
-    values = dict(current.context.values)
+    # Restrict transition-time context to information available at decision time.
+    # Using current/target context here leaks future covariates into both training
+    # and evaluation for the next-step prediction task.
+    values = dict(previous.context.values)
     for name, value in previous.context.values.items():
         values.setdefault(f"prev_ctx::{name}", value)
-        current_value = current.context.values.get(name)
-        if current_value is not None:
-            values[f"delta_ctx::{name}"] = current_value - value
     values["time_gap_days"] = float(max(current.time_index - previous.time_index, 0))
     return values
 
@@ -588,6 +604,7 @@ def _prepare_population_transitions(
                         **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
                         "mh_burden": _mh_burden(current.symptoms.mh),
                         "mh_delta": _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh),
+                        "mh_coupling_target": _mh_coupling_target(previous.symptoms, current.symptoms),
                     },
                 )
             )
@@ -636,6 +653,7 @@ def _prepare_patient_adaptation_transitions(
                     **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
                     "mh_burden": _mh_burden(current.symptoms.mh),
                     "mh_delta": _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh),
+                    "mh_coupling_target": _mh_coupling_target(previous.symptoms, current.symptoms),
                 },
             )
         )
@@ -804,7 +822,14 @@ class PatientParameters:
                     weights[key] = 0.0
 
     def clip_cross_domain_coupling(self) -> None:
-        return
+        for weights in self.psi.values():
+            for key, value in list(weights.items()):
+                weights[key] = max(MH_TO_GI_COUPLING_FLOOR, value)
+        for weights in self.rho.values():
+            for key, value in list(weights.items()):
+                weights[key] = max(GI_TO_MH_COUPLING_FLOOR, value)
+        for key, value in list(self.rho_mh_burden.items()):
+            self.rho_mh_burden[key] = max(GI_TO_MH_BURDEN_COUPLING_FLOOR, value)
 
     def family_exposures(
         self,
@@ -1340,7 +1365,7 @@ class PatientParameters:
             burden_linear += self.cohort_head_mh_burden.get(cohort, 0.0)
             burden_prediction = _sigmoid(burden_linear)
             burden_label = labels.get("mh_burden", 0.0)
-            burden_error = (burden_prediction - burden_label) * mh_label_weight
+            burden_error = MH_BURDEN_LOSS_WEIGHT * (burden_prediction - burden_label) * mh_label_weight
 
             self.intercept_mh_burden -= learning_rate * (
                 burden_error + prior_strength * (self.intercept_mh_burden - priors.intercept_mh_burden)
@@ -1366,6 +1391,11 @@ class PatientParameters:
                     burden_error * value
                     + prior_strength * (self.rho_mh_burden[name] - priors.rho_mh_burden[name])
                 )
+                for symptom in self.mh_symptoms:
+                    self.rho[symptom][name] -= learning_rate * CROSS_DOMAIN_BURDEN_AUX_WEIGHT * (
+                        burden_error * value
+                        + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
+                    )
             for name, value in context_values.items():
                 self.delta_mh_burden[name] -= learning_rate * (
                     burden_error * value
@@ -1376,6 +1406,20 @@ class PatientParameters:
                     burden_error * value
                     + pathway_prior_strength * (self.eta_mh_burden[name] - priors.eta_mh_burden[name])
                 )
+            if cross_domain_gi:
+                ablated_burden_linear = burden_linear - _dot(self.rho_mh_burden, cross_domain_gi)
+                ablated_burden_prediction = _sigmoid(ablated_burden_linear)
+                predicted_coupling = burden_prediction - ablated_burden_prediction
+                coupling_target = labels.get("mh_coupling_target", max(labels.get("mh_delta", 0.0), 0.0))
+                coupling_error = DIRECT_COUPLING_AUX_WEIGHT * (predicted_coupling - coupling_target) * mh_label_weight
+                base_derivative = burden_prediction * (1.0 - burden_prediction)
+                ablated_derivative = ablated_burden_prediction * (1.0 - ablated_burden_prediction)
+                for name, value in cross_domain_gi.items():
+                    gradient = value * (base_derivative - ablated_derivative)
+                    self.rho_mh_burden[name] -= learning_rate * (
+                        coupling_error * gradient
+                        + prior_strength * (self.rho_mh_burden[name] - priors.rho_mh_burden[name])
+                    )
 
         self.l1_shrink_cross_domain(learning_rate * l1_cross_domain)
         self.clip_cross_domain_coupling()

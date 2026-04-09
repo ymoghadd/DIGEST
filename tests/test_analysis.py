@@ -68,6 +68,34 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(len(split.validation), 2)
         self.assertEqual(len(split.test), 1)
 
+    def test_split_by_patient_preserves_small_cohort_holdouts(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id=f"ai4fooddb::{index}",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem(f"f{index}a", "meal1", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem(f"f{index}b", "meal2", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            )
+            for index in range(3)
+        ]
+
+        split = split_by_patient(trajectories)
+
+        self.assertEqual(len(split.train), 1)
+        self.assertEqual(len(split.validation), 1)
+        self.assertEqual(len(split.test), 1)
+
     def test_train_with_curves_and_artifacts(self) -> None:
         trajectories = _trajectories()
         split = split_by_patient(trajectories)

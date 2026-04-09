@@ -4,6 +4,7 @@ import argparse
 import ast
 import csv
 import json
+import random
 import re
 import urllib.request
 import zipfile
@@ -12,7 +13,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import StrEnum
 from functools import lru_cache
+from math import log
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from .schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
@@ -22,6 +25,7 @@ def _cohort_context_flags(cohort: str) -> dict[str, float]:
         "cohort_nhanes": 1.0 if cohort == "nhanes" else 0.0,
         "cohort_ai4fooddb": 1.0 if cohort == "ai4fooddb" else 0.0,
         "cohort_ai4fooddb_temporal": 1.0 if cohort == "ai4fooddb_temporal" else 0.0,
+        "cohort_ibs_multi_omics": 1.0 if cohort == "ibs_multi_omics" else 0.0,
     }
 
 
@@ -194,6 +198,7 @@ DEFAULT_FOODB_ROOT = Path("~/data/foodb_2020_04_07_json").expanduser()
 DEFAULT_NHANES_ROOT = Path("~/data/nhanes_diet_bowel_health").expanduser()
 DEFAULT_AI4FOODDB_ROOT = Path("~/data/ai4fooddb").expanduser()
 DEFAULT_FOODNEXTDB_ROOT = Path("~/data/foodnextdb/FoodNExtDB").expanduser()
+DEFAULT_IBS_MULTI_OMICS_ROOT = Path("~/data/IBS_multi_omics").expanduser()
 DEFAULT_NHANES_FOOD_CODEBOOK = DEFAULT_NHANES_ROOT / "DRXFCD_F.xpt"
 
 GI_SYMPTOM_COLUMNS = {
@@ -1921,6 +1926,588 @@ def write_population_dataset_json(
     return output_path
 
 
+_XLSX_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_XLSX_REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_XLSX_PKG_REL_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
+def _xlsx_shared_strings(archive: zipfile.ZipFile) -> list[str]:
+    if "xl/sharedStrings.xml" not in archive.namelist():
+        return []
+    root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+    return [
+        "".join(text.text or "" for text in item.iter(f"{_XLSX_NS}t"))
+        for item in root.findall(f"{_XLSX_NS}si")
+    ]
+
+
+def _xlsx_sheet_targets(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
+    workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+    relationships = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+    rel_map = {
+        relationship.attrib["Id"]: relationship.attrib["Target"]
+        for relationship in relationships.findall(f"{_XLSX_PKG_REL_NS}Relationship")
+    }
+    sheets: list[tuple[str, str]] = []
+    sheets_element = workbook.find(f"{_XLSX_NS}sheets")
+    if sheets_element is None:
+        return sheets
+    for sheet in sheets_element:
+        target = rel_map.get(sheet.attrib[f"{_XLSX_REL_NS}id"])
+        if target is None:
+            continue
+        normalized_target = target if target.startswith("xl/") else f"xl/{target.lstrip('/')}"
+        sheets.append((sheet.attrib["name"], normalized_target))
+    return sheets
+
+
+def _xlsx_sheet_rows(archive: zipfile.ZipFile, target: str, shared_strings: list[str]) -> list[list[str]]:
+    root = ET.fromstring(archive.read(target))
+    rows: list[list[str]] = []
+    for row in root.findall(f".//{_XLSX_NS}sheetData/{_XLSX_NS}row"):
+        values: list[str] = []
+        for cell in row.findall(f"{_XLSX_NS}c"):
+            reference = cell.attrib.get("r", "")
+            column_letters = "".join(character for character in reference if character.isalpha())
+            if column_letters:
+                column_index = 0
+                for character in column_letters:
+                    column_index = column_index * 26 + (ord(character.upper()) - ord("A") + 1)
+                while len(values) < column_index - 1:
+                    values.append("")
+            value = cell.find(f"{_XLSX_NS}v")
+            if value is None:
+                values.append("")
+                continue
+            if cell.attrib.get("t") == "s":
+                values.append(shared_strings[int(value.text)])
+            else:
+                values.append(value.text or "")
+        rows.append(values)
+    return rows
+
+
+def _normalize_ibs_alias(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if re.fullmatch(r"\d+\.0+", text):
+        return str(int(float(text)))
+    return text
+
+
+def _ibs_aliases(value: object) -> set[str]:
+    normalized = _normalize_ibs_alias(value)
+    if not normalized:
+        return set()
+    aliases: set[str] = set()
+    if normalized.isdigit():
+        aliases.add(normalized)
+    sample_match = re.match(r"^(\d+)\.T\.", normalized)
+    if sample_match:
+        aliases.add(normalized)
+        aliases.add(sample_match.group(1))
+    biopsy_match = re.match(r"^(\d+)-\d+$", normalized)
+    if biopsy_match:
+        aliases.add(normalized)
+        aliases.add(biopsy_match.group(1))
+    prefixed_biopsy_match = re.match(r"^1000(\d+)$", normalized)
+    if prefixed_biopsy_match:
+        aliases.add(prefixed_biopsy_match.group(1))
+    return aliases
+
+
+def _choose_ibs_canonical_id(aliases: set[str]) -> str | None:
+    if not aliases:
+        return None
+    digit_aliases = sorted((alias for alias in aliases if alias.isdigit()), key=lambda alias: (-len(alias), alias))
+    if digit_aliases:
+        return digit_aliases[0]
+    return sorted(aliases)[0]
+
+
+def _xlsx_dict_rows(
+    path: str | Path,
+    *,
+    sheet_name: str | None = None,
+) -> list[dict[str, str]]:
+    workbook_path = Path(path)
+    if not workbook_path.exists():
+        return []
+    with zipfile.ZipFile(workbook_path) as archive:
+        shared_strings = _xlsx_shared_strings(archive)
+        targets = _xlsx_sheet_targets(archive)
+        if not targets:
+            return []
+        if sheet_name is None:
+            target = targets[0][1]
+        else:
+            target = next((sheet_target for name, sheet_target in targets if name == sheet_name), None)
+            if target is None:
+                return []
+        rows = _xlsx_sheet_rows(archive, target, shared_strings)
+    if not rows:
+        return []
+    header = [str(value) for value in rows[0]]
+    results: list[dict[str, str]] = []
+    for row in rows[1:]:
+        results.append(
+            {
+                header[index]: str(row[index]) if index < len(row) else ""
+                for index in range(len(header))
+            }
+        )
+    return results
+
+
+def _ibs_normalize_feature_name(value: str) -> str:
+    normalized = re.sub(r"[^a-z0-9]+", "_", str(value).strip().casefold())
+    return normalized.strip("_")
+
+
+def _ibs_optional_float(value: object) -> float | None:
+    text = str(value or "").strip()
+    if not text or text.casefold() in {"na", "nd", "nan"}:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _ibs_is_flare(value: str) -> bool:
+    normalized = str(value or "").strip().casefold()
+    return "flare" in normalized and "non" not in normalized
+
+
+def _ibs_timepoint_value(sample_id: str, raw_timepoint: object) -> float:
+    sample_text = str(sample_id or "").strip()
+    raw_text = str(raw_timepoint or "").strip()
+    flare_offset = 0.5 if _ibs_is_flare(sample_text) or _ibs_is_flare(raw_text) else 0.0
+    for candidate in (raw_text, sample_text):
+        match = re.search(r"(?:\.T\.|v)(\d+)", candidate)
+        if match:
+            return float(match.group(1)) + flare_offset
+        numeric = _ibs_optional_float(candidate)
+        if numeric is not None:
+            return numeric + flare_offset
+    return 0.0 + flare_offset
+
+
+def _ibs_build_alias_lookup(root_dir: str | Path) -> dict[str, str]:
+    lookup: dict[str, str] = {}
+    for row in _xlsx_dict_rows(Path(root_dir) / "Supplementary data IV source data Tryptophan metabolomics.xlsx"):
+        subject_id = _normalize_ibs_alias(row.get("SubjectID"))
+        if not subject_id:
+            continue
+        for field in ("SubjectID", "ID_on_tube", "SampleID"):
+            for alias in _ibs_aliases(row.get(field)):
+                lookup[alias] = subject_id
+    for patient_id in extract_ibs_multi_omics_patient_ids(root_dir):
+        lookup.setdefault(patient_id, patient_id)
+    return lookup
+
+
+def _ibs_canonical_patient_id(alias_lookup: dict[str, str], *values: object) -> str | None:
+    aliases: set[str] = set()
+    for value in values:
+        aliases.update(_ibs_aliases(value))
+    if not aliases:
+        return None
+    for alias in sorted(aliases, key=lambda item: (-len(item), item)):
+        canonical = alias_lookup.get(alias)
+        if canonical:
+            return canonical
+    return _choose_ibs_canonical_id(aliases)
+
+
+def _ibs_extract_feature_values(
+    row: dict[str, str],
+    *,
+    excluded: set[str],
+) -> dict[str, float]:
+    features: dict[str, float] = {}
+    for name, raw_value in row.items():
+        if name in excluded:
+            continue
+        value = _ibs_optional_float(raw_value)
+        if value is None:
+            continue
+        features[_ibs_normalize_feature_name(name)] = max(value, 0.0)
+    return features
+
+
+def _ibs_quantile(values: list[float], quantile: float) -> float:
+    if not values:
+        return 1.0
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * quantile))))
+    return ordered[index]
+
+
+def _ibs_scale_compounds(records: dict[str, dict[str, dict[str, object]]]) -> None:
+    values_by_feature: dict[str, list[float]] = defaultdict(list)
+    for samples in records.values():
+        for record in samples.values():
+            for name, value in dict(record.get("compounds", {})).items():
+                if value > 0.0:
+                    values_by_feature[name].append(value)
+    scales = {
+        name: max(_ibs_quantile(values, 0.95), 1e-6)
+        for name, values in values_by_feature.items()
+    }
+    for samples in records.values():
+        for record in samples.values():
+            compounds = dict(record.get("compounds", {}))
+            record["compounds"] = {
+                name: _clip01(log(1.0 + value) / log(1.0 + scales.get(name, 1.0)))
+                for name, value in compounds.items()
+                if value > 0.0
+            }
+
+
+def _ibs_proxy_symptoms(
+    *,
+    cohort_label: str,
+    flare: bool,
+    compounds: dict[str, float],
+) -> SymptomState:
+    normalized = str(cohort_label or "").strip().casefold()
+    healthy = "healthy" in normalized
+    ibs_c = "ibs_c" in normalized or "ibs-c" in normalized
+    ibs_d = "ibs_d" in normalized or "ibs-d" in normalized
+
+    constipation = 0.05 if healthy else 0.75 if ibs_c else 0.15 if ibs_d else 0.45
+    diarrhea = 0.05 if healthy else 0.75 if ibs_d else 0.15 if ibs_c else 0.45
+    irregularity = 0.05 if healthy else 0.65
+    flare_boost = 0.15 if flare else 0.0
+    constipation = _clip01(constipation + flare_boost * 0.5)
+    diarrhea = _clip01(diarrhea + flare_boost * 0.8)
+    bowel_urgency = _clip01(0.7 * diarrhea + 0.2 * flare_boost)
+    abnormal_stool = _clip01(max(constipation, diarrhea))
+    irregularity = _clip01(max(irregularity, abnormal_stool))
+
+    stress_features = (
+        compounds.get("kynurenine_no_is", 0.0)
+        + compounds.get("anthranilate_pg_mg", 0.0)
+        + compounds.get("ifng", 0.0)
+        + compounds.get("il_18", 0.0)
+        + compounds.get("tnf_a", 0.0)
+    )
+    protective_features = 0.5 * compounds.get("serotonin", 0.0) + 0.5 * compounds.get("melatonin_pg_mg", 0.0)
+    stress_level = _clip01(
+        (0.15 if not healthy else 0.0)
+        + (0.2 if flare else 0.0)
+        + 0.35 * stress_features
+        + 0.15 * max(0.0, 1.0 - protective_features)
+    )
+
+    return SymptomState(
+        gi={
+            "bowel_urgency": bowel_urgency,
+            "constipation": constipation,
+            "diarrhea": diarrhea,
+            "abnormal_stool_form": abnormal_stool,
+            "bowel_frequency_irregular": irregularity,
+        },
+        mh={"stress_level": 1.0 if stress_level >= 0.45 else 0.0},
+    )
+
+
+def load_ibs_multi_omics_population_dataset(
+    root_dir: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+    *,
+    min_observations: int = 2,
+) -> list[PatientTrajectory]:
+    """Load IBS multi-omics trajectories using metabolomics/cytokine proxy labels.
+
+    This loader currently integrates the metabolomics and cytokine workbooks and
+    derives GI/MH proxy labels from cohort subtype, flare markers, and selected
+    inflammatory / tryptophan-related features. The sparse microbiome matrices
+    are intentionally excluded from this first transfer-learning pipeline.
+    """
+
+    root = Path(root_dir).expanduser()
+    alias_lookup = _ibs_build_alias_lookup(root)
+    records: dict[str, dict[str, dict[str, object]]] = defaultdict(dict)
+    serum_context: dict[str, dict[str, float]] = defaultdict(dict)
+
+    def get_record(patient_id: str, sample_id: str, raw_timepoint: object, cohort: str) -> dict[str, object]:
+        patient_records = records[patient_id]
+        record = patient_records.setdefault(
+            sample_id,
+            {
+                "sample_id": sample_id,
+                "time_value": _ibs_timepoint_value(sample_id, raw_timepoint),
+                "cohort": cohort,
+                "flare": _ibs_is_flare(sample_id),
+                "context": {},
+                "compounds": {},
+            },
+        )
+        if cohort and not record.get("cohort"):
+            record["cohort"] = cohort
+        record["time_value"] = _ibs_timepoint_value(sample_id, raw_timepoint)
+        return record
+
+    trp_path = root / "Supplementary data IV source data Tryptophan metabolomics.xlsx"
+    for row in _xlsx_dict_rows(trp_path):
+        patient_id = _ibs_canonical_patient_id(alias_lookup, row.get("SubjectID"), row.get("ID_on_tube"), row.get("SampleID"))
+        if patient_id is None:
+            continue
+        sample_id = str(row.get("SampleID") or f"{row.get('ID_on_tube', '')}.T.{row.get('time_point', '')}").strip()
+        record = get_record(patient_id, sample_id, row.get("time_point"), str(row.get("Cohort") or ""))
+        record["context"].update(
+            {
+                "subject_numeric_id": _ibs_optional_float(row.get("SubjectID")) or 0.0,
+                "tube_id": _ibs_optional_float(row.get("ID_on_tube")) or 0.0,
+            }
+        )
+        record["compounds"].update(
+            _ibs_extract_feature_values(
+                row,
+                excluded={"BIOME_ID_nr", "Cohort", "SubjectID", "time_point", "alt_name", "ID_on_tube", "SampleID"},
+            )
+        )
+
+    bile_path = root / "Supplementary data V source data bile acid metabolomics.xlsx"
+    for row in _xlsx_dict_rows(bile_path):
+        patient_id = _ibs_canonical_patient_id(alias_lookup, row.get("ID_on_tube"), row.get("SampleID"))
+        if patient_id is None:
+            continue
+        sample_id = str(row.get("SampleID") or f"{row.get('ID_on_tube', '')}.T.{row.get('Time point', '')}").strip()
+        record = get_record(patient_id, sample_id, row.get("Time point"), str(row.get("Group") or ""))
+        record["flare"] = bool(record.get("flare")) or _ibs_is_flare(str(row.get("Flare") or ""))
+        if (age := _ibs_optional_float(row.get("Age"))) is not None:
+            record["context"]["age_years"] = age
+        if (bmi := _ibs_optional_float(row.get("BMI"))) is not None:
+            record["context"]["bmi_kg_m2"] = bmi
+        gender = str(row.get("Gender") or "").strip().casefold()
+        record["context"]["female"] = 1.0 if gender == "f" else 0.0
+        record["compounds"].update(
+            _ibs_extract_feature_values(
+                row,
+                excluded={"ID_on_tube", "Time point", "Flare", "Group", "Age", "BMI", "Gender", "SampleID"},
+            )
+        )
+
+    nmr_path = root / "Supplementary data II source data NMR metabolomics.xlsx"
+    for row in _xlsx_dict_rows(nmr_path):
+        patient_id = _ibs_canonical_patient_id(alias_lookup, row.get("ID_on_tube"))
+        if patient_id is None:
+            continue
+        sample_id = f"{_normalize_ibs_alias(row.get('ID_on_tube'))}.T.{_normalize_ibs_alias(row.get('Time point'))}"
+        record = get_record(patient_id, sample_id, row.get("Time point"), str(row.get("Diagnosis") or ""))
+        gender = str(row.get("Gender") or "").strip().casefold()
+        if gender:
+            record["context"]["female"] = 1.0 if gender == "f" else 0.0
+        record["compounds"].update(
+            _ibs_extract_feature_values(
+                row,
+                excluded={"Matlab_no", "ID_on_tube", "Time point", "Gender", "Gender code", "Diagnosis", "Group"},
+            )
+        )
+
+    gcms_path = root / "Supplementary data III source data GC-MS biopsy.xlsx"
+    for row in _xlsx_dict_rows(gcms_path):
+        patient_id = _ibs_canonical_patient_id(alias_lookup, row.get("Patient ID"))
+        if patient_id is None:
+            continue
+        sample_id = f"{patient_id}.T.{_normalize_ibs_alias(row.get('Visit number'))}"
+        record = get_record(patient_id, sample_id, row.get("Visit number"), str(row.get("Cohort") or ""))
+        record["compounds"].update(
+            _ibs_extract_feature_values(
+                row,
+                excluded={"Cohort", "Patient ID", "Visit number", "Sample"},
+            )
+        )
+
+    cytokine_biopsy = root / "Supplementary data VI Cytokines.xlsx"
+    for row in _xlsx_dict_rows(cytokine_biopsy, sheet_name="biopsy"):
+        patient_id = _ibs_canonical_patient_id(alias_lookup, row.get("Patient"))
+        if patient_id is None:
+            continue
+        variable = _ibs_normalize_feature_name(row.get("variable", ""))
+        value = _ibs_optional_float(row.get("value"))
+        if not variable or value is None:
+            continue
+        sample_id = f"{patient_id}.T.{_normalize_ibs_alias(row.get('Timepoint'))}"
+        record = get_record(patient_id, sample_id, row.get("Timepoint"), str(row.get("Cohort") or ""))
+        record["compounds"][variable] = max(value, 0.0)
+
+    for row in _xlsx_dict_rows(cytokine_biopsy, sheet_name="serum"):
+        patient_id = _ibs_canonical_patient_id(alias_lookup, row.get("Patient"))
+        if patient_id is None:
+            continue
+        variable = _ibs_normalize_feature_name(row.get("variable", ""))
+        value = _ibs_optional_float(row.get("value"))
+        if not variable or value is None:
+            continue
+        serum_context[patient_id][f"serum_{variable}"] = max(value, 0.0)
+
+    _ibs_scale_compounds(records)
+
+    trajectories: list[PatientTrajectory] = []
+    for patient_id, sample_records in sorted(records.items()):
+        observations: list[PatientObservation] = []
+        for time_index, record in enumerate(
+            sorted(
+                sample_records.values(),
+                key=lambda item: (float(item.get("time_value", 0.0)), str(item.get("sample_id", ""))),
+            ),
+            start=1,
+        ):
+            compounds = dict(record.get("compounds", {}))
+            if not compounds:
+                continue
+            cohort = str(record.get("cohort") or "")
+            flare = bool(record.get("flare"))
+            symptoms = _ibs_proxy_symptoms(cohort_label=cohort, flare=flare, compounds=compounds)
+            context_values = {
+                **_cohort_context_flags("ibs_multi_omics"),
+                **_label_provenance_flags(gi_observed=False, mh_observed=False),
+                "ibs_flare": 1.0 if flare else 0.0,
+                "ibs_healthy": 1.0 if "healthy" in cohort.casefold() else 0.0,
+                "ibs_c": 1.0 if "ibs_c" in cohort.casefold() or "ibs-c" in cohort.casefold() else 0.0,
+                "ibs_d": 1.0 if "ibs_d" in cohort.casefold() or "ibs-d" in cohort.casefold() else 0.0,
+                "ibs_timepoint": float(record.get("time_value", 0.0)),
+                **{key: float(value) for key, value in serum_context.get(patient_id, {}).items()},
+                **{key: float(value) for key, value in dict(record.get("context", {})).items()},
+            }
+            observations.append(
+                PatientObservation(
+                    time_index=time_index,
+                    food=FoodItem(
+                        food_id=f"ibs_multi_omics::{patient_id}::{record['sample_id']}",
+                        name=f"IBS multi-omics {record['sample_id']}",
+                        compounds=compounds,
+                        metadata={
+                            "source": "IBS_multi_omics",
+                            "sample_id": str(record["sample_id"]),
+                            "cohort": cohort,
+                        },
+                    ),
+                    symptoms=symptoms,
+                    context=ContextFeatures(values=context_values),
+                )
+            )
+        if len(observations) < min_observations:
+            continue
+        trajectories.append(PatientTrajectory(patient_id=f"ibs_multi_omics::{patient_id}", observations=observations))
+    return trajectories
+
+
+def extract_ibs_multi_omics_patient_ids(
+    root_dir: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+) -> list[str]:
+    root = Path(root_dir).expanduser()
+    workbooks = sorted(root.glob("*.xlsx"))
+    if not workbooks:
+        raise FileNotFoundError(f"No IBS multi-omics .xlsx workbooks found under {root}.")
+
+    parent: dict[str, str] = {}
+    observed_aliases: set[str] = set()
+
+    def find(alias: str) -> str:
+        parent.setdefault(alias, alias)
+        if parent[alias] != alias:
+            parent[alias] = find(parent[alias])
+        return parent[alias]
+
+    def union(left: str, right: str) -> None:
+        left_root = find(left)
+        right_root = find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    identifier_columns = {
+        "subjectid",
+        "patient",
+        "patient id",
+        "id_on_tube",
+        "id on tube",
+        "sampleid",
+        "sample",
+    }
+
+    for workbook_path in workbooks:
+        with zipfile.ZipFile(workbook_path) as archive:
+            shared_strings = _xlsx_shared_strings(archive)
+            for _sheet_name, target in _xlsx_sheet_targets(archive):
+                rows = _xlsx_sheet_rows(archive, target, shared_strings)
+                if not rows:
+                    continue
+                header = rows[0]
+                for value in header:
+                    aliases = _ibs_aliases(value)
+                    observed_aliases.update(aliases)
+                    alias_list = sorted(aliases)
+                    for alias in alias_list[1:]:
+                        union(alias_list[0], alias)
+                normalized_header = [str(value).strip().casefold() for value in header]
+                for row in rows[1:]:
+                    alias_group: set[str] = set()
+                    for name, value in zip(normalized_header, row, strict=False):
+                        if name not in identifier_columns:
+                            continue
+                        aliases = _ibs_aliases(value)
+                        alias_group.update(aliases)
+                        observed_aliases.update(aliases)
+                    alias_list = sorted(alias_group)
+                    for alias in alias_list[1:]:
+                        union(alias_list[0], alias)
+
+    components: dict[str, set[str]] = defaultdict(set)
+    for alias in observed_aliases:
+        components[find(alias)].add(alias)
+
+    canonical_ids = {
+        canonical
+        for aliases in components.values()
+        if (canonical := _choose_ibs_canonical_id(aliases)) is not None
+    }
+    return sorted(canonical_ids)
+
+
+def write_ibs_multi_omics_split_manifest(
+    path: str | Path,
+    *,
+    root_dir: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+    train_ratio: float = 0.7,
+    validation_ratio: float = 0.15,
+    seed: int = 0,
+) -> Path:
+    from .evaluation import _allocate_split_counts
+
+    patient_ids = extract_ibs_multi_omics_patient_ids(root_dir)
+    rng = random.Random(seed)
+    shuffled = list(patient_ids)
+    rng.shuffle(shuffled)
+    train_count, validation_count, test_count = _allocate_split_counts(
+        len(shuffled),
+        train_ratio,
+        validation_ratio,
+    )
+    train_end = train_count
+    validation_end = train_count + validation_count
+    payload = {
+        "dataset_root": str(Path(root_dir).expanduser()),
+        "patient_count": len(shuffled),
+        "train_ratio": train_ratio,
+        "validation_ratio": validation_ratio,
+        "test_ratio": max(0.0, 1.0 - train_ratio - validation_ratio),
+        "seed": seed,
+        "patient_ids": shuffled,
+        "train_patients": shuffled[:train_end],
+        "validation_patients": shuffled[train_end:validation_end],
+        "test_patients": shuffled[validation_end:validation_end + test_count],
+    }
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output_path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stage GBDT proposal datasets into a local data directory.")
     parser.add_argument(
@@ -1934,7 +2521,47 @@ def main(argv: list[str] | None = None) -> int:
         dest="slugs",
         help="Dataset slug to stage. Repeat for multiple datasets. Defaults to all.",
     )
+    parser.add_argument(
+        "--write-ibs-split-manifest",
+        default=None,
+        help="Optional path to write a patient-level train/validation/test manifest for the IBS multi-omics workbooks.",
+    )
+    parser.add_argument(
+        "--ibs-root",
+        default=str(DEFAULT_IBS_MULTI_OMICS_ROOT),
+        help="Root directory containing the IBS multi-omics Excel workbooks.",
+    )
+    parser.add_argument(
+        "--ibs-train-ratio",
+        type=float,
+        default=0.7,
+        help="Train ratio for the IBS patient-level split manifest.",
+    )
+    parser.add_argument(
+        "--ibs-validation-ratio",
+        type=float,
+        default=0.15,
+        help="Validation ratio for the IBS patient-level split manifest.",
+    )
+    parser.add_argument(
+        "--ibs-seed",
+        type=int,
+        default=0,
+        help="Random seed for the IBS patient-level split manifest.",
+    )
     args = parser.parse_args(argv)
+
+    if args.write_ibs_split_manifest:
+        manifest_path = write_ibs_multi_omics_split_manifest(
+            args.write_ibs_split_manifest,
+            root_dir=args.ibs_root,
+            train_ratio=args.ibs_train_ratio,
+            validation_ratio=args.ibs_validation_ratio,
+            seed=args.ibs_seed,
+        )
+        print(f"wrote IBS split manifest: {manifest_path}")
+        if not args.slugs:
+            return 0
 
     slugs = args.slugs or [record.slug for record in PROPOSAL_DATASETS]
     results = [stage_dataset(slug, root_dir=args.root) for slug in slugs]

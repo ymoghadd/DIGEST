@@ -91,3 +91,5 @@ class Recommendation:
     ranked_candidates: list[CandidateFoodScore]
     explanation: str
     substitutions: list[FoodSubstitution] = field(default_factory=list)
+    selection_source: str = "model"
+    llm_rationale: str | None = None
