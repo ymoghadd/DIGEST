@@ -5,19 +5,43 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from statistics import mean
+from typing import Any
 
 from .data_sources import (
     DEFAULT_IBS_MULTI_OMICS_ROOT,
     extract_ibs_multi_omics_patient_ids,
     write_ibs_multi_omics_split_manifest,
 )
-from .evaluation import bootstrap_evaluate_model
+from .evaluation import ablate_joint_model, benchmark_significance, bootstrap_evaluate_model, compare_models
+from .baselines import make_proposal_baselines
+from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import JointSymptomRiskModel
 from .transfer import (
     fine_tune_transfer_model,
     load_ibs_transfer_split,
     train_transfer_model_from_scratch,
 )
+
+
+def _transition_applicability_diagnostics(trajectories: list, model: JointSymptomRiskModel) -> dict[str, int]:
+    temporal_proxy_eligible = 0
+    pathway_active = 0
+    transition_count = 0
+    for trajectory in trajectories:
+        ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+        for previous, current in zip(ordered, ordered[1:], strict=False):
+            del current
+            transition_count += 1
+            if previous.context.values.get("cohort_ai4fooddb_temporal", 0.0) >= 0.5:
+                temporal_proxy_eligible += 1
+            families = model.knowledge_graph.family_exposures(previous.food)
+            if model.knowledge_graph.pathway_activations_from_families(families):
+                pathway_active += 1
+    return {
+        "transition_count": transition_count,
+        "temporal_proxy_eligible_transitions": temporal_proxy_eligible,
+        "pathway_active_transitions": pathway_active,
+    }
 
 
 def audit_split(
@@ -84,6 +108,13 @@ def run_transfer_suite(
     learning_rate: float = 0.001,
     prior_strength: float = 0.02,
     l1_cross_domain: float = 0.0005,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
 ) -> Path:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -105,6 +136,13 @@ def run_transfer_suite(
             learning_rate=learning_rate,
             prior_strength=prior_strength,
             l1_cross_domain=l1_cross_domain,
+            llm_client=llm_client,
+            max_report_patients=max_report_patients,
+            llm_preference_weight=llm_preference_weight,
+            llm_top_k=llm_top_k,
+            llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+            llm_preference_lr_scale=llm_preference_lr_scale,
+            llm_max_preference_transitions=llm_max_preference_transitions,
         )
         scratch = train_transfer_model_from_scratch(
             pretrained_model_path=pretrained_model_path,
@@ -115,6 +153,13 @@ def run_transfer_suite(
             learning_rate=learning_rate,
             prior_strength=prior_strength,
             l1_cross_domain=l1_cross_domain,
+            llm_client=llm_client,
+            max_report_patients=max_report_patients,
+            llm_preference_weight=llm_preference_weight,
+            llm_top_k=llm_top_k,
+            llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+            llm_preference_lr_scale=llm_preference_lr_scale,
+            llm_max_preference_transitions=llm_max_preference_transitions,
         )
         finetuned_test = fine_tuned.evaluation["test"]
         scratch_test = scratch.evaluation["test"]
@@ -124,6 +169,8 @@ def run_transfer_suite(
                 "manifest_path": str(manifest_path),
                 "finetuned_summary_path": str(fine_tuned.summary_path),
                 "scratch_summary_path": str(scratch.summary_path),
+                "finetuned_recommendation_report": str(fine_tuned.recommendation_report),
+                "scratch_recommendation_report": str(scratch.recommendation_report),
                 "finetuned_test": asdict(finetuned_test),
                 "scratch_test": asdict(scratch_test),
                 "test_metric_delta": {
@@ -149,6 +196,219 @@ def run_transfer_suite(
     return summary_path
 
 
+def compare_transfer_models(
+    *,
+    model_path: str | Path,
+    split_manifest_path: str | Path,
+    output_path: str | Path,
+    ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+    scratch_model_path: str | Path | None = None,
+    include_ablations: bool = True,
+    include_baselines: bool = True,
+) -> Path:
+    train, validation, test, manifest, _trajectories = load_ibs_transfer_split(split_manifest_path, ibs_root=ibs_root)
+    proposed_model = JointSymptomRiskModel.load(model_path)
+
+    payload: dict[str, object] = {
+        "model_path": str(model_path),
+        "scratch_model_path": str(scratch_model_path) if scratch_model_path else None,
+        "split_manifest_path": str(split_manifest_path),
+        "split_sizes": {
+            "train": len(train),
+            "validation": len(validation),
+            "test": len(test),
+        },
+        "loaded_manifest_counts": {
+            "train_patients": len(manifest.get("train_patients", [])),
+            "validation_patients": len(manifest.get("validation_patients", [])),
+            "test_patients": len(manifest.get("test_patients", [])),
+        },
+        "diagnostics": _transition_applicability_diagnostics(test, proposed_model),
+        "proposed_test": asdict(compare_models(test, {"proposed": proposed_model})["proposed"]),
+    }
+
+    comparisons: dict[str, object] = {}
+    significance: dict[str, object] = {}
+
+    if scratch_model_path is not None:
+        scratch_model = JointSymptomRiskModel.load(scratch_model_path)
+        scratch_summary = compare_models(test, {"scratch": scratch_model})["scratch"]
+        comparisons["scratch"] = asdict(scratch_summary)
+        significance["scratch_vs_proposed"] = {
+            metric: asdict(benchmark_significance(test, proposed_model, scratch_model, metric=metric))
+            for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+        }
+
+    if include_ablations:
+        ablation_models = {
+            "no_gba_coupling": ablate_joint_model(proposed_model, no_gba_coupling=True),
+            "no_temporal_dependencies": ablate_joint_model(proposed_model, no_temporal_dependencies=True),
+            "no_pathway_features": ablate_joint_model(proposed_model, no_pathway_features=True),
+            "no_symptom_history": ablate_joint_model(proposed_model, no_symptom_history=True),
+            "no_context_variables": ablate_joint_model(proposed_model, no_context_variables=True),
+            "no_temporal_proxy": ablate_joint_model(proposed_model, no_temporal_proxy=True),
+            "no_warmup_or_engineered_coupling": ablate_joint_model(proposed_model, no_warmup_or_engineered_coupling=True),
+        }
+        ablations = compare_models(test, ablation_models)
+        comparisons["ablations"] = {name: asdict(summary) for name, summary in ablations.items()}
+        significance["ablations_vs_proposed"] = {
+            name: {
+                metric: asdict(benchmark_significance(test, proposed_model, ablated_model, metric=metric))
+                for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+            }
+            for name, ablated_model in ablation_models.items()
+        }
+
+    if include_baselines:
+        baselines = make_proposal_baselines(train, proposed_model.knowledge_graph)
+        baseline_summaries = compare_models(test, baselines)
+        comparisons["baselines"] = {name: asdict(summary) for name, summary in baseline_summaries.items()}
+        significance["baselines_vs_proposed"] = {
+            name: {
+                metric: asdict(benchmark_significance(test, proposed_model, baseline_model, metric=metric))
+                for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+            }
+            for name, baseline_model in baselines.items()
+        }
+
+    payload["comparisons"] = comparisons
+    payload["significance"] = significance
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
+def compare_transfer_suite(
+    *,
+    suite_dir: str | Path,
+    ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
+    force: bool = False,
+) -> Path:
+    suite_path = Path(suite_dir)
+    suite_summary = json.loads((suite_path / "suite_summary.json").read_text(encoding="utf-8"))
+    seed_payloads: list[dict[str, Any]] = []
+    missing_runs: list[int] = []
+    for run in suite_summary.get("runs", []):
+        seed = int(run["seed"])
+        compare_path = suite_path / f"seed_{seed}" / "compare.json"
+        if force or not compare_path.exists():
+            compare_transfer_models(
+                model_path=run["finetuned_summary_path"].replace("summary.json", "best_model.json"),
+                scratch_model_path=run["scratch_summary_path"].replace("summary.json", "best_model.json"),
+                split_manifest_path=run["manifest_path"],
+                ibs_root=ibs_root,
+                output_path=compare_path,
+            )
+        if compare_path.exists():
+            seed_payload = json.loads(compare_path.read_text(encoding="utf-8"))
+            seed_payloads.append({"seed": seed, "compare_path": str(compare_path), "payload": seed_payload})
+        else:
+            missing_runs.append(seed)
+
+    aggregate: dict[str, Any] = {
+        "n_completed": len(seed_payloads),
+        "missing_compare_runs": missing_runs,
+    }
+    if seed_payloads:
+        aggregate.update(
+            {
+                "mean_proposed_mh_auc": mean(item["payload"]["proposed_test"]["mh_auc"] for item in seed_payloads),
+                "mean_proposed_coupling_spearman": mean(
+                    item["payload"]["proposed_test"]["coupling_spearman"] for item in seed_payloads
+                ),
+                "mean_scratch_mh_auc": mean(
+                    item["payload"]["comparisons"]["scratch"]["mh_auc"]
+                    for item in seed_payloads
+                    if "scratch" in item["payload"].get("comparisons", {})
+                ),
+                "mean_scratch_coupling_spearman": mean(
+                    item["payload"]["comparisons"]["scratch"]["coupling_spearman"]
+                    for item in seed_payloads
+                    if "scratch" in item["payload"].get("comparisons", {})
+                ),
+                "mean_lr_fg_mh_auc": mean(
+                    item["payload"]["comparisons"]["baselines"]["lr_fg"]["mh_auc"]
+                    for item in seed_payloads
+                    if "baselines" in item["payload"].get("comparisons", {})
+                ),
+                "mean_lr_fg_coupling_spearman": mean(
+                    item["payload"]["comparisons"]["baselines"]["lr_fg"]["coupling_spearman"]
+                    for item in seed_payloads
+                    if "baselines" in item["payload"].get("comparisons", {})
+                ),
+            }
+        )
+    output = suite_path / "compare_suite_summary.json"
+    output.write_text(
+        json.dumps(
+            {
+                "suite_dir": str(suite_path),
+                "seeds": [item["seed"] for item in seed_payloads],
+                "aggregate": aggregate,
+                "runs": [
+                    {
+                        "seed": item["seed"],
+                        "compare_path": item["compare_path"],
+                        "proposed_test": item["payload"]["proposed_test"],
+                        "scratch": item["payload"].get("comparisons", {}).get("scratch"),
+                    }
+                    for item in seed_payloads
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return output
+
+
+def audit_transfer_artifacts(
+    *,
+    single_run_dir: str | Path | None = None,
+    suite_dir: str | Path | None = None,
+    output_path: str | Path,
+) -> Path:
+    payload: dict[str, Any] = {}
+    if single_run_dir is not None:
+        run_dir = Path(single_run_dir)
+        payload["single_run"] = {
+            "directory": str(run_dir),
+            "files": {
+                name: (run_dir / name).exists()
+                for name in ("best_model.json", "summary.json", "epoch_losses.tsv", "lr_attempts.tsv", "test_recommendations.json")
+            },
+        }
+    if suite_dir is not None:
+        root = Path(suite_dir)
+        suite_summary_path = root / "suite_summary.json"
+        suite_payload: dict[str, Any] = {
+            "directory": str(root),
+            "suite_summary_exists": suite_summary_path.exists(),
+            "seed_runs": [],
+        }
+        if suite_summary_path.exists():
+            suite_summary = json.loads(suite_summary_path.read_text(encoding="utf-8"))
+            for run in suite_summary.get("runs", []):
+                seed = int(run["seed"])
+                seed_dir = root / f"seed_{seed}"
+                suite_payload["seed_runs"].append(
+                    {
+                        "seed": seed,
+                        "compare_exists": (seed_dir / "compare.json").exists(),
+                        "finetuned_summary_exists": Path(run["finetuned_summary_path"]).exists(),
+                        "scratch_summary_exists": Path(run["scratch_summary_path"]).exists(),
+                        "manifest_exists": Path(run["manifest_path"]).exists(),
+                    }
+                )
+        payload["suite"] = suite_payload
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="IBS transfer-learning follow-up evaluation utilities.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -167,6 +427,13 @@ def main(argv: list[str] | None = None) -> int:
     scratch_parser.add_argument("--learning-rate", type=float, default=0.001)
     scratch_parser.add_argument("--prior-strength", type=float, default=0.02)
     scratch_parser.add_argument("--l1-cross-domain", type=float, default=0.0005)
+    scratch_parser.add_argument("--use-llm", action="store_true")
+    scratch_parser.add_argument("--llm-train", action="store_true")
+    scratch_parser.add_argument("--llm-preference-weight", type=float, default=0.2)
+    scratch_parser.add_argument("--llm-top-k", type=int, default=5)
+    scratch_parser.add_argument("--llm-preference-refresh-epochs", type=int, default=5)
+    scratch_parser.add_argument("--llm-preference-lr-scale", type=float, default=1.0)
+    scratch_parser.add_argument("--llm-max-preference-transitions", type=int, default=None)
 
     bootstrap_parser = subparsers.add_parser("bootstrap", help="Bootstrap IBS test-set confidence intervals for a trained model.")
     bootstrap_parser.add_argument("--model", required=True)
@@ -175,6 +442,34 @@ def main(argv: list[str] | None = None) -> int:
     bootstrap_parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT))
     bootstrap_parser.add_argument("--resamples", type=int, default=200)
     bootstrap_parser.add_argument("--seed", type=int, default=0)
+
+    artifact_parser = subparsers.add_parser(
+        "artifact-audit",
+        help="Audit single-run and multi-seed IBS artifact consistency.",
+    )
+    artifact_parser.add_argument("--output", required=True)
+    artifact_parser.add_argument("--single-run-dir", default=None)
+    artifact_parser.add_argument("--suite-dir", default=None)
+
+    compare_parser = subparsers.add_parser(
+        "compare",
+        help="Evaluate a fine-tuned IBS model against built-in ablations and proposal baselines on the held-out test split.",
+    )
+    compare_parser.add_argument("--model", required=True)
+    compare_parser.add_argument("--split-manifest", required=True)
+    compare_parser.add_argument("--output", required=True)
+    compare_parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT))
+    compare_parser.add_argument("--scratch-model", default=None)
+    compare_parser.add_argument("--skip-ablations", action="store_true")
+    compare_parser.add_argument("--skip-baselines", action="store_true")
+
+    compare_suite_parser = subparsers.add_parser(
+        "compare-suite",
+        help="Generate missing per-seed compare.json files for a multi-seed IBS suite and write an aggregate comparison summary.",
+    )
+    compare_suite_parser.add_argument("--suite-dir", required=True)
+    compare_suite_parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT))
+    compare_suite_parser.add_argument("--force", action="store_true")
 
     suite_parser = subparsers.add_parser("suite", help="Run multi-seed fine-tuned vs scratch IBS transfer evaluation.")
     suite_parser.add_argument("--pretrained-model", required=True)
@@ -185,11 +480,26 @@ def main(argv: list[str] | None = None) -> int:
     suite_parser.add_argument("--learning-rate", type=float, default=0.001)
     suite_parser.add_argument("--prior-strength", type=float, default=0.02)
     suite_parser.add_argument("--l1-cross-domain", type=float, default=0.0005)
+    suite_parser.add_argument("--use-llm", action="store_true", help="Let a local OpenAI-compatible LLM choose among top-ranked recommendation candidates and generate recommendation text in per-run test reports.")
+    suite_parser.add_argument("--llm-train", action="store_true", help="Use the frozen local LLM during training to provide top-K preference supervision.")
+    suite_parser.add_argument("--llm-preference-weight", type=float, default=0.2)
+    suite_parser.add_argument("--llm-top-k", type=int, default=5)
+    suite_parser.add_argument("--llm-preference-refresh-epochs", type=int, default=5)
+    suite_parser.add_argument("--llm-preference-lr-scale", type=float, default=1.0)
+    suite_parser.add_argument("--llm-max-preference-transitions", type=int, default=None)
+    suite_parser.add_argument("--max-report-patients", type=int, default=50, help="Maximum number of test patients to include in each per-run recommendation report.")
 
     args = parser.parse_args(argv)
     if args.command == "audit":
         path = audit_split(split_manifest_path=args.split_manifest, output_path=args.output, ibs_root=args.ibs_root)
+    elif args.command == "artifact-audit":
+        path = audit_transfer_artifacts(
+            single_run_dir=args.single_run_dir,
+            suite_dir=args.suite_dir,
+            output_path=args.output,
+        )
     elif args.command == "scratch":
+        llm_client = FrozenHuggingFaceRecommendationClient() if (args.use_llm or args.llm_train) else None
         artifacts = train_transfer_model_from_scratch(
             pretrained_model_path=args.pretrained_model,
             split_manifest_path=args.split_manifest,
@@ -199,6 +509,12 @@ def main(argv: list[str] | None = None) -> int:
             learning_rate=args.learning_rate,
             prior_strength=args.prior_strength,
             l1_cross_domain=args.l1_cross_domain,
+            llm_client=llm_client,
+            llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+            llm_top_k=args.llm_top_k,
+            llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+            llm_preference_lr_scale=args.llm_preference_lr_scale,
+            llm_max_preference_transitions=args.llm_max_preference_transitions,
         )
         path = artifacts.summary_path
     elif args.command == "bootstrap":
@@ -210,8 +526,25 @@ def main(argv: list[str] | None = None) -> int:
             resamples=args.resamples,
             seed=args.seed,
         )
+    elif args.command == "compare":
+        path = compare_transfer_models(
+            model_path=args.model,
+            split_manifest_path=args.split_manifest,
+            output_path=args.output,
+            ibs_root=args.ibs_root,
+            scratch_model_path=args.scratch_model,
+            include_ablations=not args.skip_ablations,
+            include_baselines=not args.skip_baselines,
+        )
+    elif args.command == "compare-suite":
+        path = compare_transfer_suite(
+            suite_dir=args.suite_dir,
+            ibs_root=args.ibs_root,
+            force=args.force,
+        )
     else:
         seeds = [int(value) for value in str(args.seeds).split(",") if value.strip()]
+        llm_client = FrozenHuggingFaceRecommendationClient() if (args.use_llm or args.llm_train) else None
         path = run_transfer_suite(
             pretrained_model_path=args.pretrained_model,
             output_dir=args.output_dir,
@@ -221,6 +554,13 @@ def main(argv: list[str] | None = None) -> int:
             learning_rate=args.learning_rate,
             prior_strength=args.prior_strength,
             l1_cross_domain=args.l1_cross_domain,
+            llm_client=llm_client,
+            max_report_patients=args.max_report_patients,
+            llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+            llm_top_k=args.llm_top_k,
+            llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+            llm_preference_lr_scale=args.llm_preference_lr_scale,
+            llm_max_preference_transitions=args.llm_max_preference_transitions,
         )
     print(path)
     return 0

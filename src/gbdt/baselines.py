@@ -27,8 +27,6 @@ def _food_features(food: FoodItem) -> dict[str, float]:
     for key, value in food.metadata.items():
         if isinstance(value, (int, float)):
             features[f"meta::{key}"] = float(value)
-        elif isinstance(value, str) and value:
-            features[f"meta::{key}::{value}"] = 1.0
     return features
 
 

@@ -7,9 +7,19 @@ from pathlib import Path
 
 from tqdm.auto import tqdm
 
+from .analysis import _build_test_recommendation_report
 from .data_sources import DEFAULT_IBS_MULTI_OMICS_ROOT, load_ibs_multi_omics_population_dataset
 from .evaluation import EvaluationSummary, evaluate_model
-from .model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
+from .llm_client import FrozenHuggingFaceRecommendationClient
+from .model import (
+    JointSymptomRiskModel,
+    PatientParameters,
+    _iter_population_transition_targets,
+    _prepare_population_transitions,
+    _transition_context,
+)
+from .recommender import GBDTRecommender
+from .schemas import ContextFeatures
 
 
 @dataclass(slots=True, frozen=True)
@@ -28,10 +38,73 @@ class TransferArtifacts:
     output_dir: Path
     best_model_path: Path
     summary_path: Path
+    recommendation_report: Path
     epoch_loss_log: Path
     lr_attempt_log: Path
     curve: TransferCurve
     evaluation: dict[str, EvaluationSummary]
+
+
+def _write_llm_preference_cache(
+    rows: list[dict[str, object]],
+    output_dir: Path,
+    *,
+    name: str,
+) -> Path:
+    path = output_dir / name
+    path.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _prepare_llm_preference_rows(
+    model: JointSymptomRiskModel,
+    trajectories: list,
+    candidate_foods: list,
+    llm_client: FrozenHuggingFaceRecommendationClient | None,
+    *,
+    top_k: int = 5,
+    max_transitions: int | None = None,
+) -> tuple[list[tuple[object, object, object, ContextFeatures, list]], list[dict[str, object]]]:
+    if llm_client is None or not llm_client.available():
+        return [], []
+    recommender = GBDTRecommender(model=model)
+    preference_rows: list[tuple[object, object, object, ContextFeatures, list]] = []
+    cache_rows: list[dict[str, object]] = []
+    for index, (previous, current, history) in enumerate(_iter_population_transition_targets(trajectories), start=1):
+        if max_transitions is not None and index > max_transitions:
+            break
+        context = ContextFeatures(values=_transition_context(previous, current))
+        recommendation = recommender.recommend(
+            candidate_foods,
+            previous.symptoms,
+            context,
+            history=history,
+            llm_client=llm_client,
+        )
+        ranked = recommendation.ranked_candidates[: max(top_k, 2)]
+        chosen_food = recommendation.chosen_food
+        chosen_rank = next(
+            (rank for rank, score in enumerate(ranked, start=1) if score.food.food_id == chosen_food.food_id),
+            None,
+        )
+        cache_rows.append(
+            {
+                "previous_food_id": previous.food.food_id,
+                "target_food_id": current.food.food_id,
+                "selection_source": recommendation.selection_source,
+                "chosen_food_id": chosen_food.food_id,
+                "chosen_rank_within_top_k": chosen_rank,
+                "candidate_ids": [score.food.food_id for score in ranked],
+                "llm_rationale": recommendation.llm_rationale,
+            }
+        )
+        if recommendation.selection_source != "llm":
+            continue
+        for score in ranked:
+            if score.food.food_id == chosen_food.food_id:
+                continue
+            preference_rows.append((chosen_food, score.food, previous.symptoms, context, list(history)))
+    return preference_rows, cache_rows
 
 
 def load_ibs_transfer_split(
@@ -93,6 +166,14 @@ def _write_lr_attempt_log(curve: TransferCurve, output_dir: Path) -> Path:
     return path
 
 
+def _candidate_food_library(trajectories: list) -> list:
+    unique_foods: dict[str, object] = {}
+    for trajectory in trajectories:
+        for observation in trajectory.observations:
+            unique_foods.setdefault(observation.food.food_id, observation.food)
+    return list(unique_foods.values())
+
+
 def _train_transfer_model(
     *,
     initial_model: JointSymptomRiskModel,
@@ -101,6 +182,9 @@ def _train_transfer_model(
     validation: list,
     output_dir: str | Path,
     summary_payload: dict[str, object],
+    test: list,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
     epochs: int = 20,
     learning_rate: float = 0.001,
     prior_strength: float = 0.02,
@@ -109,6 +193,11 @@ def _train_transfer_model(
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
 ) -> TransferArtifacts:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -124,6 +213,11 @@ def _train_transfer_model(
     stop_reason: str | None = None
     lr_attempt_log: list[dict[str, float | int | bool | str]] = []
     patience_remaining = early_stopping_patience
+    candidate_foods = _candidate_food_library(train)
+    train_preference_rows: list[tuple[object, object, object, ContextFeatures, list]] = []
+    validation_preference_rows: list[tuple[object, object, object, ContextFeatures, list]] = []
+    llm_train_cache_path: Path | None = None
+    llm_validation_cache_path: Path | None = None
 
     def record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float) -> None:
         nonlocal best_epoch, best_validation, best_parameters, patience_remaining
@@ -140,6 +234,31 @@ def _train_transfer_model(
             patience_remaining -= 1
 
     for epoch in tqdm(range(1, epochs + 1), desc="transfer", unit="epoch"):
+        if llm_preference_weight > 0.0 and llm_client is not None and (
+            epoch == 1 or (epoch - 1) % max(llm_preference_refresh_epochs, 1) == 0
+        ):
+            train_preference_rows, train_cache_rows = _prepare_llm_preference_rows(
+                model,
+                train,
+                candidate_foods,
+                llm_client,
+                top_k=llm_top_k,
+                max_transitions=llm_max_preference_transitions,
+            )
+            validation_preference_rows, validation_cache_rows = _prepare_llm_preference_rows(
+                model,
+                validation,
+                candidate_foods,
+                llm_client,
+                top_k=llm_top_k,
+                max_transitions=llm_max_preference_transitions,
+            )
+            llm_train_cache_path = _write_llm_preference_cache(train_cache_rows, output, name="llm_preference_cache_train.json")
+            llm_validation_cache_path = _write_llm_preference_cache(
+                validation_cache_rows,
+                output,
+                name="llm_preference_cache_validation.json",
+            )
         candidate_lr = learning_rate
         accepted = False
         snapshot = model.parameters.clone()
@@ -154,8 +273,26 @@ def _train_transfer_model(
                 l1_cross_domain=l1_cross_domain,
                 component_config=model.component_config,
             )
+            if llm_preference_weight > 0.0 and train_preference_rows:
+                model.train_preference_epoch(
+                    train_preference_rows,
+                    priors,
+                    learning_rate=candidate_lr * llm_preference_lr_scale,
+                    prior_strength=prior_strength,
+                    preference_weight=llm_preference_weight,
+                )
             current_train_loss = model.training_loss(train)
             current_validation_loss = model.training_loss(validation)
+            train_preference_loss = (
+                model.preference_loss(train_preference_rows) if llm_preference_weight > 0.0 and train_preference_rows else 0.0
+            )
+            validation_preference_loss = (
+                model.preference_loss(validation_preference_rows)
+                if llm_preference_weight > 0.0 and validation_preference_rows
+                else 0.0
+            )
+            current_train_loss += llm_preference_weight * train_preference_loss
+            current_validation_loss += llm_preference_weight * validation_preference_loss
             validation_ok = current_validation_loss <= best_validation + min_improvement
             lr_attempt_log.append(
                 {
@@ -163,6 +300,8 @@ def _train_transfer_model(
                     "learning_rate": candidate_lr,
                     "train_loss": current_train_loss,
                     "validation_loss": current_validation_loss,
+                    "train_preference_loss": train_preference_loss,
+                    "validation_preference_loss": validation_preference_loss,
                     "accepted": validation_ok,
                     "best_validation_before_attempt": best_validation,
                 }
@@ -208,8 +347,16 @@ def _train_transfer_model(
     evaluation = {
         "train": evaluate_model(train, best_model, method_name="ibs_train"),
         "validation": evaluate_model(validation, best_model, method_name="ibs_validation"),
-        "test": evaluate_model(summary_payload.pop("_test_trajectories"), best_model, method_name="ibs_test"),
+        "test": evaluate_model(test, best_model, method_name="ibs_test"),
     }
+    recommendation_report = _build_test_recommendation_report(
+        best_model,
+        test,
+        output,
+        food_library=_candidate_food_library(train + validation + test),
+        llm_client=llm_client,
+        max_patients=max_report_patients,
+    )
     epoch_loss_log = _write_epoch_loss_log(curve, output)
     lr_log = _write_lr_attempt_log(curve, output)
     best_model_path = best_model.save(output / "best_model.json")
@@ -221,6 +368,19 @@ def _train_transfer_model(
         "best_model_path": str(best_model_path),
         "epoch_loss_log": str(epoch_loss_log),
         "lr_attempt_log": str(lr_log),
+        "llm_preference_training": {
+            "enabled": llm_preference_weight > 0.0,
+            "preference_weight": llm_preference_weight,
+            "top_k": llm_top_k,
+            "refresh_epochs": llm_preference_refresh_epochs,
+            "lr_scale": llm_preference_lr_scale,
+            "max_transitions": llm_max_preference_transitions,
+            "train_pairs": len(train_preference_rows),
+            "validation_pairs": len(validation_preference_rows),
+            "train_cache_path": str(llm_train_cache_path) if llm_train_cache_path is not None else None,
+            "validation_cache_path": str(llm_validation_cache_path) if llm_validation_cache_path is not None else None,
+        },
+        "recommendation_report": str(recommendation_report),
         "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
     }
     summary_path = output / "summary.json"
@@ -229,6 +389,7 @@ def _train_transfer_model(
         output_dir=output,
         best_model_path=best_model_path,
         summary_path=summary_path,
+        recommendation_report=recommendation_report,
         epoch_loss_log=epoch_loss_log,
         lr_attempt_log=lr_log,
         curve=curve,
@@ -246,10 +407,17 @@ def fine_tune_transfer_model(
     learning_rate: float = 0.001,
     prior_strength: float = 0.02,
     l1_cross_domain: float = 0.0005,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
     lr_decay: float = 0.5,
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
 ) -> TransferArtifacts:
     pretrained = JointSymptomRiskModel.load(pretrained_model_path)
     train, validation, test, _manifest, _trajectories = load_ibs_transfer_split(
@@ -277,15 +445,17 @@ def fine_tune_transfer_model(
         "pretrained_model_path": str(pretrained_model_path),
         "split_manifest_path": str(split_manifest_path),
         "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
-        "_test_trajectories": test,
     }
     return _train_transfer_model(
         initial_model=model,
         priors=priors,
         train=train,
         validation=validation,
+        test=test,
         output_dir=output_dir,
         summary_payload=summary_payload,
+        llm_client=llm_client,
+        max_report_patients=max_report_patients,
         epochs=epochs,
         learning_rate=learning_rate,
         prior_strength=prior_strength,
@@ -294,6 +464,11 @@ def fine_tune_transfer_model(
         min_learning_rate_ratio=min_learning_rate_ratio,
         early_stopping_patience=early_stopping_patience,
         min_improvement=min_improvement,
+        llm_preference_weight=llm_preference_weight,
+        llm_top_k=llm_top_k,
+        llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+        llm_preference_lr_scale=llm_preference_lr_scale,
+        llm_max_preference_transitions=llm_max_preference_transitions,
     )
 
 
@@ -307,10 +482,17 @@ def train_transfer_model_from_scratch(
     learning_rate: float = 0.001,
     prior_strength: float = 0.02,
     l1_cross_domain: float = 0.0005,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
     lr_decay: float = 0.5,
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
 ) -> TransferArtifacts:
     pretrained = JointSymptomRiskModel.load(pretrained_model_path)
     train, validation, test, _manifest, _trajectories = load_ibs_transfer_split(
@@ -333,15 +515,17 @@ def train_transfer_model_from_scratch(
         "split_manifest_path": str(split_manifest_path),
         "training_mode": "scratch",
         "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
-        "_test_trajectories": test,
     }
     return _train_transfer_model(
         initial_model=model,
         priors=priors,
         train=train,
         validation=validation,
+        test=test,
         output_dir=output_dir,
         summary_payload=summary_payload,
+        llm_client=llm_client,
+        max_report_patients=max_report_patients,
         epochs=epochs,
         learning_rate=learning_rate,
         prior_strength=prior_strength,
@@ -350,6 +534,11 @@ def train_transfer_model_from_scratch(
         min_learning_rate_ratio=min_learning_rate_ratio,
         early_stopping_patience=early_stopping_patience,
         min_improvement=min_improvement,
+        llm_preference_weight=llm_preference_weight,
+        llm_top_k=llm_top_k,
+        llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+        llm_preference_lr_scale=llm_preference_lr_scale,
+        llm_max_preference_transitions=llm_max_preference_transitions,
     )
 
 
@@ -363,7 +552,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--learning-rate", type=float, default=0.001, help="Fine-tuning learning rate.")
     parser.add_argument("--prior-strength", type=float, default=0.02, help="L2-style pull toward pretrained parameters.")
     parser.add_argument("--l1-cross-domain", type=float, default=0.0005, help="Cross-domain shrinkage strength during fine-tuning.")
+    parser.add_argument("--use-llm", action="store_true", help="Use the frozen local LLM for recommendation report generation.")
+    parser.add_argument("--llm-train", action="store_true", help="Use the frozen local LLM during training to provide top-K preference supervision.")
+    parser.add_argument("--llm-preference-weight", type=float, default=0.2, help="Auxiliary weight for frozen-LLM pairwise preference training.")
+    parser.add_argument("--llm-top-k", type=int, default=5, help="Top-K candidate foods passed to the frozen LLM.")
+    parser.add_argument("--llm-preference-refresh-epochs", type=int, default=5, help="Refresh frozen-LLM preference cache every N epochs.")
+    parser.add_argument("--llm-preference-lr-scale", type=float, default=1.0, help="Learning-rate multiplier for the frozen-LLM preference update.")
+    parser.add_argument("--llm-max-preference-transitions", type=int, default=None, help="Optional cap on transitions used to query frozen-LLM preferences.")
     args = parser.parse_args(argv)
+    llm_client = FrozenHuggingFaceRecommendationClient() if (args.use_llm or args.llm_train) else None
 
     artifacts = fine_tune_transfer_model(
         pretrained_model_path=args.pretrained_model,
@@ -374,6 +571,12 @@ def main(argv: list[str] | None = None) -> int:
         learning_rate=args.learning_rate,
         prior_strength=args.prior_strength,
         l1_cross_domain=args.l1_cross_domain,
+        llm_client=llm_client,
+        llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+        llm_top_k=args.llm_top_k,
+        llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+        llm_preference_lr_scale=args.llm_preference_lr_scale,
+        llm_max_preference_transitions=args.llm_max_preference_transitions,
     )
     print(f"transfer complete: {artifacts.output_dir}")
     print(artifacts.epoch_loss_log)

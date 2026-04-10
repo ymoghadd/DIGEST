@@ -1349,6 +1349,7 @@ def ablate_joint_model(
 ) -> JointSymptomRiskModel:
     params = model.parameters.clone()
     config = replace(model.component_config)
+    knowledge_graph = model.knowledge_graph
     if no_gba_coupling:
         params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
         params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
@@ -1364,6 +1365,11 @@ def ablate_joint_model(
         params.eta_mh = {symptom: {} for symptom in params.mh_symptoms}
         params.eta_mh_burden = {}
         config = replace(config, use_pathway_features=False)
+        knowledge_graph = replace(
+            model.knowledge_graph,
+            family_to_pathway={},
+            pathway_to_domain={},
+        )
     if no_symptom_history:
         config = replace(config, use_symptom_history=False)
     if no_context_variables:
@@ -1392,7 +1398,7 @@ def ablate_joint_model(
         params.intercept_gi = {}
         params.rho = {symptom: {} for symptom in params.mh_symptoms}
     return JointSymptomRiskModel(
-        knowledge_graph=model.knowledge_graph,
+        knowledge_graph=knowledge_graph,
         parameters=params,
         treatment_model=model.treatment_model,
         component_config=config,

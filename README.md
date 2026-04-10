@@ -197,6 +197,7 @@ python -m gbdt.transfer_eval suite \
   --ibs-root /home/ubuntu/data/IBS_multi_omics \
   --output-dir /home/ubuntu/data/IBS_multi_omics/multi_seed_suite \
   --seeds 0,1,2 \
+  --use-llm \
   --epochs 20 \
   --learning-rate 0.001 \
   --prior-strength 0.02 \
@@ -211,6 +212,8 @@ Key outputs:
 - IBS dropped-patient audit: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json`
 - IBS bootstrap confidence intervals: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json`
 - Multi-seed suite summary: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/suite_summary.json`
+- Per-seed fine-tuned recommendation report: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/seed_0/finetuned/test_recommendations.json`
+- Per-seed scratch recommendation report: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/seed_0/scratch/test_recommendations.json`
 
 If you add `--use-llm`, the recommender will still score foods with the GBDT
 model first, then ask a local OpenAI-compatible endpoint to choose among the

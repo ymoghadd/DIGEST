@@ -1975,6 +1975,291 @@ class JointSymptomRiskModel:
                 )
         return _mean(losses)
 
+    def _preference_candidate_state(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        history: list[PatientObservation] | None,
+    ) -> dict[str, object]:
+        compounds = _stabilize_dict(food.compounds)
+        base_context_values = _stabilize_dict(context.values) if context is not None else {}
+        families = _stabilize_dict(self.parameters.family_exposures_from_compounds(compounds, self.knowledge_graph))
+        pathway_values = (
+            _stabilize_dict(self.knowledge_graph.pathway_activations_from_families(families))
+            if self.component_config.use_pathway_features
+            else {}
+        )
+        pathway_support = (
+            _stabilize_dict(self.knowledge_graph.domain_support_from_pathways(pathway_values))
+            if self.component_config.use_pathway_features
+            else {}
+        )
+        effective_history = list(history or [])
+        if (
+            self.component_config.use_symptom_history
+            and self.component_config.use_patient_warmup
+            and not effective_history
+        ):
+            effective_history = [
+                PatientObservation(
+                    time_index=0,
+                    food=FoodItem(food_id="history", name="history", compounds={}),
+                    symptoms=previous_symptoms,
+                    context=context or ContextFeatures(),
+                )
+            ]
+        history_family_values = (
+            _history_family_feature_values(effective_history, self.parameters, self.knowledge_graph)
+            if self.component_config.use_symptom_history
+            else {}
+        )
+        context_values = _compose_model_context(
+            base_context_values,
+            effective_history,
+            pathway_support,
+            history_family_values=history_family_values,
+            use_context_variables=self.component_config.use_context_variables,
+            use_symptom_history=self.component_config.use_symptom_history,
+            use_pathway_features=self.component_config.use_pathway_features,
+        )
+        cohort = _cohort_from_context(context_values)
+        same_domain_gi = (
+            previous_symptoms.gi
+            if self.component_config.use_temporal_recurrence
+            else {name: 0.0 for name in previous_symptoms.gi}
+        )
+        same_domain_mh = (
+            previous_symptoms.mh
+            if self.component_config.use_temporal_recurrence
+            else {name: 0.0 for name in previous_symptoms.mh}
+        )
+        cross_domain_gi = (
+            previous_symptoms.gi
+            if self.component_config.use_cross_domain_coupling
+            else {name: 0.0 for name in previous_symptoms.gi}
+        )
+        cross_domain_mh = (
+            previous_symptoms.mh
+            if self.component_config.use_cross_domain_coupling
+            else {name: 0.0 for name in previous_symptoms.mh}
+        )
+        gi_linear, mh_linear, _mh_burden_linear = self._structural_logits(
+            compounds,
+            previous_symptoms,
+            context,
+            history=history,
+        )
+        gi_prob = {symptom: _sigmoid(value) for symptom, value in gi_linear.items()}
+        mh_prob = {symptom: _sigmoid(value) for symptom, value in mh_linear.items()}
+        return {
+            "compounds": compounds,
+            "families": families,
+            "pathway_values": pathway_values,
+            "context_values": context_values,
+            "cohort": cohort,
+            "same_domain_gi": same_domain_gi,
+            "same_domain_mh": same_domain_mh,
+            "cross_domain_gi": cross_domain_gi,
+            "cross_domain_mh": cross_domain_mh,
+            "gi_prob": gi_prob,
+            "mh_prob": mh_prob,
+        }
+
+    @staticmethod
+    def _preference_objective_from_state(state: dict[str, object], alpha: float) -> float:
+        gi_prob = dict(state["gi_prob"])
+        mh_prob = dict(state["mh_prob"])
+        gi_total = sum(gi_prob.values()) / max(len(gi_prob), 1)
+        mh_total = sum(mh_prob.values()) / max(len(mh_prob), 1)
+        return alpha * gi_total + (1.0 - alpha) * mh_total
+
+    def _apply_preference_gradients(
+        self,
+        state: dict[str, object],
+        gi_gradients: dict[str, float],
+        mh_gradients: dict[str, float],
+        priors: PatientParameters,
+        *,
+        learning_rate: float,
+        prior_strength: float,
+        pathway_prior_strength: float,
+        pathway_learning_rate: float,
+    ) -> None:
+        compounds = dict(state["compounds"])
+        families = dict(state["families"])
+        pathway_values = dict(state["pathway_values"])
+        context_values = dict(state["context_values"])
+        cohort = str(state["cohort"])
+        same_domain_gi = dict(state["same_domain_gi"])
+        same_domain_mh = dict(state["same_domain_mh"])
+        cross_domain_gi = dict(state["cross_domain_gi"])
+        cross_domain_mh = dict(state["cross_domain_mh"])
+
+        for symptom, gradient in gi_gradients.items():
+            if symptom not in self.parameters.intercept_gi:
+                continue
+            self.parameters.intercept_gi[symptom] -= learning_rate * (
+                gradient + prior_strength * (self.parameters.intercept_gi[symptom] - priors.intercept_gi[symptom])
+            )
+            self.parameters.cohort_head_gi[symptom][cohort] -= learning_rate * (
+                gradient + prior_strength * self.parameters.cohort_head_gi[symptom][cohort]
+            )
+            for compound, value in compounds.items():
+                self.parameters.alpha_gi[symptom][compound] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.alpha_gi[symptom][compound] - priors.alpha_gi[symptom][compound])
+                )
+            for family, value in families.items():
+                self.parameters.beta_gi[symptom][family] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.beta_gi[symptom][family] - priors.beta_gi[symptom][family])
+                )
+            for name, value in same_domain_gi.items():
+                self.parameters.gamma[symptom][name] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.gamma[symptom][name] - priors.gamma[symptom][name])
+                )
+            for name, value in cross_domain_mh.items():
+                self.parameters.psi[symptom][name] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.psi[symptom][name] - priors.psi[symptom][name])
+                )
+            for name, value in context_values.items():
+                self.parameters.delta_gi[symptom][name] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.delta_gi[symptom][name] - priors.delta_gi[symptom][name])
+                )
+            for name, value in pathway_values.items():
+                self.parameters.eta_gi[symptom][name] -= pathway_learning_rate * (
+                    gradient * value
+                    + pathway_prior_strength * (self.parameters.eta_gi[symptom][name] - priors.eta_gi[symptom][name])
+                )
+
+        for symptom, gradient in mh_gradients.items():
+            if symptom not in self.parameters.intercept_mh:
+                continue
+            self.parameters.intercept_mh[symptom] -= learning_rate * (
+                gradient + prior_strength * (self.parameters.intercept_mh[symptom] - priors.intercept_mh[symptom])
+            )
+            self.parameters.cohort_head_mh[symptom][cohort] -= learning_rate * (
+                gradient + prior_strength * self.parameters.cohort_head_mh[symptom][cohort]
+            )
+            for compound, value in compounds.items():
+                self.parameters.alpha_mh[symptom][compound] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.alpha_mh[symptom][compound] - priors.alpha_mh[symptom][compound])
+                )
+            for family, value in families.items():
+                self.parameters.beta_mh[symptom][family] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.beta_mh[symptom][family] - priors.beta_mh[symptom][family])
+                )
+            for name, value in same_domain_mh.items():
+                self.parameters.lambda_mh[symptom][name] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.lambda_mh[symptom][name] - priors.lambda_mh[symptom][name])
+                )
+            for name, value in cross_domain_gi.items():
+                self.parameters.rho[symptom][name] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.rho[symptom][name] - priors.rho[symptom][name])
+                )
+            for name, value in context_values.items():
+                self.parameters.delta_mh[symptom][name] -= learning_rate * (
+                    gradient * value
+                    + prior_strength * (self.parameters.delta_mh[symptom][name] - priors.delta_mh[symptom][name])
+                )
+            for name, value in pathway_values.items():
+                self.parameters.eta_mh[symptom][name] -= pathway_learning_rate * (
+                    gradient * value
+                    + pathway_prior_strength * (self.parameters.eta_mh[symptom][name] - priors.eta_mh[symptom][name])
+                )
+
+    def train_preference_epoch(
+        self,
+        preference_rows: list[tuple[FoodItem, FoodItem, SymptomState, ContextFeatures | None, list[PatientObservation]]],
+        priors: PatientParameters,
+        *,
+        learning_rate: float = 0.01,
+        prior_strength: float = 0.02,
+        alpha: float = 0.5,
+        preference_weight: float = 1.0,
+        pathway_prior_strength: float = 0.1,
+        pathway_lr_scale: float = 0.25,
+    ) -> None:
+        if not preference_rows or preference_weight <= 0.0:
+            return
+        pathway_learning_rate = learning_rate * pathway_lr_scale
+        for chosen_food, rejected_food, previous_symptoms, context, history in preference_rows:
+            chosen_state = self._preference_candidate_state(chosen_food, previous_symptoms, context, history)
+            rejected_state = self._preference_candidate_state(rejected_food, previous_symptoms, context, history)
+            chosen_objective = self._preference_objective_from_state(chosen_state, alpha)
+            rejected_objective = self._preference_objective_from_state(rejected_state, alpha)
+            difference = chosen_objective - rejected_objective
+            pair_gradient = preference_weight * _sigmoid(difference)
+
+            gi_count = max(len(dict(chosen_state["gi_prob"])), 1)
+            mh_count = max(len(dict(chosen_state["mh_prob"])), 1)
+            chosen_gi_gradients = {
+                symptom: pair_gradient * alpha / gi_count * probability * (1.0 - probability)
+                for symptom, probability in dict(chosen_state["gi_prob"]).items()
+            }
+            chosen_mh_gradients = {
+                symptom: pair_gradient * (1.0 - alpha) / mh_count * probability * (1.0 - probability)
+                for symptom, probability in dict(chosen_state["mh_prob"]).items()
+            }
+            rejected_gi_gradients = {
+                symptom: -pair_gradient * alpha / gi_count * probability * (1.0 - probability)
+                for symptom, probability in dict(rejected_state["gi_prob"]).items()
+            }
+            rejected_mh_gradients = {
+                symptom: -pair_gradient * (1.0 - alpha) / mh_count * probability * (1.0 - probability)
+                for symptom, probability in dict(rejected_state["mh_prob"]).items()
+            }
+            self._apply_preference_gradients(
+                chosen_state,
+                chosen_gi_gradients,
+                chosen_mh_gradients,
+                priors,
+                learning_rate=learning_rate,
+                prior_strength=prior_strength,
+                pathway_prior_strength=pathway_prior_strength,
+                pathway_learning_rate=pathway_learning_rate,
+            )
+            self._apply_preference_gradients(
+                rejected_state,
+                rejected_gi_gradients,
+                rejected_mh_gradients,
+                priors,
+                learning_rate=learning_rate,
+                prior_strength=prior_strength,
+                pathway_prior_strength=pathway_prior_strength,
+                pathway_learning_rate=pathway_learning_rate,
+            )
+        self.parameters.l1_shrink_cross_domain(learning_rate * prior_strength)
+        self.parameters.clip_cross_domain_coupling()
+
+    def preference_loss(
+        self,
+        preference_rows: list[tuple[FoodItem, FoodItem, SymptomState, ContextFeatures | None, list[PatientObservation]]],
+        *,
+        alpha: float = 0.5,
+    ) -> float:
+        losses: list[float] = []
+        for chosen_food, rejected_food, previous_symptoms, context, history in preference_rows:
+            chosen_state = self._preference_candidate_state(chosen_food, previous_symptoms, context, history)
+            rejected_state = self._preference_candidate_state(rejected_food, previous_symptoms, context, history)
+            difference = self._preference_objective_from_state(chosen_state, alpha) - self._preference_objective_from_state(
+                rejected_state,
+                alpha,
+            )
+            if difference > 0.0:
+                losses.append(difference + log(1.0 + exp(-difference)))
+            else:
+                losses.append(log(1.0 + exp(difference)))
+        return _mean(losses)
+
     def save(self, path: str | Path) -> Path:
         output_path = Path(path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
