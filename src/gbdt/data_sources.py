@@ -26,6 +26,7 @@ def _cohort_context_flags(cohort: str) -> dict[str, float]:
         "cohort_ai4fooddb": 1.0 if cohort == "ai4fooddb" else 0.0,
         "cohort_ai4fooddb_temporal": 1.0 if cohort == "ai4fooddb_temporal" else 0.0,
         "cohort_ibs_multi_omics": 1.0 if cohort == "ibs_multi_omics" else 0.0,
+        "cohort_flaredown": 1.0 if cohort == "flaredown" else 0.0,
     }
 
 
@@ -199,6 +200,7 @@ DEFAULT_NHANES_ROOT = Path("~/data/nhanes_diet_bowel_health").expanduser()
 DEFAULT_AI4FOODDB_ROOT = Path("~/data/ai4fooddb").expanduser()
 DEFAULT_FOODNEXTDB_ROOT = Path("~/data/foodnextdb/FoodNExtDB").expanduser()
 DEFAULT_IBS_MULTI_OMICS_ROOT = Path("~/data/IBS_multi_omics").expanduser()
+DEFAULT_FLAREDOWN_ROOT = Path("~/data/FlareDown.csv").expanduser()
 DEFAULT_NHANES_FOOD_CODEBOOK = DEFAULT_NHANES_ROOT / "DRXFCD_F.xpt"
 
 GI_SYMPTOM_COLUMNS = {
@@ -218,6 +220,59 @@ MH_SYMPTOM_COLUMNS = {
     "low_self_worth": "DPQ060",
     "concentration_difficulty": "DPQ070",
     "psychomotor_change": "DPQ080",
+}
+
+FLAREDOWN_GI_CONDITION_TERMS = frozenset(
+    {
+        "ibs",
+        "irritable bowel syndrome",
+        "crohn s disease",
+        "crohn disease",
+        "ulcerative colitis",
+        "ibd",
+        "gerd",
+        "celiac disease",
+    }
+)
+
+FLAREDOWN_GI_SYMPTOM_ALIASES = {
+    "abdominal_pain": (
+        "abdominal pain",
+        "stomach pain",
+        "stomach cramps",
+    ),
+    "bloating": ("bloating", "gas"),
+    "constipation": ("constipation",),
+    "diarrhea": ("diarrhea",),
+    "nausea": ("nausea",),
+}
+
+FLAREDOWN_MH_SYMPTOM_ALIASES = {
+    "anxiety": ("anxiety",),
+    "depressed_mood": ("depression",),
+    "fatigue": ("fatigue", "fatigue and tiredness"),
+    "sleep_disturbance": ("insomnia",),
+    "concentration_difficulty": ("brain fog", "difficulty concentrating"),
+    "irritability": ("irritability",),
+}
+
+FLAREDOWN_FOOD_LIKE_TAGS = frozenset(
+    {
+        "alcohol",
+        "caffeine",
+        "coffee",
+        "dairy",
+        "gluten",
+        "sugar",
+        "tea",
+    }
+)
+
+_FLAREDOWN_GI_ALIAS_TO_SYMPTOM = {
+    alias: symptom for symptom, aliases in FLAREDOWN_GI_SYMPTOM_ALIASES.items() for alias in aliases
+}
+_FLAREDOWN_MH_ALIAS_TO_SYMPTOM = {
+    alias: symptom for symptom, aliases in FLAREDOWN_MH_SYMPTOM_ALIASES.items() for alias in aliases
 }
 
 FOOD_TEXT_STOPWORDS = {
@@ -391,6 +446,72 @@ def _safe_mean(values: list[float]) -> float:
     if not usable:
         return 0.0
     return sum(usable) / len(usable)
+
+
+def _flaredown_normalize_label(value: object) -> str:
+    normalized = re.sub(r"[^a-z0-9]+", " ", str(value or "").strip().casefold())
+    return " ".join(normalized.split())
+
+
+def _flaredown_slug(value: object) -> str:
+    return _flaredown_normalize_label(value).replace(" ", "_")
+
+
+def _flaredown_severity(value: object) -> float | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        score = float(text)
+    except ValueError:
+        return None
+    if score < 0.0 or score > 4.0:
+        return None
+    return score / 4.0
+
+
+def _flaredown_food_compounds(names: set[str]) -> dict[str, float]:
+    compounds: dict[str, float] = {}
+    for raw_name in sorted(names):
+        name = _flaredown_normalize_label(raw_name)
+        if not name:
+            continue
+        compounds[f"trigger_{_flaredown_slug(name)}"] = 1.0
+        if "water" in name:
+            compounds["water"] = compounds.get("water", 0.0) + 1.0
+        if any(token in name for token in ("coffee", "tea", "caffeine", "energy drink")):
+            compounds["caffeine"] = compounds.get("caffeine", 0.0) + 1.0
+        if any(token in name for token in ("alcohol", "beer", "wine", "vodka", "whiskey", "liquor", "cocktail")):
+            compounds["alcohol"] = compounds.get("alcohol", 0.0) + 1.0
+        if any(token in name for token in ("sugar", "candy", "chocolate", "dessert", "soda")):
+            compounds["sugar"] = compounds.get("sugar", 0.0) + 1.0
+        if any(token in name for token in ("dairy", "milk", "cheese", "yogurt", "cream", "ice cream")):
+            compounds["saturated_fat"] = compounds.get("saturated_fat", 0.0) + 0.8
+        if any(token in name for token in ("gluten", "bread", "pasta", "rice", "toast", "pizza", "cereal", "starch", "oatmeal")):
+            compounds["carbohydrate"] = compounds.get("carbohydrate", 0.0) + 1.0
+        if any(token in name for token in ("banana", "apple", "orange", "fruit", "salad", "vegetable", "berries", "strawberries")):
+            compounds["fiber"] = compounds.get("fiber", 0.0) + 0.8
+        if any(token in name for token in ("chicken", "egg", "eggs", "bacon", "beef", "pork")):
+            compounds["protein"] = compounds.get("protein", 0.0) + 0.8
+        if any(token in name for token in ("chips", "fries", "fried", "fast food")):
+            compounds["total_fat"] = compounds.get("total_fat", 0.0) + 1.0
+            compounds["sodium"] = compounds.get("sodium", 0.0) + 0.3
+    return compounds
+
+
+def _flaredown_context_flags(tags: set[str], weather: set[str]) -> dict[str, float]:
+    normalized_tags = {_flaredown_normalize_label(tag) for tag in tags}
+    normalized_weather = {_flaredown_normalize_label(value) for value in weather}
+    return {
+        "flaredown_stress_tag": 1.0 if {"stressed", "worried", "anxious"} & normalized_tags else 0.0,
+        "flaredown_good_sleep_tag": 1.0 if {"good sleep", "slept in", "woke naturally"} & normalized_tags else 0.0,
+        "flaredown_bad_sleep_tag": 1.0 if {"bad sleep", "poor sleep"} & normalized_tags else 0.0,
+        "flaredown_exercise_tag": 1.0 if {"walked", "exercise", "hiking", "yoga"} & normalized_tags else 0.0,
+        "flaredown_period_tag": 1.0 if "period" in normalized_tags else 0.0,
+        "flaredown_work_tag": 1.0 if {"went to work", "worked", "work"} & normalized_tags else 0.0,
+        "flaredown_weather_logged": 1.0 if normalized_weather else 0.0,
+        "flaredown_rainy_weather": 1.0 if any("rain" in value for value in normalized_weather) else 0.0,
+    }
 
 
 def _sort_rows_by_visit(rows: list[dict[str, str | float]]) -> list[dict[str, str | float]]:
@@ -1913,6 +2034,184 @@ def load_augmented_population_dataset(
         *load_nhanes_population_dataset(nhanes_root_dir, max_patients=max_nhanes_patients),
         *ai4fooddb_trajectories,
     ]
+
+
+def load_flaredown_population_dataset(
+    root_path: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    *,
+    max_patients: int | None = None,
+    min_observations: int = 2,
+    gi_conditions_only: bool = True,
+) -> list[PatientTrajectory]:
+    """Load Flaredown check-ins as longitudinal trigger -> symptom trajectories.
+
+    The Flaredown export contains self-tracked symptoms, foods, tags, and other
+    contextual signals. This loader treats GI/MH symptom rows as observed labels,
+    keeps food and food-like trigger tags as coarse exposure variables, and
+    preserves non-food tags/weather/treatment counts as context.
+    """
+
+    csv_path = Path(root_path).expanduser()
+    if not csv_path.exists():
+        raise FileNotFoundError(f"Flaredown CSV not found at {csv_path}.")
+
+    user_profiles: dict[str, dict[str, object]] = {}
+    eligible_order: list[str] = []
+    eligible_seen: set[str] = set()
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            user_id = str(row.get("user_id") or "").strip()
+            if not user_id:
+                continue
+            profile = user_profiles.setdefault(
+                user_id,
+                {
+                    "age": 0.0,
+                    "sex": "",
+                    "country": "",
+                    "conditions": set(),
+                },
+            )
+            if not profile["age"]:
+                profile["age"] = _safe_float(row.get("age"), 0.0)
+            if not profile["sex"]:
+                profile["sex"] = _flaredown_normalize_label(row.get("sex"))
+            if not profile["country"]:
+                profile["country"] = str(row.get("country") or "").strip().upper()
+            if str(row.get("trackable_type") or "") != "Condition":
+                continue
+            condition_name = _flaredown_normalize_label(row.get("trackable_name"))
+            if not condition_name:
+                continue
+            cast_conditions = profile["conditions"]
+            if isinstance(cast_conditions, set):
+                cast_conditions.add(condition_name)
+            if gi_conditions_only and condition_name in FLAREDOWN_GI_CONDITION_TERMS and user_id not in eligible_seen:
+                eligible_seen.add(user_id)
+                eligible_order.append(user_id)
+
+    if gi_conditions_only:
+        selected_user_ids = eligible_order
+    else:
+        selected_user_ids = sorted(user_profiles)
+    selected_users = set(selected_user_ids)
+
+    records: dict[str, dict[str, dict[str, object]]] = defaultdict(dict)
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            user_id = str(row.get("user_id") or "").strip()
+            if user_id not in selected_users:
+                continue
+            checkin_date = str(row.get("checkin_date") or "").strip()
+            if not checkin_date:
+                continue
+            daily = records[user_id].setdefault(
+                checkin_date,
+                {
+                    "foods": set(),
+                    "tags": set(),
+                    "weather": set(),
+                    "gi": {},
+                    "mh": {},
+                    "treatment_count": 0.0,
+                },
+            )
+            trackable_type = str(row.get("trackable_type") or "")
+            trackable_name = str(row.get("trackable_name") or "").strip()
+            normalized_name = _flaredown_normalize_label(trackable_name)
+            if trackable_type == "Food":
+                cast_foods = daily["foods"]
+                if isinstance(cast_foods, set) and normalized_name:
+                    cast_foods.add(trackable_name)
+            elif trackable_type == "Tag":
+                if normalized_name in FLAREDOWN_FOOD_LIKE_TAGS:
+                    cast_foods = daily["foods"]
+                    if isinstance(cast_foods, set):
+                        cast_foods.add(trackable_name)
+                else:
+                    cast_tags = daily["tags"]
+                    if isinstance(cast_tags, set) and normalized_name:
+                        cast_tags.add(trackable_name)
+            elif trackable_type == "Weather":
+                cast_weather = daily["weather"]
+                if isinstance(cast_weather, set) and normalized_name:
+                    cast_weather.add(trackable_name or str(row.get("trackable_value") or ""))
+            elif trackable_type == "Treatment":
+                daily["treatment_count"] = float(daily.get("treatment_count", 0.0)) + 1.0
+            elif trackable_type == "Symptom":
+                severity = _flaredown_severity(row.get("trackable_value"))
+                if severity is None or not normalized_name:
+                    continue
+                if normalized_name in _FLAREDOWN_GI_ALIAS_TO_SYMPTOM:
+                    symptom = _FLAREDOWN_GI_ALIAS_TO_SYMPTOM[normalized_name]
+                    cast_gi = daily["gi"]
+                    if isinstance(cast_gi, dict):
+                        cast_gi[symptom] = max(float(cast_gi.get(symptom, 0.0)), severity)
+                if normalized_name in _FLAREDOWN_MH_ALIAS_TO_SYMPTOM:
+                    symptom = _FLAREDOWN_MH_ALIAS_TO_SYMPTOM[normalized_name]
+                    cast_mh = daily["mh"]
+                    if isinstance(cast_mh, dict):
+                        cast_mh[symptom] = max(float(cast_mh.get(symptom, 0.0)), severity)
+
+    trajectories: list[PatientTrajectory] = []
+    for user_id in selected_user_ids:
+        profile = user_profiles.get(user_id, {})
+        user_days = records.get(user_id, {})
+        observations: list[PatientObservation] = []
+        for time_index, checkin_date in enumerate(sorted(user_days), start=1):
+            daily = user_days[checkin_date]
+            foods = set(daily.get("foods", set()))
+            tags = set(daily.get("tags", set()))
+            weather = set(daily.get("weather", set()))
+            gi = dict(daily.get("gi", {}))
+            mh = dict(daily.get("mh", {}))
+            compounds = _flaredown_food_compounds(foods)
+            if not compounds and not gi and not mh and not tags and not weather:
+                continue
+            conditions = profile.get("conditions", set())
+            is_female = _flaredown_normalize_label(profile.get("sex")) == "female"
+            is_ibs = False
+            is_ibd = False
+            if isinstance(conditions, set):
+                is_ibs = bool({"ibs", "irritable bowel syndrome"} & conditions)
+                is_ibd = bool({"crohn s disease", "crohn disease", "ulcerative colitis", "ibd"} & conditions)
+            context_values = {
+                **_cohort_context_flags("flaredown"),
+                **_label_provenance_flags(gi_observed=bool(gi), mh_observed=bool(mh)),
+                "age_years": _safe_float(profile.get("age"), 0.0),
+                "female": 1.0 if is_female else 0.0,
+                "flaredown_food_trigger_count": float(len(foods)),
+                "flaredown_context_tag_count": float(len(tags)),
+                "flaredown_treatment_count": float(daily.get("treatment_count", 0.0)),
+                "flaredown_has_gi_condition_history": 1.0 if isinstance(conditions, set) and bool(conditions & FLAREDOWN_GI_CONDITION_TERMS) else 0.0,
+                "flaredown_has_ibs_history": 1.0 if is_ibs else 0.0,
+                "flaredown_has_ibd_history": 1.0 if is_ibd else 0.0,
+                **_flaredown_context_flags(tags, weather),
+            }
+            observations.append(
+                PatientObservation(
+                    time_index=time_index,
+                    food=FoodItem(
+                        food_id=f"flaredown::{user_id}::{checkin_date}",
+                        name=f"Flaredown check-in {checkin_date}",
+                        compounds=compounds,
+                        metadata={
+                            "source": "Flaredown",
+                            "checkin_date": checkin_date,
+                            "foods": "|".join(sorted(foods)),
+                            "country": str(profile.get("country") or ""),
+                        },
+                    ),
+                    symptoms=SymptomState(gi=gi, mh=mh),
+                    context=ContextFeatures(values=context_values),
+                )
+            )
+        if len(observations) < min_observations:
+            continue
+        trajectories.append(PatientTrajectory(patient_id=f"flaredown::{user_id}", observations=observations))
+    if max_patients is not None:
+        return trajectories[:max_patients]
+    return trajectories
 
 
 def write_population_dataset_json(

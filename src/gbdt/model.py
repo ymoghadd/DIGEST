@@ -25,7 +25,8 @@ GI_TO_MH_BURDEN_COUPLING_FLOOR = 0.02
 MH_TO_GI_COUPLING_FLOOR = 0.0
 CROSS_DOMAIN_BURDEN_AUX_WEIGHT = 0.35
 DIRECT_COUPLING_AUX_WEIGHT = 0.5
-COHORT_HEADS = ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics")
+CONDITIONAL_MH_COUPLING_AUX_WEIGHT = 0.35
+COHORT_HEADS = ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics", "flaredown")
 
 
 @dataclass(slots=True, frozen=True)
@@ -334,6 +335,8 @@ def _mh_coupling_target(previous: SymptomState, current: SymptomState) -> float:
 
 
 def _cohort_from_context(values: dict[str, float]) -> str:
+    if values.get("cohort_flaredown", 0.0) >= 0.5:
+        return "flaredown"
     if values.get("cohort_ibs_multi_omics", 0.0) >= 0.5:
         return "ibs_multi_omics"
     if values.get("cohort_ai4fooddb_temporal", 0.0) >= 0.5:
@@ -469,8 +472,32 @@ def _history_feature_values(history: list[PatientObservation]) -> dict[str, floa
     }
 
 
+def _lagged_cross_domain_features(
+    previous_gi: dict[str, float],
+    history: list[PatientObservation],
+) -> dict[str, float]:
+    gi_burden_t = _symptom_burden(previous_gi)
+    if history:
+        historical_gi_burdens = [_symptom_burden(observation.symptoms.gi) for observation in history]
+        gi_burden_t_minus_1 = historical_gi_burdens[-1]
+        gi_burden_mean_3 = _mean(historical_gi_burdens[-3:])
+    else:
+        gi_burden_t_minus_1 = gi_burden_t
+        gi_burden_mean_3 = gi_burden_t
+    features = {
+        "lag_gi_burden_t": gi_burden_t,
+        "lag_gi_burden_t_minus_1": gi_burden_t_minus_1,
+        "lag_gi_burden_delta": gi_burden_t - gi_burden_t_minus_1,
+        "lag_gi_burden_delta_3": gi_burden_t - gi_burden_mean_3,
+    }
+    for name, value in previous_gi.items():
+        features[f"lag_gi::{name}"] = value
+    return _stabilize_dict(features)
+
+
 def _engineered_context_feature_names(base_names: set[str], family_names: set[str] | None = None) -> set[str]:
     names = set(base_names)
+    names.update({f"prev_ctx::{name}" for name in base_names})
     names.update(
         {
             "hist_len",
@@ -503,8 +530,19 @@ def _engineered_context_feature_names(base_names: set[str], family_names: set[st
             "hist_time_gap_mean_7",
             "pathway_support_gi",
             "pathway_support_mh",
+            "lag_gi_burden_t",
+            "lag_gi_burden_t_minus_1",
+            "lag_gi_burden_delta",
+            "lag_gi_burden_delta_3",
         }
     )
+    symptom_names = {
+        name.removeprefix("lag_gi::")
+        for name in base_names
+        if name.startswith("lag_gi::")
+    }
+    for symptom in symptom_names:
+        names.add(f"lag_gi::{symptom}")
     for family in sorted(family_names or set()):
         names.update(
             {
@@ -523,6 +561,7 @@ def _compose_model_context(
     history: list[PatientObservation],
     pathway_support: dict[str, float],
     history_family_values: dict[str, float] | None = None,
+    lagged_cross_domain_values: dict[str, float] | None = None,
     *,
     use_context_variables: bool = True,
     use_symptom_history: bool = True,
@@ -569,6 +608,8 @@ def _compose_model_context(
         pathway_mh = pathway_support.get("mh", 0.0)
         features["pathway_support_gi"] = pathway_gi
         features["pathway_support_mh"] = pathway_mh
+    if lagged_cross_domain_values:
+        features.update(lagged_cross_domain_values)
     return _stabilize_dict(features)
 
 
@@ -602,6 +643,7 @@ def _prepare_population_transitions(
                     {
                         **{f"gi::{name}": value for name, value in current.symptoms.gi.items()},
                         **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
+                        "gi_burden": _symptom_burden(current.symptoms.gi),
                         "mh_burden": _mh_burden(current.symptoms.mh),
                         "mh_delta": _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh),
                         "mh_coupling_target": _mh_coupling_target(previous.symptoms, current.symptoms),
@@ -651,6 +693,7 @@ def _prepare_patient_adaptation_transitions(
                 {
                     **{f"gi::{name}": value for name, value in current.symptoms.gi.items()},
                     **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
+                    "gi_burden": _symptom_burden(current.symptoms.gi),
                     "mh_burden": _mh_burden(current.symptoms.mh),
                     "mh_delta": _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh),
                     "mh_coupling_target": _mh_coupling_target(previous.symptoms, current.symptoms),
@@ -831,6 +874,46 @@ class PatientParameters:
         for key, value in list(self.rho_mh_burden.items()):
             self.rho_mh_burden[key] = max(GI_TO_MH_BURDEN_COUPLING_FLOOR, value)
 
+    def apply_seeded_noise(self, seed: int, scale: float = 1e-3) -> None:
+        if scale <= 0:
+            return
+        rng = Random(seed)
+
+        def jitter_nested(weights: dict[str, dict[str, float]]) -> None:
+            for inner in weights.values():
+                for key in list(inner):
+                    inner[key] += rng.uniform(-scale, scale)
+
+        def jitter_flat(weights: dict[str, float]) -> None:
+            for key in list(weights):
+                weights[key] += rng.uniform(-scale, scale)
+
+        jitter_nested(self.beta_gi)
+        jitter_nested(self.beta_mh)
+        jitter_nested(self.alpha_gi)
+        jitter_nested(self.alpha_mh)
+        jitter_nested(self.gamma)
+        jitter_nested(self.lambda_mh)
+        jitter_nested(self.rho)
+        jitter_nested(self.psi)
+        jitter_nested(self.delta_gi)
+        jitter_nested(self.delta_mh)
+        jitter_nested(self.eta_gi)
+        jitter_nested(self.eta_mh)
+        jitter_nested(self.cohort_head_gi)
+        jitter_nested(self.cohort_head_mh)
+        jitter_flat(self.beta_mh_burden)
+        jitter_flat(self.alpha_mh_burden)
+        jitter_flat(self.lambda_mh_burden)
+        jitter_flat(self.rho_mh_burden)
+        jitter_flat(self.delta_mh_burden)
+        jitter_flat(self.eta_mh_burden)
+        jitter_flat(self.intercept_gi)
+        jitter_flat(self.intercept_mh)
+        jitter_flat(self.cohort_head_mh_burden)
+        self.intercept_mh_burden += rng.uniform(-scale, scale)
+        self.clip_cross_domain_coupling()
+
     def family_exposures(
         self,
         food: FoodItem,
@@ -864,6 +947,25 @@ class PatientParameters:
         trajectories: list[PatientTrajectory],
         knowledge_graph: MechanisticKnowledgeGraph,
     ) -> None:
+        observed_gi_symptoms = sorted(
+            {
+                symptom
+                for trajectory in trajectories
+                for observation in trajectory.observations
+                for symptom in observation.symptoms.gi
+            }
+        )
+        observed_mh_symptoms = sorted(
+            {
+                symptom
+                for trajectory in trajectories
+                for observation in trajectory.observations
+                for symptom in observation.symptoms.mh
+            }
+        )
+        self.gi_symptoms = sorted(set(self.gi_symptoms).union(observed_gi_symptoms))
+        self.mh_symptoms = sorted(set(self.mh_symptoms).union(observed_mh_symptoms))
+
         compounds = sorted(
             {
                 compound
@@ -894,8 +996,9 @@ class PatientParameters:
         }
         for trajectory in trajectories:
             ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
-            for previous, current in zip(ordered, ordered[1:], strict=False):
+            for index, (previous, current) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
                 base_context_names.update(_transition_context(previous, current))
+                base_context_names.update(_lagged_cross_domain_features(previous.symptoms.gi, ordered[:index]))
         base_context_names.add("time_gap_days")
         context_names = sorted(_engineered_context_feature_names(base_context_names, set(family_names)))
 
@@ -1142,7 +1245,7 @@ class PatientParameters:
         epochs: int = 120,
         learning_rate: float = 0.01,
         prior_strength: float = 0.02,
-        l1_cross_domain: float = 0.002,
+        l1_cross_domain: float = 0.001,
         component_config: ModelComponentConfig | None = None,
     ) -> "PatientParameters":
         parameters = cls.from_population(trajectories, knowledge_graph)
@@ -1210,11 +1313,17 @@ class PatientParameters:
                 if config.use_symptom_history
                 else {}
             )
+            lagged_cross_domain_values = (
+                _lagged_cross_domain_features(previous_gi, history)
+                if config.use_cross_domain_coupling
+                else {}
+            )
             context_values = _compose_model_context(
                 base_context_values,
                 history,
                 pathway_support,
                 history_family_values=history_family_values,
+                lagged_cross_domain_values=lagged_cross_domain_values,
                 use_context_variables=config.use_context_variables,
                 use_symptom_history=config.use_symptom_history,
                 use_pathway_features=config.use_pathway_features,
@@ -1264,6 +1373,8 @@ class PatientParameters:
                         error * value + prior_strength * (self.psi[symptom][name] - priors.psi[symptom][name])
                     )
                 for name, value in context_values.items():
+                    self.delta_gi[symptom].setdefault(name, 0.0)
+                    priors.delta_gi.setdefault(symptom, {}).setdefault(name, 0.0)
                     self.delta_gi[symptom][name] -= learning_rate * (
                         error * value + prior_strength * (self.delta_gi[symptom][name] - priors.delta_gi[symptom][name])
                     )
@@ -1328,6 +1439,8 @@ class PatientParameters:
                         error * value + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
                     )
                 for name, value in context_values.items():
+                    self.delta_mh[symptom].setdefault(name, 0.0)
+                    priors.delta_mh.setdefault(symptom, {}).setdefault(name, 0.0)
                     self.delta_mh[symptom][name] -= learning_rate * (
                         error * value + prior_strength * (self.delta_mh[symptom][name] - priors.delta_mh[symptom][name])
                     )
@@ -1354,6 +1467,22 @@ class PatientParameters:
                             error * derivative + prior_strength * (current_weight - prior_weight)
                         )
                         weights[family] = _bounded_prior_update(current_weight, prior_weight, step)
+                if cross_domain_gi:
+                    ablated_linear = linear - _dot(self.rho[symptom], cross_domain_gi)
+                    ablated_prediction = _sigmoid(ablated_linear)
+                    predicted_coupling = prediction - ablated_prediction
+                    coupling_target = max(0.0, label - _mean(list(previous_mh.values())) if previous_mh else label)
+                    coupling_error = CONDITIONAL_MH_COUPLING_AUX_WEIGHT * (
+                        predicted_coupling - coupling_target
+                    ) * mh_label_weight
+                    base_derivative = prediction * (1.0 - prediction)
+                    ablated_derivative = ablated_prediction * (1.0 - ablated_prediction)
+                    for name, value in cross_domain_gi.items():
+                        gradient = value * (base_derivative - ablated_derivative)
+                        self.rho[symptom][name] -= learning_rate * (
+                            coupling_error * gradient
+                            + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
+                        )
 
             burden_linear = self.intercept_mh_burden
             burden_linear += _dot(self.alpha_mh_burden, compounds)
@@ -1397,6 +1526,8 @@ class PatientParameters:
                         + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
                     )
             for name, value in context_values.items():
+                self.delta_mh_burden.setdefault(name, 0.0)
+                priors.delta_mh_burden.setdefault(name, 0.0)
                 self.delta_mh_burden[name] -= learning_rate * (
                     burden_error * value
                     + prior_strength * (self.delta_mh_burden[name] - priors.delta_mh_burden[name])
@@ -1553,11 +1684,17 @@ class JointSymptomRiskModel:
             if self.component_config.use_symptom_history
             else {}
         )
+        lagged_cross_domain_values = (
+            _lagged_cross_domain_features(previous_symptoms.gi, effective_history)
+            if self.component_config.use_cross_domain_coupling
+            else {}
+        )
         context_values = _compose_model_context(
             base_context_values,
             effective_history,
             pathway_support,
             history_family_values=history_family_values,
+            lagged_cross_domain_values=lagged_cross_domain_values,
             use_context_variables=self.component_config.use_context_variables,
             use_symptom_history=self.component_config.use_symptom_history,
             use_pathway_features=self.component_config.use_pathway_features,
@@ -1867,6 +2004,36 @@ class JointSymptomRiskModel:
             remove_families=remove_families,
         )
 
+    def predict_mh_given_gi(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        *,
+        conditioned_gi: dict[str, float] | None = None,
+        context: ContextFeatures | None = None,
+        history: list[PatientObservation] | None = None,
+        remove_families: set[str] | None = None,
+        use_predicted_gi: bool = False,
+    ) -> RiskVector:
+        effective_gi = dict(conditioned_gi or previous_symptoms.gi)
+        if use_predicted_gi:
+            predicted = self.predict_next_risk(
+                food,
+                previous_symptoms,
+                context=context,
+                history=history,
+                remove_families=remove_families,
+            )
+            effective_gi = dict(predicted.gi)
+        conditioned_previous = SymptomState(gi=effective_gi, mh=dict(previous_symptoms.mh))
+        return self._predict_structural_response(
+            food.compounds,
+            conditioned_previous,
+            context,
+            history=history,
+            remove_families=remove_families,
+        )
+
     def estimate_do_risk(
         self,
         food: FoodItem,
@@ -1939,7 +2106,7 @@ class JointSymptomRiskModel:
         epochs: int = 120,
         learning_rate: float = 0.01,
         prior_strength: float = 0.02,
-        l1_cross_domain: float = 0.002,
+        l1_cross_domain: float = 0.001,
     ) -> "JointSymptomRiskModel":
         trained_parameters = PatientParameters.fit_population(
             trajectories,
@@ -2014,11 +2181,17 @@ class JointSymptomRiskModel:
             if self.component_config.use_symptom_history
             else {}
         )
+        lagged_cross_domain_values = (
+            _lagged_cross_domain_features(previous_symptoms.gi, effective_history)
+            if self.component_config.use_cross_domain_coupling
+            else {}
+        )
         context_values = _compose_model_context(
             base_context_values,
             effective_history,
             pathway_support,
             history_family_values=history_family_values,
+            lagged_cross_domain_values=lagged_cross_domain_values,
             use_context_variables=self.component_config.use_context_variables,
             use_symptom_history=self.component_config.use_symptom_history,
             use_pathway_features=self.component_config.use_pathway_features,
@@ -2126,6 +2299,8 @@ class JointSymptomRiskModel:
                     + prior_strength * (self.parameters.psi[symptom][name] - priors.psi[symptom][name])
                 )
             for name, value in context_values.items():
+                self.parameters.delta_gi[symptom].setdefault(name, 0.0)
+                priors.delta_gi.setdefault(symptom, {}).setdefault(name, 0.0)
                 self.parameters.delta_gi[symptom][name] -= learning_rate * (
                     gradient * value
                     + prior_strength * (self.parameters.delta_gi[symptom][name] - priors.delta_gi[symptom][name])
@@ -2166,6 +2341,8 @@ class JointSymptomRiskModel:
                     + prior_strength * (self.parameters.rho[symptom][name] - priors.rho[symptom][name])
                 )
             for name, value in context_values.items():
+                self.parameters.delta_mh[symptom].setdefault(name, 0.0)
+                priors.delta_mh.setdefault(symptom, {}).setdefault(name, 0.0)
                 self.parameters.delta_mh[symptom][name] -= learning_rate * (
                     gradient * value
                     + prior_strength * (self.parameters.delta_mh[symptom][name] - priors.delta_mh[symptom][name])

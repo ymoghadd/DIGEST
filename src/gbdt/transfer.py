@@ -4,11 +4,22 @@ import argparse
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from statistics import mean
 
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
 from tqdm.auto import tqdm
 
-from .analysis import _build_test_recommendation_report
-from .data_sources import DEFAULT_IBS_MULTI_OMICS_ROOT, load_ibs_multi_omics_population_dataset
+from .analysis import _build_test_recommendation_report, split_by_patient
+from .data_sources import (
+    DEFAULT_FLAREDOWN_ROOT,
+    DEFAULT_IBS_MULTI_OMICS_ROOT,
+    load_flaredown_population_dataset,
+    load_ibs_multi_omics_population_dataset,
+)
 from .evaluation import EvaluationSummary, evaluate_model
 from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import (
@@ -39,10 +50,18 @@ class TransferArtifacts:
     best_model_path: Path
     summary_path: Path
     recommendation_report: Path
+    loss_plot: Path
     epoch_loss_log: Path
     lr_attempt_log: Path
     curve: TransferCurve
     evaluation: dict[str, EvaluationSummary]
+
+
+def _parse_seed_list(value: str) -> list[int]:
+    seeds = [int(item.strip()) for item in value.split(",") if item.strip()]
+    if not seeds:
+        raise ValueError("At least one seed must be provided.")
+    return seeds
 
 
 def _write_llm_preference_cache(
@@ -118,6 +137,35 @@ def load_ibs_transfer_split(
     return train, validation, test, manifest, trajectories
 
 
+def load_flaredown_transfer_split(
+    *,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    max_patients: int | None = None,
+    min_observations: int = 2,
+    train_ratio: float = 0.7,
+    validation_ratio: float = 0.15,
+    split_seed: int = 0,
+) -> tuple[list, list, list, dict[str, object], list]:
+    trajectories = load_flaredown_population_dataset(
+        flaredown_root,
+        max_patients=max_patients,
+        min_observations=min_observations,
+    )
+    split = split_by_patient(trajectories, train_ratio=train_ratio, validation_ratio=validation_ratio, seed=split_seed)
+    manifest = {
+        "dataset_root": str(Path(flaredown_root).expanduser()),
+        "patient_ids": [trajectory.patient_id.split("::", 1)[-1] for trajectory in trajectories],
+        "train_patients": [trajectory.patient_id.split("::", 1)[-1] for trajectory in split.train],
+        "validation_patients": [trajectory.patient_id.split("::", 1)[-1] for trajectory in split.validation],
+        "test_patients": [trajectory.patient_id.split("::", 1)[-1] for trajectory in split.test],
+        "train_ratio": train_ratio,
+        "validation_ratio": validation_ratio,
+        "test_ratio": max(0.0, 1.0 - train_ratio - validation_ratio),
+        "split_seed": split_seed,
+    }
+    return split.train, split.validation, split.test, manifest, trajectories
+
+
 def _load_split_manifest(path: str | Path) -> dict[str, object]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -143,6 +191,22 @@ def _write_epoch_loss_log(curve: TransferCurve, output_dir: Path) -> Path:
     for epoch, train_loss, validation_loss in zip(curve.epochs, curve.train_loss, curve.validation_loss, strict=False):
         lines.append(f"{epoch}\t{train_loss:.10f}\t{validation_loss:.10f}\t{int(epoch == curve.best_epoch)}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _plot_losses(curve: TransferCurve, output_dir: Path) -> Path:
+    path = output_dir / "loss_curves.png"
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(curve.epochs, curve.train_loss, label="train")
+    ax.plot(curve.epochs, curve.validation_loss, label="validation")
+    ax.axvline(curve.best_epoch, color="black", linestyle="--", linewidth=1, label="best validation epoch")
+    ax.set_title("Transfer Loss Curves")
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Log loss")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
     return path
 
 
@@ -174,6 +238,11 @@ def _candidate_food_library(trajectories: list) -> list:
     return list(unique_foods.values())
 
 
+def _evaluation_method_prefix(summary_payload: dict[str, object]) -> str:
+    cohort = str(summary_payload.get("target_cohort") or "ibs_multi_omics").strip()
+    return cohort or "ibs_multi_omics"
+
+
 def _train_transfer_model(
     *,
     initial_model: JointSymptomRiskModel,
@@ -184,11 +253,12 @@ def _train_transfer_model(
     summary_payload: dict[str, object],
     test: list,
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
     max_report_patients: int = 50,
     epochs: int = 20,
     learning_rate: float = 0.001,
     prior_strength: float = 0.02,
-    l1_cross_domain: float = 0.0005,
+    l1_cross_domain: float = 0.0003,
     lr_decay: float = 0.5,
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
@@ -344,10 +414,11 @@ def _train_transfer_model(
         lr_attempt_log=lr_attempt_log,
         stop_reason=stop_reason,
     )
+    prefix = _evaluation_method_prefix(summary_payload)
     evaluation = {
-        "train": evaluate_model(train, best_model, method_name="ibs_train"),
-        "validation": evaluate_model(validation, best_model, method_name="ibs_validation"),
-        "test": evaluate_model(test, best_model, method_name="ibs_test"),
+        "train": evaluate_model(train, best_model, method_name=f"{prefix}_train"),
+        "validation": evaluate_model(validation, best_model, method_name=f"{prefix}_validation"),
+        "test": evaluate_model(test, best_model, method_name=f"{prefix}_test"),
     }
     recommendation_report = _build_test_recommendation_report(
         best_model,
@@ -355,8 +426,10 @@ def _train_transfer_model(
         output,
         food_library=_candidate_food_library(train + validation + test),
         llm_client=llm_client,
+        judge_client=judge_client,
         max_patients=max_report_patients,
     )
+    loss_plot = _plot_losses(curve, output)
     epoch_loss_log = _write_epoch_loss_log(curve, output)
     lr_log = _write_lr_attempt_log(curve, output)
     best_model_path = best_model.save(output / "best_model.json")
@@ -366,6 +439,7 @@ def _train_transfer_model(
         "stopped_early": curve.stopped_early,
         "stop_reason": curve.stop_reason,
         "best_model_path": str(best_model_path),
+        "loss_plot": str(loss_plot),
         "epoch_loss_log": str(epoch_loss_log),
         "lr_attempt_log": str(lr_log),
         "llm_preference_training": {
@@ -390,6 +464,7 @@ def _train_transfer_model(
         best_model_path=best_model_path,
         summary_path=summary_path,
         recommendation_report=recommendation_report,
+        loss_plot=loss_plot,
         epoch_loss_log=epoch_loss_log,
         lr_attempt_log=lr_log,
         curve=curve,
@@ -408,6 +483,7 @@ def fine_tune_transfer_model(
     prior_strength: float = 0.02,
     l1_cross_domain: float = 0.0005,
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
     max_report_patients: int = 50,
     lr_decay: float = 0.5,
     min_learning_rate_ratio: float = 1.0 / 512.0,
@@ -443,6 +519,7 @@ def fine_tune_transfer_model(
     )
     summary_payload = {
         "pretrained_model_path": str(pretrained_model_path),
+        "target_cohort": "ibs_multi_omics",
         "split_manifest_path": str(split_manifest_path),
         "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
     }
@@ -455,6 +532,7 @@ def fine_tune_transfer_model(
         output_dir=output_dir,
         summary_payload=summary_payload,
         llm_client=llm_client,
+        judge_client=judge_client,
         max_report_patients=max_report_patients,
         epochs=epochs,
         learning_rate=learning_rate,
@@ -470,6 +548,187 @@ def fine_tune_transfer_model(
         llm_preference_lr_scale=llm_preference_lr_scale,
         llm_max_preference_transitions=llm_max_preference_transitions,
     )
+
+
+def fine_tune_flaredown_model(
+    *,
+    pretrained_model_path: str | Path,
+    output_dir: str | Path,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    max_flaredown_patients: int | None = None,
+    min_observations: int = 2,
+    split_seed: int = 0,
+    model_seed: int = 0,
+    model_seed_scale: float = 1e-3,
+    epochs: int = 20,
+    learning_rate: float = 0.001,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.0005,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
+) -> TransferArtifacts:
+    pretrained = JointSymptomRiskModel.load(pretrained_model_path)
+    train, validation, test, manifest, _trajectories = load_flaredown_transfer_split(
+        flaredown_root=flaredown_root,
+        max_patients=max_flaredown_patients,
+        min_observations=min_observations,
+        split_seed=split_seed,
+    )
+    if not train or not validation or not test:
+        raise ValueError("Flaredown split did not resolve to non-empty train/validation/test sets.")
+
+    parameters = pretrained.parameters.clone()
+    parameters.ensure_support(train, pretrained.knowledge_graph)
+    parameters.apply_seeded_noise(model_seed, scale=model_seed_scale)
+    priors = pretrained.parameters.clone()
+    priors.ensure_support(train, pretrained.knowledge_graph)
+    model = JointSymptomRiskModel(
+        knowledge_graph=pretrained.knowledge_graph,
+        parameters=parameters,
+        treatment_model=pretrained.treatment_model,
+        component_config=pretrained.component_config,
+    )
+    summary_payload = {
+        "pretrained_model_path": str(pretrained_model_path),
+        "target_cohort": "flaredown",
+        "dataset_root": str(Path(flaredown_root).expanduser()),
+        "split_manifest": manifest,
+        "split_seed": split_seed,
+        "model_seed": model_seed,
+        "model_seed_scale": model_seed_scale,
+        "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
+    }
+    return _train_transfer_model(
+        initial_model=model,
+        priors=priors,
+        train=train,
+        validation=validation,
+        test=test,
+        output_dir=output_dir,
+        summary_payload=summary_payload,
+        llm_client=llm_client,
+        judge_client=judge_client,
+        max_report_patients=max_report_patients,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        prior_strength=prior_strength,
+        l1_cross_domain=l1_cross_domain,
+        lr_decay=lr_decay,
+        min_learning_rate_ratio=min_learning_rate_ratio,
+        early_stopping_patience=early_stopping_patience,
+        min_improvement=min_improvement,
+        llm_preference_weight=llm_preference_weight,
+        llm_top_k=llm_top_k,
+        llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+        llm_preference_lr_scale=llm_preference_lr_scale,
+        llm_max_preference_transitions=llm_max_preference_transitions,
+    )
+
+
+def fine_tune_flaredown_suite(
+    *,
+    pretrained_model_path: str | Path,
+    output_dir: str | Path,
+    model_seeds: list[int],
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    max_flaredown_patients: int | None = None,
+    min_observations: int = 2,
+    split_seed: int = 0,
+    model_seed_scale: float = 1e-3,
+    epochs: int = 20,
+    learning_rate: float = 0.001,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.0005,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
+) -> Path:
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    runs: list[dict[str, object]] = []
+    for model_seed in model_seeds:
+        artifacts = fine_tune_flaredown_model(
+            pretrained_model_path=pretrained_model_path,
+            output_dir=output / f"model_seed_{model_seed}",
+            flaredown_root=flaredown_root,
+            max_flaredown_patients=max_flaredown_patients,
+            min_observations=min_observations,
+            split_seed=split_seed,
+            model_seed=model_seed,
+            model_seed_scale=model_seed_scale,
+            epochs=epochs,
+            learning_rate=learning_rate,
+            prior_strength=prior_strength,
+            l1_cross_domain=l1_cross_domain,
+            llm_client=llm_client,
+            judge_client=judge_client,
+            max_report_patients=max_report_patients,
+            lr_decay=lr_decay,
+            min_learning_rate_ratio=min_learning_rate_ratio,
+            early_stopping_patience=early_stopping_patience,
+            min_improvement=min_improvement,
+            llm_preference_weight=llm_preference_weight,
+            llm_top_k=llm_top_k,
+            llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+            llm_preference_lr_scale=llm_preference_lr_scale,
+            llm_max_preference_transitions=llm_max_preference_transitions,
+        )
+        test_summary = artifacts.evaluation["test"]
+        runs.append(
+            {
+                "model_seed": model_seed,
+                "output_dir": str(artifacts.output_dir),
+                "best_model_path": str(artifacts.best_model_path),
+                "summary_path": str(artifacts.summary_path),
+                "recommendation_report": str(artifacts.recommendation_report),
+                "loss_plot": str(artifacts.loss_plot),
+                "test": asdict(test_summary),
+            }
+        )
+    aggregate = {
+        "n_runs": len(runs),
+        "mean_test_mh_auc": mean(run["test"]["mh_auc"] for run in runs),
+        "mean_test_gi_auc": mean(run["test"]["gi_auc"] for run in runs),
+        "mean_test_coupling_spearman": mean(run["test"]["coupling_spearman"] for run in runs),
+        "mean_test_coupling_slope": mean(run["test"]["coupling_slope"] for run in runs),
+    }
+    summary_path = output / "multi_seed_summary.json"
+    summary_path.write_text(
+        json.dumps(
+            {
+                "target_cohort": "flaredown",
+                "pretrained_model_path": str(pretrained_model_path),
+                "flaredown_root": str(Path(flaredown_root).expanduser()),
+                "split_seed": split_seed,
+                "model_seeds": model_seeds,
+                "aggregate": aggregate,
+                "runs": runs,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return summary_path
 
 
 def train_transfer_model_from_scratch(
@@ -543,16 +802,26 @@ def train_transfer_model_from_scratch(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Fine-tune a pretrained AI4FoodDB model on the IBS multi-omics cohort.")
+    parser = argparse.ArgumentParser(description="Fine-tune a pretrained model on Flaredown or IBS trajectories.")
     parser.add_argument("--pretrained-model", required=True, help="Path to the pretrained AI4FoodDB temporal model JSON.")
-    parser.add_argument("--split-manifest", required=True, help="Path to the IBS patient-level split manifest JSON.")
+    parser.add_argument("--target-cohort", choices=("ibs_multi_omics", "flaredown"), default="ibs_multi_omics")
+    parser.add_argument("--split-manifest", default=None, help="Path to the IBS patient-level split manifest JSON. Required for --target-cohort ibs_multi_omics.")
     parser.add_argument("--output-dir", required=True, help="Output directory for the fine-tuned model and summary.")
     parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT), help="Root directory for the IBS multi-omics workbooks.")
+    parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT), help="Path to the Flaredown CSV export.")
+    parser.add_argument("--max-flaredown-patients", type=int, default=None, help="Optional cap on Flaredown patients when --target-cohort flaredown is used.")
+    parser.add_argument("--flaredown-min-observations", type=int, default=2, help="Minimum retained Flaredown check-ins per patient.")
+    parser.add_argument("--split-seed", type=int, default=0, help="Patient-level split seed for Flaredown.")
+    parser.add_argument("--model-seed", type=int, default=0, help="Model initialization seed for Flaredown fine-tuning.")
+    parser.add_argument("--model-seeds", default=None, help="Comma-separated Flaredown model seeds for multi-seed fine-tuning. When provided, one run is written per seed.")
+    parser.add_argument("--model-seed-scale", type=float, default=1e-3, help="Magnitude of deterministic parameter noise used to realize different model seeds.")
     parser.add_argument("--epochs", type=int, default=20, help="Fine-tuning epochs.")
     parser.add_argument("--learning-rate", type=float, default=0.001, help="Fine-tuning learning rate.")
     parser.add_argument("--prior-strength", type=float, default=0.02, help="L2-style pull toward pretrained parameters.")
     parser.add_argument("--l1-cross-domain", type=float, default=0.0005, help="Cross-domain shrinkage strength during fine-tuning.")
     parser.add_argument("--use-llm", action="store_true", help="Use the frozen local LLM for recommendation report generation.")
+    parser.add_argument("--use-llm-judge", action="store_true", help="Use a second local LLM pass to judge each exported recommendation.")
+    parser.add_argument("--llm-judge-model", default=None, help="Optional model name for the LLM judge. Defaults to the same local model used for --use-llm.")
     parser.add_argument("--llm-train", action="store_true", help="Use the frozen local LLM during training to provide top-K preference supervision.")
     parser.add_argument("--llm-preference-weight", type=float, default=0.2, help="Auxiliary weight for frozen-LLM pairwise preference training.")
     parser.add_argument("--llm-top-k", type=int, default=5, help="Top-K candidate foods passed to the frozen LLM.")
@@ -561,23 +830,91 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--llm-max-preference-transitions", type=int, default=None, help="Optional cap on transitions used to query frozen-LLM preferences.")
     args = parser.parse_args(argv)
     llm_client = FrozenHuggingFaceRecommendationClient() if (args.use_llm or args.llm_train) else None
-
-    artifacts = fine_tune_transfer_model(
-        pretrained_model_path=args.pretrained_model,
-        split_manifest_path=args.split_manifest,
-        output_dir=args.output_dir,
-        ibs_root=args.ibs_root,
-        epochs=args.epochs,
-        learning_rate=args.learning_rate,
-        prior_strength=args.prior_strength,
-        l1_cross_domain=args.l1_cross_domain,
-        llm_client=llm_client,
-        llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
-        llm_top_k=args.llm_top_k,
-        llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
-        llm_preference_lr_scale=args.llm_preference_lr_scale,
-        llm_max_preference_transitions=args.llm_max_preference_transitions,
+    judge_client = (
+        FrozenHuggingFaceRecommendationClient(
+            model=args.llm_judge_model or (llm_client.model if llm_client is not None else "qwen3:8b"),
+            system_prompt=(
+                "You are a strict reviewer of dietary recommendations. "
+                "Judge whether the recommendation is reasonable from the supplied symptoms and predicted risks only. "
+                "Be concise and do not invent evidence."
+            ),
+        )
+        if args.use_llm_judge
+        else None
     )
+
+    model_seeds = _parse_seed_list(args.model_seeds) if args.model_seeds else None
+
+    if model_seeds is not None:
+        if args.target_cohort != "flaredown":
+            raise ValueError("--model-seeds is only supported when --target-cohort flaredown is used.")
+        summary_path = fine_tune_flaredown_suite(
+            pretrained_model_path=args.pretrained_model,
+            output_dir=args.output_dir,
+            model_seeds=model_seeds,
+            flaredown_root=args.flaredown_root,
+            max_flaredown_patients=args.max_flaredown_patients,
+            min_observations=args.flaredown_min_observations,
+            split_seed=args.split_seed,
+            model_seed_scale=args.model_seed_scale,
+            epochs=args.epochs,
+            learning_rate=args.learning_rate,
+            prior_strength=args.prior_strength,
+            l1_cross_domain=args.l1_cross_domain,
+            llm_client=llm_client,
+            judge_client=judge_client,
+            llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+            llm_top_k=args.llm_top_k,
+            llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+            llm_preference_lr_scale=args.llm_preference_lr_scale,
+            llm_max_preference_transitions=args.llm_max_preference_transitions,
+        )
+        print(f"transfer suite complete: {args.output_dir}")
+        print(summary_path)
+        return 0
+
+    if args.target_cohort == "ibs_multi_omics":
+        if not args.split_manifest:
+            raise ValueError("--split-manifest is required when --target-cohort ibs_multi_omics is used.")
+        artifacts = fine_tune_transfer_model(
+            pretrained_model_path=args.pretrained_model,
+            split_manifest_path=args.split_manifest,
+            output_dir=args.output_dir,
+            ibs_root=args.ibs_root,
+            epochs=args.epochs,
+            learning_rate=args.learning_rate,
+            prior_strength=args.prior_strength,
+            l1_cross_domain=args.l1_cross_domain,
+            llm_client=llm_client,
+            judge_client=judge_client,
+            llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+            llm_top_k=args.llm_top_k,
+            llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+            llm_preference_lr_scale=args.llm_preference_lr_scale,
+            llm_max_preference_transitions=args.llm_max_preference_transitions,
+        )
+    else:
+        artifacts = fine_tune_flaredown_model(
+            pretrained_model_path=args.pretrained_model,
+            output_dir=args.output_dir,
+            flaredown_root=args.flaredown_root,
+            max_flaredown_patients=args.max_flaredown_patients,
+            min_observations=args.flaredown_min_observations,
+            split_seed=args.split_seed,
+            model_seed=args.model_seed,
+            model_seed_scale=args.model_seed_scale,
+            epochs=args.epochs,
+            learning_rate=args.learning_rate,
+            prior_strength=args.prior_strength,
+            l1_cross_domain=args.l1_cross_domain,
+            llm_client=llm_client,
+            judge_client=judge_client,
+            llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+            llm_top_k=args.llm_top_k,
+            llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+            llm_preference_lr_scale=args.llm_preference_lr_scale,
+            llm_max_preference_transitions=args.llm_max_preference_transitions,
+        )
     print(f"transfer complete: {artifacts.output_dir}")
     print(artifacts.epoch_loss_log)
     print(artifacts.best_model_path)

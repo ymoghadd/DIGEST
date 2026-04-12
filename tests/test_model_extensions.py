@@ -19,6 +19,7 @@ from gbdt.model import (
     PatientParameters,
     _compute_positive_class_weights,
     _history_feature_values,
+    _lagged_cross_domain_features,
     _mh_coupling_target,
     _prepare_population_transitions,
     _transition_context,
@@ -85,6 +86,28 @@ class ModelExtensionTest(unittest.TestCase):
 
         self.assertGreater(_mh_coupling_target(previous, worsening), 0.0)
         self.assertEqual(_mh_coupling_target(previous, improving), 0.0)
+
+    def test_lagged_cross_domain_features_capture_gi_t_to_mh_t_plus_1_signal(self) -> None:
+        history = [
+            PatientObservation(
+                time_index=1,
+                food=FoodItem("f1", "meal1", {}),
+                symptoms=SymptomState(gi={"bloating": 0.2}, mh={"anxiety": 0.0}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=2,
+                food=FoodItem("f2", "meal2", {}),
+                symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.1}),
+                context=ContextFeatures(),
+            ),
+        ]
+
+        features = _lagged_cross_domain_features({"bloating": 0.9}, history)
+
+        self.assertEqual(features["lag_gi::bloating"], 0.9)
+        self.assertGreater(features["lag_gi_burden_delta"], 0.0)
+        self.assertIn("lag_gi_burden_delta_3", features)
 
     def _build_model(self) -> JointSymptomRiskModel:
         kg = MechanisticKnowledgeGraph(
@@ -241,6 +264,26 @@ class ModelExtensionTest(unittest.TestCase):
         after = trained.training_loss(trajectories)
 
         self.assertLess(after, before)
+
+    def test_predict_mh_given_gi_conditions_mh_on_supplied_gi_state(self) -> None:
+        model = self._build_model()
+        food = FoodItem("meal", "neutral", {})
+        previous = SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})
+
+        low_gi = model.predict_mh_given_gi(
+            food,
+            previous,
+            conditioned_gi={"bloating": 0.0},
+            context=ContextFeatures(),
+        )
+        high_gi = model.predict_mh_given_gi(
+            food,
+            previous,
+            conditioned_gi={"bloating": 1.0},
+            context=ContextFeatures(),
+        )
+
+        self.assertLess(low_gi.mh["anxiety"], high_gi.mh["anxiety"])
 
     def test_clip_cross_domain_coupling_preserves_nonnegative_gi_to_mh_effects(self) -> None:
         params = PatientParameters(

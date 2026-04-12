@@ -364,6 +364,80 @@ def compare_transfer_suite(
     return output
 
 
+def aggregate_compare_runs(
+    *,
+    compare_paths: list[str | Path],
+    output_path: str | Path,
+) -> Path:
+    rows: list[dict[str, Any]] = []
+    for index, path in enumerate(compare_paths):
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        proposed = dict(payload.get("proposed_test", {}))
+        scratch = dict(payload.get("comparisons", {}).get("scratch", {}))
+        rows.append(
+            {
+                "run_index": index,
+                "compare_path": str(path),
+                "model_path": str(payload.get("model_path", "")),
+                "split_manifest_path": str(payload.get("split_manifest_path", "")),
+                "proposed_test": proposed,
+                "scratch": scratch or None,
+                "delta_vs_scratch": (
+                    {
+                        "mh_auc": float(proposed.get("mh_auc", 0.0)) - float(scratch.get("mh_auc", 0.0)),
+                        "coupling_spearman": float(proposed.get("coupling_spearman", 0.0))
+                        - float(scratch.get("coupling_spearman", 0.0)),
+                    }
+                    if scratch
+                    else None
+                ),
+            }
+        )
+
+    def aggregate_metric(path: tuple[str, ...]) -> dict[str, float] | None:
+        values: list[float] = []
+        for row in rows:
+            current: Any = row
+            for key in path:
+                if current is None or key not in current:
+                    current = None
+                    break
+                current = current[key]
+            if current is None:
+                continue
+            values.append(float(current))
+        if not values:
+            return None
+        mean_value = mean(values)
+        variance = sum((value - mean_value) ** 2 for value in values) / len(values)
+        return {
+            "mean": mean_value,
+            "std": variance ** 0.5,
+            "min": min(values),
+            "max": max(values),
+            "n": float(len(values)),
+        }
+
+    aggregate = {
+        "n_runs": len(rows),
+        "proposed_test_mh_auc": aggregate_metric(("proposed_test", "mh_auc")),
+        "proposed_test_gi_auc": aggregate_metric(("proposed_test", "gi_auc")),
+        "proposed_test_coupling_spearman": aggregate_metric(("proposed_test", "coupling_spearman")),
+        "proposed_test_coupling_slope": aggregate_metric(("proposed_test", "coupling_slope")),
+        "delta_vs_scratch_mh_auc": aggregate_metric(("delta_vs_scratch", "mh_auc")),
+        "delta_vs_scratch_coupling_spearman": aggregate_metric(("delta_vs_scratch", "coupling_spearman")),
+    }
+    payload = {
+        "compare_paths": [str(path) for path in compare_paths],
+        "aggregate": aggregate,
+        "runs": rows,
+    }
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
 def audit_transfer_artifacts(
     *,
     single_run_dir: str | Path | None = None,
@@ -471,6 +545,19 @@ def main(argv: list[str] | None = None) -> int:
     compare_suite_parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT))
     compare_suite_parser.add_argument("--force", action="store_true")
 
+    aggregate_parser = subparsers.add_parser(
+        "aggregate-compare",
+        help="Aggregate multiple compare.json outputs from repeated evaluation runs into one summary JSON.",
+    )
+    aggregate_parser.add_argument("--output", required=True)
+    aggregate_parser.add_argument(
+        "--compare",
+        action="append",
+        dest="compare_paths",
+        required=True,
+        help="Path to a compare.json file. Repeat for multiple runs.",
+    )
+
     suite_parser = subparsers.add_parser("suite", help="Run multi-seed fine-tuned vs scratch IBS transfer evaluation.")
     suite_parser.add_argument("--pretrained-model", required=True)
     suite_parser.add_argument("--output-dir", required=True)
@@ -541,6 +628,11 @@ def main(argv: list[str] | None = None) -> int:
             suite_dir=args.suite_dir,
             ibs_root=args.ibs_root,
             force=args.force,
+        )
+    elif args.command == "aggregate-compare":
+        path = aggregate_compare_runs(
+            compare_paths=args.compare_paths,
+            output_path=args.output,
         )
     else:
         seeds = [int(value) for value in str(args.seeds).split(",") if value.strip()]

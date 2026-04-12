@@ -22,6 +22,7 @@ from gbdt.data_sources import (  # noqa: E402
     load_ai4fooddb_population_dataset,
     load_ai4fooddb_temporal_population_dataset,
     load_augmented_population_dataset,
+    load_flaredown_population_dataset,
     load_ibs_multi_omics_population_dataset,
     public_downloadable_datasets,
     render_download_guide,
@@ -227,6 +228,29 @@ class DataSourcesTest(unittest.TestCase):
                     "A4F_00001_0000.jpg,1,Vegetables and Fruits,Fruits,Fresh",
                     "A4F_00001_0001.jpg,1,Cereals and Legumes,Whole Grains,None",
                     "A4F_00001_0002.jpg,1,Beverages,Alcoholic Beverages,None",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def _write_flaredown_fixture(self, path: Path) -> None:
+        path.write_text(
+            "\n".join(
+                [
+                    "user_id,age,sex,country,checkin_date,trackable_id,trackable_type,trackable_name,trackable_value",
+                    "u_gi,32,female,US,2024-01-01,1,Condition,IBS,0",
+                    "u_gi,32,female,US,2024-01-01,2,Food,Coffee,1",
+                    "u_gi,32,female,US,2024-01-01,3,Tag,stressed,1",
+                    "u_gi,32,female,US,2024-01-01,4,Symptom,diarrhea,3",
+                    "u_gi,32,female,US,2024-01-01,5,Symptom,anxiety,2",
+                    "u_gi,32,female,US,2024-01-02,6,Food,Banana,1",
+                    "u_gi,32,female,US,2024-01-02,7,Tag,good sleep,1",
+                    "u_gi,32,female,US,2024-01-02,8,Symptom,constipation,1",
+                    "u_gi,32,female,US,2024-01-02,9,Symptom,depression,4",
+                    "u_other,29,male,US,2024-01-01,10,Condition,Depression,0",
+                    "u_other,29,male,US,2024-01-01,11,Food,Tea,1",
+                    "u_other,29,male,US,2024-01-02,12,Symptom,anxiety,1",
                 ]
             )
             + "\n",
@@ -501,6 +525,28 @@ class DataSourcesTest(unittest.TestCase):
             self.assertGreater(trajectory.observations[0].symptoms.gi["constipation"], 0.0)
             self.assertLess(trajectory.observations[0].symptoms.gi["constipation"], 1.0)
             self.assertGreaterEqual(trajectory.observations[0].context.values["daily_stress_score"], 80.0)
+
+    def test_load_flaredown_population_dataset_builds_observed_trajectories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = Path(tmpdir) / "FlareDown.csv"
+            self._write_flaredown_fixture(csv_path)
+
+            trajectories = load_flaredown_population_dataset(csv_path)
+
+            self.assertEqual(len(trajectories), 1)
+            trajectory = trajectories[0]
+            self.assertEqual(trajectory.patient_id, "flaredown::u_gi")
+            self.assertEqual(len(trajectory.observations), 2)
+            first = trajectory.observations[0]
+            second = trajectory.observations[1]
+            self.assertEqual(first.context.values["cohort_flaredown"], 1.0)
+            self.assertEqual(first.context.values["gi_labels_observed"], 1.0)
+            self.assertEqual(first.context.values["mh_labels_observed"], 1.0)
+            self.assertEqual(first.context.values["flaredown_stress_tag"], 1.0)
+            self.assertGreater(first.food.compounds["caffeine"], 0.0)
+            self.assertIn("trigger_coffee", first.food.compounds)
+            self.assertAlmostEqual(first.symptoms.gi["diarrhea"], 0.75)
+            self.assertAlmostEqual(second.symptoms.mh["depressed_mood"], 1.0)
 
 
 if __name__ == "__main__":

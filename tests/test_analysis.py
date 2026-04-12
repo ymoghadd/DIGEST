@@ -96,6 +96,36 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(len(split.validation), 1)
         self.assertEqual(len(split.test), 1)
 
+    def test_split_by_patient_seed_controls_assignment(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id=f"flaredown::u{index}",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem(f"f{index}a", "meal1", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem(f"f{index}b", "meal2", {}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                ],
+            )
+            for index in range(12)
+        ]
+        split_a = split_by_patient(trajectories, validation_ratio=0.15, seed=0)
+        split_b = split_by_patient(trajectories, validation_ratio=0.15, seed=1)
+
+        ids_a = {trajectory.patient_id for trajectory in split_a.train}
+        ids_b = {trajectory.patient_id for trajectory in split_b.train}
+        self.assertNotEqual(ids_a, ids_b)
+        self.assertTrue(ids_a.isdisjoint({trajectory.patient_id for trajectory in split_a.validation}))
+        self.assertTrue(ids_a.isdisjoint({trajectory.patient_id for trajectory in split_a.test}))
+
     def test_train_with_curves_and_artifacts(self) -> None:
         trajectories = _trajectories()
         split = split_by_patient(trajectories)
@@ -170,6 +200,53 @@ class AnalysisTest(unittest.TestCase):
         self.assertIn("Leafy Greens, Legumes, Fish", payload)
         self.assertNotIn("AI4FoodDB proxy diet 2022-06-02", payload)
 
+    def test_recommendation_report_uses_flaredown_food_metadata_labels(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id="flaredown::u0",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem(
+                            "f0a",
+                            "Flaredown check-in 2022-06-01",
+                            {"capsaicin": 1.0},
+                            metadata={"foods": "Coffee|Toast"},
+                        ),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"stress": 0.1, "cohort_flaredown": 1.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem(
+                            "f0b",
+                            "Flaredown check-in 2022-06-02",
+                            {"capsaicin": 0.8},
+                            metadata={"foods": "Soup|Rice"},
+                        ),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(values={"stress": 0.1, "cohort_flaredown": 1.0}),
+                    ),
+                ],
+            )
+        ]
+        training_trajectories = _trajectories()
+        training_split = split_by_patient(training_trajectories)
+        model, _curve = train_with_curves(
+            training_split.train,
+            training_split.validation,
+            training_split.test,
+            _knowledge_graph(),
+            epochs=1,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            report = _build_test_recommendation_report(model, trajectories, Path(tmpdir), llm_client=None, max_patients=1)
+            payload = report.read_text(encoding="utf-8")
+
+        self.assertIn("Soup, Rice", payload)
+        self.assertNotIn("Flaredown check-in 2022-06-02", payload)
+
     def test_run_full_analysis_can_skip_slow_post_training_steps(self) -> None:
         trajectories = _trajectories()[:8]
         split = split_by_patient(trajectories)
@@ -207,6 +284,67 @@ class AnalysisTest(unittest.TestCase):
             self.assertTrue(isinstance(artifacts.sensitivity_analysis, list))
             self.assertIn("train", artifacts.cohort_evaluation)
             self.assertIn("test", artifacts.prediction_diagnostics)
+
+    def test_run_full_analysis_supports_flaredown_only(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id="flaredown::u0",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("fd0", "day1", {"caffeine": 1.0}),
+                        symptoms=SymptomState(gi={"diarrhea": 0.5}, mh={"anxiety": 0.25}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("fd1", "day2", {"fiber": 1.0}),
+                        symptoms=SymptomState(gi={"constipation": 0.25}, mh={"depressed_mood": 0.5}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="flaredown::u1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("fd2", "day1", {"sugar": 1.0}),
+                        symptoms=SymptomState(gi={"nausea": 0.5}, mh={"fatigue": 0.5}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("fd3", "day2", {"water": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.25}, mh={"sleep_disturbance": 0.25}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                ],
+            ),
+        ]
+        split = split_by_patient(trajectories)
+        model, curve = train_with_curves(split.train, split.validation, split.test, _knowledge_graph(), epochs=2)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                patch("gbdt.analysis.load_flaredown_population_dataset", return_value=trajectories) as load_flaredown,
+                patch("gbdt.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
+                patch("gbdt.analysis.load_foodb_food_items", return_value=[]),
+                patch("gbdt.analysis.train_with_curves", return_value=(model, curve)),
+            ):
+                artifacts = run_full_analysis(
+                    Path(tmpdir) / "analysis_flaredown",
+                    flaredown_only=True,
+                    max_flaredown_patients=2,
+                    epochs=2,
+                    foodb_compound_limit=100,
+                    candidate_food_limit=20,
+                    skip_off_policy=True,
+                    skip_report=True,
+                    skip_plots=True,
+                )
+
+            self.assertTrue(load_flaredown.called)
+            self.assertIn("flaredown", artifacts.cohort_evaluation["train"] | artifacts.cohort_evaluation["validation"] | artifacts.cohort_evaluation["test"])
 
 
 if __name__ == "__main__":

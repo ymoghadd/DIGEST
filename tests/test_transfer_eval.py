@@ -12,8 +12,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from gbdt.evaluation import EvaluationSummary
-from gbdt.transfer import TransferArtifacts, TransferCurve
-from gbdt.transfer_eval import main, run_transfer_suite
+from gbdt.transfer import TransferArtifacts, TransferCurve, _evaluation_method_prefix
+from gbdt.transfer_eval import aggregate_compare_runs, main, run_transfer_suite
 
 
 def _summary(method: str) -> EvaluationSummary:
@@ -44,6 +44,8 @@ def _artifacts(root: Path, label: str) -> TransferArtifacts:
     output_dir.mkdir(parents=True, exist_ok=True)
     recommendation_report = output_dir / "test_recommendations.json"
     recommendation_report.write_text("[]\n", encoding="utf-8")
+    loss_plot = output_dir / "loss_curves.png"
+    loss_plot.write_bytes(b"png")
     summary_path = output_dir / "summary.json"
     summary_path.write_text("{}\n", encoding="utf-8")
     best_model_path = output_dir / "best_model.json"
@@ -66,6 +68,7 @@ def _artifacts(root: Path, label: str) -> TransferArtifacts:
         best_model_path=best_model_path,
         summary_path=summary_path,
         recommendation_report=recommendation_report,
+        loss_plot=loss_plot,
         epoch_loss_log=epoch_loss_log,
         lr_attempt_log=lr_attempt_log,
         curve=curve,
@@ -74,6 +77,48 @@ def _artifacts(root: Path, label: str) -> TransferArtifacts:
 
 
 class TransferEvalTest(unittest.TestCase):
+    def test_evaluation_method_prefix_uses_target_cohort(self) -> None:
+        self.assertEqual(_evaluation_method_prefix({"target_cohort": "flaredown"}), "flaredown")
+        self.assertEqual(_evaluation_method_prefix({"target_cohort": "ibs_multi_omics"}), "ibs_multi_omics")
+        self.assertEqual(_evaluation_method_prefix({}), "ibs_multi_omics")
+
+    def test_aggregate_compare_runs_summarizes_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            compare_a = root / "compare_a.json"
+            compare_b = root / "compare_b.json"
+            compare_a.write_text(
+                json.dumps(
+                    {
+                        "model_path": "a",
+                        "split_manifest_path": "split.json",
+                        "proposed_test": {"mh_auc": 0.8, "gi_auc": 0.7, "coupling_spearman": 0.4, "coupling_slope": 1.2},
+                        "comparisons": {"scratch": {"mh_auc": 0.6, "coupling_spearman": 0.1}},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            compare_b.write_text(
+                json.dumps(
+                    {
+                        "model_path": "b",
+                        "split_manifest_path": "split.json",
+                        "proposed_test": {"mh_auc": 0.6, "gi_auc": 0.5, "coupling_spearman": 0.2, "coupling_slope": 1.0},
+                        "comparisons": {"scratch": {"mh_auc": 0.5, "coupling_spearman": 0.05}},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            output = aggregate_compare_runs(compare_paths=[compare_a, compare_b], output_path=root / "aggregate.json")
+            payload = json.loads(output.read_text(encoding="utf-8"))
+
+            self.assertEqual(payload["aggregate"]["n_runs"], 2)
+            self.assertAlmostEqual(payload["aggregate"]["proposed_test_mh_auc"]["mean"], 0.7)
+            self.assertAlmostEqual(payload["aggregate"]["delta_vs_scratch_mh_auc"]["mean"], 0.15)
+
     def test_run_transfer_suite_exports_report_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -134,6 +179,30 @@ class TransferEvalTest(unittest.TestCase):
             self.assertEqual(run_suite.call_args.kwargs["seeds"], [0, 2])
             self.assertEqual(run_suite.call_args.kwargs["llm_client"], "stub-llm")
             self.assertEqual(run_suite.call_args.kwargs["max_report_patients"], 9)
+
+    def test_main_aggregate_compare_accepts_multiple_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            compare_a = root / "a.json"
+            compare_b = root / "b.json"
+            compare_a.write_text('{"proposed_test":{"mh_auc":0.7,"gi_auc":0.6,"coupling_spearman":0.3,"coupling_slope":1.0},"comparisons":{}}\n', encoding="utf-8")
+            compare_b.write_text('{"proposed_test":{"mh_auc":0.8,"gi_auc":0.7,"coupling_spearman":0.4,"coupling_slope":1.1},"comparisons":{}}\n', encoding="utf-8")
+            output = root / "aggregate.json"
+
+            exit_code = main(
+                [
+                    "aggregate-compare",
+                    "--compare",
+                    str(compare_a),
+                    "--compare",
+                    str(compare_b),
+                    "--output",
+                    str(output),
+                ]
+            )
+
+            self.assertEqual(exit_code, 0)
+            self.assertTrue(output.exists())
 
 
 if __name__ == "__main__":

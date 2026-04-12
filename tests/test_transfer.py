@@ -1,0 +1,210 @@
+import sys
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from gbdt.knowledge_graph import MechanisticKnowledgeGraph
+from gbdt.evaluation import EvaluationSummary
+from gbdt.model import PatientParameters
+from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+from gbdt.transfer import TransferArtifacts, TransferCurve, fine_tune_flaredown_suite, load_flaredown_transfer_split, main
+
+
+def _flaredown_trajectories() -> list[PatientTrajectory]:
+    items: list[PatientTrajectory] = []
+    for index in range(12):
+        items.append(
+            PatientTrajectory(
+                patient_id=f"flaredown::u{index}",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem(f"f{index}a", "meal1", {"caffeine": 1.0}),
+                        symptoms=SymptomState(gi={"diarrhea": 0.25}, mh={"anxiety": 0.25}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem(f"f{index}b", "meal2", {"fiber": 1.0}),
+                        symptoms=SymptomState(gi={"constipation": 0.25}, mh={"fatigue": 0.25}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                ],
+            )
+        )
+    return items
+
+
+def _summary(method: str) -> EvaluationSummary:
+    return EvaluationSummary(
+        method=method,
+        gi_auc=0.8,
+        mh_auc=0.7,
+        gi_pr=0.8,
+        mh_pr=0.7,
+        gi_brier=0.1,
+        mh_brier=0.2,
+        gi_ece=0.05,
+        mh_ece=0.06,
+        mh_short_horizon_burden_mae=0.2,
+        mh_short_horizon_burden_rmse=0.2,
+        mh_short_horizon_delta_mae=0.2,
+        mh_short_horizon_delta_rmse=0.2,
+        coupling_slope=1.5,
+        coupling_spearman=0.4,
+        coupling_transition_count=12,
+        coupling_usable_transition_count=12,
+        symptom_reduction_rate=0.1,
+    )
+
+
+def _artifacts(root: Path, label: str) -> TransferArtifacts:
+    output_dir = root / label
+    output_dir.mkdir(parents=True, exist_ok=True)
+    recommendation_report = output_dir / "test_recommendations.json"
+    recommendation_report.write_text("[]\n", encoding="utf-8")
+    loss_plot = output_dir / "loss_curves.png"
+    loss_plot.write_bytes(b"png")
+    summary_path = output_dir / "summary.json"
+    summary_path.write_text("{}\n", encoding="utf-8")
+    best_model_path = output_dir / "best_model.json"
+    best_model_path.write_text("{}\n", encoding="utf-8")
+    epoch_loss_log = output_dir / "epoch_losses.tsv"
+    epoch_loss_log.write_text("epoch\ttrain_loss\tvalidation_loss\tis_best_epoch\n", encoding="utf-8")
+    lr_attempt_log = output_dir / "lr_attempts.tsv"
+    lr_attempt_log.write_text("epoch\tlearning_rate\ttrain_loss\tvalidation_loss\taccepted\tbest_validation_before_attempt\n", encoding="utf-8")
+    curve = TransferCurve(
+        epochs=[1],
+        train_loss=[0.5],
+        validation_loss=[0.4],
+        best_epoch=1,
+        stopped_early=False,
+        lr_attempt_log=[],
+        stop_reason=None,
+    )
+    return TransferArtifacts(
+        output_dir=output_dir,
+        best_model_path=best_model_path,
+        summary_path=summary_path,
+        recommendation_report=recommendation_report,
+        loss_plot=loss_plot,
+        epoch_loss_log=epoch_loss_log,
+        lr_attempt_log=lr_attempt_log,
+        curve=curve,
+        evaluation={"test": _summary(f"{label}_test")},
+    )
+
+
+class TransferTest(unittest.TestCase):
+    def test_ensure_support_adds_new_flaredown_symptoms_to_pretrained_parameters(self) -> None:
+        knowledge_graph = MechanisticKnowledgeGraph(compound_to_family={"caffeine": {"stimulant": 1.0}})
+        pretrained_like = PatientParameters(
+            gi_symptoms=["diarrhea"],
+            mh_symptoms=["anxiety"],
+        )
+        trajectories = [
+            PatientTrajectory(
+                patient_id="flaredown::u0",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem("f0", "day1", {"caffeine": 1.0}),
+                        symptoms=SymptomState(gi={"abdominal_pain": 0.5}, mh={"sleep_disturbance": 0.5}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem("f1", "day2", {"caffeine": 1.0}),
+                        symptoms=SymptomState(gi={"abdominal_pain": 0.25}, mh={"sleep_disturbance": 0.25}),
+                        context=ContextFeatures(values={"cohort_flaredown": 1.0}),
+                    ),
+                ],
+            )
+        ]
+
+        pretrained_like.ensure_support(trajectories, knowledge_graph)
+
+        self.assertIn("abdominal_pain", pretrained_like.gi_symptoms)
+        self.assertIn("sleep_disturbance", pretrained_like.mh_symptoms)
+        self.assertIn("abdominal_pain", pretrained_like.gamma["abdominal_pain"])
+        self.assertIn("sleep_disturbance", pretrained_like.lambda_mh["sleep_disturbance"])
+
+    def test_load_flaredown_transfer_split_is_patient_level_and_seeded(self) -> None:
+        trajectories = _flaredown_trajectories()
+        with patch("gbdt.transfer.load_flaredown_population_dataset", return_value=trajectories):
+            train, validation, test, manifest, _all = load_flaredown_transfer_split(
+                flaredown_root="/tmp/FlareDown.csv",
+                split_seed=7,
+            )
+
+        train_ids = {trajectory.patient_id for trajectory in train}
+        validation_ids = {trajectory.patient_id for trajectory in validation}
+        test_ids = {trajectory.patient_id for trajectory in test}
+        self.assertTrue(train_ids.isdisjoint(validation_ids))
+        self.assertTrue(train_ids.isdisjoint(test_ids))
+        self.assertTrue(validation_ids.isdisjoint(test_ids))
+        self.assertEqual(manifest["split_seed"], 7)
+        self.assertEqual(
+            set(manifest["train_patients"]) | set(manifest["validation_patients"]) | set(manifest["test_patients"]),
+            {trajectory.patient_id.split("::", 1)[-1] for trajectory in trajectories},
+        )
+
+    def test_fine_tune_flaredown_suite_writes_multi_seed_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with patch(
+                "gbdt.transfer.fine_tune_flaredown_model",
+                side_effect=lambda **kwargs: _artifacts(root, f"model_seed_{kwargs['model_seed']}"),
+            ) as fine_tune:
+                summary_path = fine_tune_flaredown_suite(
+                    pretrained_model_path=root / "pretrained.json",
+                    output_dir=root / "suite",
+                    model_seeds=[0, 2],
+                    flaredown_root=root / "FlareDown.csv",
+                )
+
+            payload = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["model_seeds"], [0, 2])
+            self.assertEqual(payload["aggregate"]["n_runs"], 2)
+            self.assertEqual([run["model_seed"] for run in payload["runs"]], [0, 2])
+            self.assertEqual(fine_tune.call_count, 2)
+
+    def test_main_accepts_model_seeds_for_flaredown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            suite_summary = root / "multi_seed_summary.json"
+            suite_summary.write_text("{}\n", encoding="utf-8")
+
+            with (
+                patch("gbdt.transfer.fine_tune_flaredown_suite", return_value=suite_summary) as suite,
+                patch("gbdt.transfer.FrozenHuggingFaceRecommendationClient", return_value="stub-llm"),
+            ):
+                exit_code = main(
+                    [
+                        "--pretrained-model",
+                        str(root / "pretrained.json"),
+                        "--target-cohort",
+                        "flaredown",
+                        "--output-dir",
+                        str(root / "suite"),
+                        "--model-seeds",
+                        "1,3",
+                        "--use-llm",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(suite.call_args.kwargs["model_seeds"], [1, 3])
+            self.assertEqual(suite.call_args.kwargs["llm_client"], "stub-llm")
+
+
+if __name__ == "__main__":
+    unittest.main()

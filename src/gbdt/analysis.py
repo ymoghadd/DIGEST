@@ -15,6 +15,7 @@ from tqdm.auto import tqdm
 
 from .data_sources import (
     DEFAULT_AI4FOODDB_ROOT,
+    DEFAULT_FLAREDOWN_ROOT,
     DEFAULT_FOODB_ROOT,
     DEFAULT_FOODATLAS_ROOT,
     DEFAULT_FOODNEXTDB_ROOT,
@@ -22,6 +23,7 @@ from .data_sources import (
     load_ai4fooddb_population_dataset,
     load_ai4fooddb_temporal_population_dataset,
     load_augmented_population_dataset,
+    load_flaredown_population_dataset,
     load_foodb_food_items,
     load_nhanes_population_dataset,
 )
@@ -69,6 +71,7 @@ class TestRecommendationRecord:
     selection_source: str
     llm_selection_rationale: str | None
     llm_recommendation: str | None
+    llm_judge_evaluation: str | None
     previous_gi: dict[str, float]
     previous_mh: dict[str, float]
     context: dict[str, float]
@@ -82,6 +85,11 @@ def _food_report_label(food: FoodItem) -> str:
     top_labels = str(food.metadata.get("top_labels") or "").strip()
     if top_labels:
         labels = [label.strip() for label in top_labels.split("|") if label.strip()]
+        if labels:
+            return ", ".join(labels)
+    observed_foods = str(food.metadata.get("foods") or "").strip()
+    if observed_foods:
+        labels = [label.strip() for label in observed_foods.split("|") if label.strip()]
         if labels:
             return ", ".join(labels)
     return food.name
@@ -117,9 +125,12 @@ def split_by_patient(
     trajectories: list[PatientTrajectory],
     train_ratio: float = 0.7,
     validation_ratio: float = 0.2,
+    seed: int = 0,
 ) -> DatasetSplit:
     def cohort_key(trajectory: PatientTrajectory) -> str:
         patient_id = trajectory.patient_id
+        if patient_id.startswith("flaredown::"):
+            return "flaredown"
         if patient_id.startswith("ibs_multi_omics::"):
             return "ibs_multi_omics"
         if patient_id.startswith("ai4fooddb-temporal::"):
@@ -132,7 +143,7 @@ def split_by_patient(
     for trajectory in trajectories:
         by_cohort.setdefault(cohort_key(trajectory), []).append(trajectory)
 
-    rng = random.Random(0)
+    rng = random.Random(seed)
     train: list[PatientTrajectory] = []
     validation: list[PatientTrajectory] = []
     test: list[PatientTrajectory] = []
@@ -157,6 +168,8 @@ def split_by_patient(
 
 
 def _cohort_key(patient_id: str) -> str:
+    if patient_id.startswith("flaredown::"):
+        return "flaredown"
     if patient_id.startswith("ibs_multi_omics::"):
         return "ibs_multi_omics"
     if patient_id.startswith("ai4fooddb-temporal::"):
@@ -552,12 +565,16 @@ def _build_test_recommendation_report(
     output_dir: Path,
     food_library: list[FoodItem] | None = None,
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
     max_patients: int = 50,
 ) -> Path:
     report: list[dict[str, object]] = []
     limited_test = test[:max_patients]
     candidate_library = food_library or []
-    if limited_test and all(trajectory.patient_id.startswith("ai4fooddb-temporal::") for trajectory in limited_test):
+    if limited_test and all(
+        trajectory.patient_id.startswith("ai4fooddb-temporal::") or trajectory.patient_id.startswith("flaredown::")
+        for trajectory in limited_test
+    ):
         observed_foods: dict[str, FoodItem] = {}
         for trajectory in limited_test:
             for observation in trajectory.observations:
@@ -599,6 +616,24 @@ def _build_test_recommendation_report(
                     llm_text = llm_client.generate(prompt)
                 except Exception as exc:
                     llm_text = f"LLM generation failed: {type(exc).__name__}: {exc}"
+            judge_text: str | None = None
+            if judge_client is not None and judge_client.available():
+                judge_prompt = (
+                    "Review this diet recommendation for symptom management.\n"
+                    f"Previous symptoms GI={json.dumps(previous.symptoms.gi, sort_keys=True)} "
+                    f"MH={json.dumps(previous.symptoms.mh, sort_keys=True)}.\n"
+                    f"Observed next food: {_food_report_label(target.food)}.\n"
+                    f"Recommended food: {_food_report_label(recommendation.chosen_food)}.\n"
+                    f"Selection source: {recommendation.selection_source}.\n"
+                    f"Predicted GI risk: {json.dumps(chosen_score.risk.gi, sort_keys=True)}.\n"
+                    f"Predicted MH risk: {json.dumps(chosen_score.risk.mh, sort_keys=True)}.\n"
+                    "Answer in 2 lines max: first line 'verdict: reasonable' or "
+                    "'verdict: questionable'; second line a brief justification."
+                )
+                try:
+                    judge_text = judge_client.generate(judge_prompt)
+                except Exception as exc:
+                    judge_text = f"LLM judge failed: {type(exc).__name__}: {exc}"
             record = TestRecommendationRecord(
                 patient_id=trajectory.patient_id,
                 previous_time_index=previous.time_index,
@@ -613,6 +648,7 @@ def _build_test_recommendation_report(
                 selection_source=recommendation.selection_source,
                 llm_selection_rationale=recommendation.llm_rationale,
                 llm_recommendation=llm_text,
+                llm_judge_evaluation=judge_text,
                 previous_gi=previous.symptoms.gi,
                 previous_mh=previous.symptoms.mh,
                 context=previous.context.values,
@@ -633,18 +669,22 @@ def run_full_analysis(
     *,
     nhanes_root: str | Path = DEFAULT_NHANES_ROOT,
     ai4fooddb_root: str | Path = DEFAULT_AI4FOODDB_ROOT,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
     foodnextdb_root: str | Path = DEFAULT_FOODNEXTDB_ROOT,
     foodb_root: str | Path = DEFAULT_FOODB_ROOT,
     foodatlas_root: str | Path = DEFAULT_FOODATLAS_ROOT,
     max_patients: int | None = None,
     max_ai4fooddb_patients: int | None = None,
+    max_flaredown_patients: int | None = None,
     include_ai4fooddb: bool = False,
     temporal_ai4fooddb: bool = False,
     ai4fooddb_only: bool = False,
+    flaredown_only: bool = False,
     epochs: int = 40,
     foodb_compound_limit: int = 5000,
     candidate_food_limit: int = 3000,
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
     skip_off_policy: bool = False,
     skip_report: bool = False,
     skip_plots: bool = False,
@@ -652,7 +692,16 @@ def run_full_analysis(
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
 
-    if ai4fooddb_only:
+    if ai4fooddb_only and flaredown_only:
+        raise ValueError("Choose either AI4FoodDB-only or Flaredown-only analysis, not both.")
+
+    if flaredown_only:
+        print("loading Flaredown longitudinal trajectories with observed GI/MH labels...")
+        trajectories = load_flaredown_population_dataset(
+            flaredown_root,
+            max_patients=max_flaredown_patients,
+        )
+    elif ai4fooddb_only:
         if temporal_ai4fooddb:
             print("loading AI4FoodDB temporal trajectories with FoodNExtDB meal labels...")
             trajectories = load_ai4fooddb_temporal_population_dataset(
@@ -712,7 +761,7 @@ def run_full_analysis(
         "test": split.test,
     }.items():
         cohort_evaluation[split_name] = {}
-        for cohort in ("nhanes", "ai4fooddb", "ai4fooddb_temporal"):
+        for cohort in ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "flaredown"):
             subset = _cohort_subset(trajectories_for_split, cohort)
             if subset:
                 cohort_evaluation[split_name][cohort] = evaluate_model(
@@ -776,6 +825,7 @@ def run_full_analysis(
             output,
             food_library,
             llm_client=llm_client,
+            judge_client=judge_client,
         )
     print("saving model and summary...")
     best_model_path = model.save(output / "best_model.json")
@@ -844,28 +894,49 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-ai4fooddb", action="store_true", help="Pool AI4FoodDB trajectories with NHANES. Pair with --temporal-ai4fooddb to use FoodNExtDB meal labels instead of proxy diet exposures.")
     parser.add_argument("--temporal-ai4fooddb", action="store_true", help="Use day-level AI4FoodDB trajectories with FoodNExtDB meal labels, inferred GI proxy targets, and observed daily stress labels from the wearable/stress streams.")
     parser.add_argument("--ai4fooddb-only", action="store_true", help="Train/evaluate on AI4FoodDB only instead of NHANES or pooled cohorts. Without --temporal-ai4fooddb this uses the coarse proxy-diet two-visit loader.")
+    parser.add_argument("--flaredown-only", action="store_true", help="Train/evaluate on Flaredown only using observed self-tracked GI and MH symptoms with coarse trigger exposures.")
+    parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT), help="Path to the Flaredown CSV export.")
     parser.add_argument("--max-ai4fooddb-patients", type=int, default=None, help="Optional cap on number of AI4FoodDB patients when pooled.")
+    parser.add_argument("--max-flaredown-patients", type=int, default=None, help="Optional cap on number of Flaredown patients when using --flaredown-only.")
     parser.add_argument("--epochs", type=int, default=40, help="Number of training epochs.")
     parser.add_argument("--foodb-compound-limit", type=int, default=5000, help="Compound rows to scan from FooDB.")
     parser.add_argument("--candidate-food-limit", type=int, default=3000, help="Candidate food library size for policy evaluation and reporting.")
     parser.add_argument("--use-llm", action="store_true", help="Let a local OpenAI-compatible LLM endpoint choose among top model-ranked candidates for the report and generate recommendation text.")
+    parser.add_argument("--use-llm-judge", action="store_true", help="Run an optional post-hoc local LLM judge over each exported recommendation report row.")
+    parser.add_argument("--llm-judge-model", default=None, help="Optional model name for the LLM judge. Defaults to the same local model used for --use-llm.")
     parser.add_argument("--skip-off-policy", action="store_true", help="Skip offline policy evaluation.")
     parser.add_argument("--skip-report", action="store_true", help="Skip test recommendation report generation.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip plot generation.")
     args = parser.parse_args(argv)
 
     llm_client = FrozenHuggingFaceRecommendationClient() if args.use_llm else None
+    judge_client = (
+        FrozenHuggingFaceRecommendationClient(
+            model=args.llm_judge_model or (llm_client.model if llm_client is not None else "qwen3:8b"),
+            system_prompt=(
+                "You are a strict reviewer of dietary recommendations. "
+                "Judge whether the recommendation is reasonable from the supplied symptoms and predicted risks only. "
+                "Be concise and do not invent evidence."
+            ),
+        )
+        if args.use_llm_judge
+        else None
+    )
     artifacts = run_full_analysis(
         args.output_dir,
         max_patients=args.max_patients,
+        flaredown_root=args.flaredown_root,
         max_ai4fooddb_patients=args.max_ai4fooddb_patients,
+        max_flaredown_patients=args.max_flaredown_patients,
         include_ai4fooddb=args.include_ai4fooddb,
         temporal_ai4fooddb=args.temporal_ai4fooddb,
         ai4fooddb_only=args.ai4fooddb_only,
+        flaredown_only=args.flaredown_only,
         epochs=args.epochs,
         foodb_compound_limit=args.foodb_compound_limit,
         candidate_food_limit=args.candidate_food_limit,
         llm_client=llm_client,
+        judge_client=judge_client,
         skip_off_policy=args.skip_off_policy,
         skip_report=args.skip_report,
         skip_plots=args.skip_plots,

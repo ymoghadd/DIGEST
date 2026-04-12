@@ -108,15 +108,13 @@ python -m gbdt.analysis \
 If you want pooled NHANES + temporal AI4FoodDB instead, replace
 `--ai4fooddb-only` with `--include-ai4fooddb`.
 
-## IBS Transfer
+## Flaredown Core Training
 
-The repository now includes a transfer-learning path that:
+The preferred dataset role assignment in this repository is now:
 
-1. pretrains on temporal AI4FoodDB with proxy GI labels and observed daily stress
-2. creates a patient-level held-out split for the IBS multi-omics cohort
-3. fine-tunes on IBS-train
-4. selects on IBS-validation
-5. reports once on IBS-test
+1. pretrain on temporal AI4FoodDB to learn structured food representations
+2. fine-tune on Flaredown to learn real observed trigger -> GI / MH dynamics
+3. evaluate externally on IBS multi-omics to test cross-domain coupling and temporal generalization
 
 Pretrain on temporal AI4FoodDB:
 
@@ -127,6 +125,70 @@ python -m gbdt.analysis \
   --temporal-ai4fooddb \
   --epochs 40
 ```
+
+Fine-tune the pretrained model on Flaredown with its built-in patient-level
+0.7 / 0.15 / 0.15 split:
+
+```bash
+python -m gbdt.transfer \
+  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --target-cohort flaredown \
+  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --split-seed 0 \
+  --model-seed 0 \
+  --output-dir /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb \
+  --epochs 20 \
+  --learning-rate 0.001 \
+  --prior-strength 0.02
+```
+
+Run the same Flaredown fine-tune across multiple model seeds while keeping the
+patient split fixed:
+
+```bash
+python -m gbdt.transfer \
+  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --target-cohort flaredown \
+  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --split-seed 0 \
+  --model-seeds 0,1,2 \
+  --output-dir /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb_multi_seed \
+  --epochs 20 \
+  --learning-rate 0.001 \
+  --prior-strength 0.02
+```
+
+This writes one run per seed under `model_seed_<seed>/` plus an aggregate
+`multi_seed_summary.json` in the suite root.
+
+If you want the full retrain + multi-seed fine-tune + IBS evaluation pipeline
+in one command, use:
+
+```bash
+./scripts/run_coupling_v2_pipeline.sh
+```
+
+The script is parameterized through environment variables such as
+`ROOT_DATA_DIR`, `MODEL_SEEDS`, `USE_LLM_TRAIN`, `PRETRAIN_EPOCHS`, and
+`FINETUNE_EPOCHS`.
+
+Train and evaluate on Flaredown only from scratch if you want a non-transfer
+baseline with the same observed-label cohort:
+
+```bash
+python -m gbdt.analysis \
+  --output-dir /home/ubuntu/data/flaredown/full_analysis \
+  --flaredown-only \
+  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --epochs 40
+```
+
+## IBS External Validation
+
+IBS remains the external clinical validation cohort. It is not treated as the
+main food-supervision source because it lacks explicit per-meal food logs, but
+it is useful for checking whether the learned GI <-> MH coupling transfers to an
+independent longitudinal clinical regime.
 
 Write the IBS patient-level split manifest:
 
@@ -139,18 +201,39 @@ python -m gbdt.data_sources \
   --ibs-seed 0
 ```
 
-Fine-tune the pretrained model on IBS and evaluate the held-out test set:
+Evaluate the Flaredown-fine-tuned model on the held-out IBS test split:
+
+```bash
+python -m gbdt.transfer_eval compare \
+  --model /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb/best_model.json \
+  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --output /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare.json
+```
+
+Aggregate repeated compare outputs into one summary:
+
+```bash
+python -m gbdt.transfer_eval aggregate-compare \
+  --compare /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_model_seed_0.json \
+  --compare /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_model_seed_1.json \
+  --compare /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_model_seed_2.json \
+  --output /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_aggregate.json
+```
+
+If you still want the older direct AI4FoodDB -> IBS transfer path for
+ablation purposes, it remains available:
 
 ```bash
 python -m gbdt.transfer \
   --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --target-cohort ibs_multi_omics \
   --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
   --ibs-root /home/ubuntu/data/IBS_multi_omics \
   --output-dir /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal \
   --epochs 20 \
   --learning-rate 0.001 \
-  --prior-strength 0.02 \
-  --l1-cross-domain 0.0005
+  --prior-strength 0.02
 ```
 
 Train the IBS-only scratch baseline on the same patient split:
@@ -163,8 +246,7 @@ python -m gbdt.transfer_eval scratch \
   --output-dir /home/ubuntu/data/IBS_multi_omics/scratch_on_ibs_split \
   --epochs 20 \
   --learning-rate 0.001 \
-  --prior-strength 0.02 \
-  --l1-cross-domain 0.0005
+  --prior-strength 0.02
 ```
 
 Audit which manifest patients were dropped by the IBS loader because they did
@@ -200,14 +282,16 @@ python -m gbdt.transfer_eval suite \
   --use-llm \
   --epochs 20 \
   --learning-rate 0.001 \
-  --prior-strength 0.02 \
-  --l1-cross-domain 0.0005
+  --prior-strength 0.02
 ```
 
 Key outputs:
 
 - AI4FoodDB pretraining summary: `/home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/summary.json`
-- IBS transfer summary: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/summary.json`
+- Flaredown fine-tuning summary: `/home/ubuntu/data/flaredown/finetuned_from_ai4fooddb/summary.json`
+- Flaredown from-scratch summary: `/home/ubuntu/data/flaredown/full_analysis/summary.json`
+- IBS external comparison: `/home/ubuntu/data/IBS_multi_omics/flaredown_external_compare.json`
+- IBS direct-transfer summary: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/summary.json`
 - IBS scratch summary: `/home/ubuntu/data/IBS_multi_omics/scratch_on_ibs_split/summary.json`
 - IBS dropped-patient audit: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json`
 - IBS bootstrap confidence intervals: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json`
