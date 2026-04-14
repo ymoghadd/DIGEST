@@ -8,8 +8,10 @@ from statistics import mean
 from typing import Any
 
 from .data_sources import (
+    DEFAULT_FLAREDOWN_ROOT,
     DEFAULT_IBS_MULTI_OMICS_ROOT,
     extract_ibs_multi_omics_patient_ids,
+    load_flaredown_population_dataset,
     write_ibs_multi_omics_split_manifest,
 )
 from .evaluation import ablate_joint_model, benchmark_significance, bootstrap_evaluate_model, compare_models
@@ -18,6 +20,7 @@ from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import JointSymptomRiskModel
 from .transfer import (
     fine_tune_transfer_model,
+    load_flaredown_transfer_split,
     load_ibs_transfer_split,
     train_transfer_model_from_scratch,
 )
@@ -42,6 +45,48 @@ def _transition_applicability_diagnostics(trajectories: list, model: JointSympto
         "temporal_proxy_eligible_transitions": temporal_proxy_eligible,
         "pathway_active_transitions": pathway_active,
     }
+
+
+def _split_trajectories_by_patient_lists(
+    trajectories: list,
+    *,
+    train_patients: list[str],
+    validation_patients: list[str],
+    test_patients: list[str],
+) -> tuple[list, list, list]:
+    by_patient = {trajectory.patient_id.split("::", 1)[-1]: trajectory for trajectory in trajectories}
+    train = [by_patient[patient_id] for patient_id in train_patients if patient_id in by_patient]
+    validation = [by_patient[patient_id] for patient_id in validation_patients if patient_id in by_patient]
+    test = [by_patient[patient_id] for patient_id in test_patients if patient_id in by_patient]
+    return train, validation, test
+
+
+def _coupling_delta_report(proposed: dict[str, float], baseline: dict[str, float]) -> dict[str, object]:
+    delta = {
+        "coupling_spearman": float(proposed.get("coupling_spearman", 0.0)) - float(baseline.get("coupling_spearman", 0.0)),
+        "coupling_slope": float(proposed.get("coupling_slope", 0.0)) - float(baseline.get("coupling_slope", 0.0)),
+        "gi_auc": float(proposed.get("gi_auc", 0.0)) - float(baseline.get("gi_auc", 0.0)),
+        "mh_auc": float(proposed.get("mh_auc", 0.0)) - float(baseline.get("mh_auc", 0.0)),
+        "gi_brier": float(proposed.get("gi_brier", 0.0)) - float(baseline.get("gi_brier", 0.0)),
+        "mh_brier": float(proposed.get("mh_brier", 0.0)) - float(baseline.get("mh_brier", 0.0)),
+    }
+    verdict = {
+        "coupling_improved": delta["coupling_spearman"] > 0.0,
+        "gi_prediction_not_hurt": delta["gi_auc"] >= 0.0 and delta["gi_brier"] <= 0.0,
+        "mh_prediction_not_hurt": delta["mh_auc"] >= 0.0 and delta["mh_brier"] <= 0.0,
+    }
+    verdict["overall_pass"] = (
+        verdict["coupling_improved"] and verdict["gi_prediction_not_hurt"] and verdict["mh_prediction_not_hurt"]
+    )
+    return {"delta_vs_no_coupling": delta, "verdict": verdict}
+
+
+def _load_flaredown_manifest_from_summary(path: str | Path) -> dict[str, object]:
+    summary_payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    manifest = dict(summary_payload.get("split_manifest", {}))
+    if not manifest:
+        raise ValueError(f"The supplied FlareDown summary at {path} does not contain split_manifest.")
+    return manifest
 
 
 def audit_split(
@@ -276,6 +321,196 @@ def compare_transfer_models(
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
+def compare_flaredown_model(
+    *,
+    model_path: str | Path,
+    output_path: str | Path,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    split_manifest_path: str | Path | None = None,
+    summary_path: str | Path | None = None,
+) -> Path:
+    if split_manifest_path is not None:
+        manifest = json.loads(Path(split_manifest_path).read_text(encoding="utf-8"))
+    elif summary_path is not None:
+        summary_payload = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+        manifest = dict(summary_payload.get("split_manifest", {}))
+        if not manifest:
+            raise ValueError("The supplied FlareDown summary does not contain split_manifest.")
+    else:
+        raise ValueError("Provide either split_manifest_path or summary_path for FlareDown comparison.")
+
+    trajectories = load_flaredown_population_dataset(flaredown_root, min_observations=2)
+    train, validation, test = _split_trajectories_by_patient_lists(
+        trajectories,
+        train_patients=list(manifest.get("train_patients", [])),
+        validation_patients=list(manifest.get("validation_patients", [])),
+        test_patients=list(manifest.get("test_patients", [])),
+    )
+    if not train or not validation or not test:
+        raise ValueError("FlareDown manifest did not resolve to non-empty train/validation/test sets.")
+
+    proposed_model = JointSymptomRiskModel.load(model_path)
+    proposed_summary = asdict(compare_models(test, {"proposed": proposed_model})["proposed"])
+    no_coupling_model = ablate_joint_model(proposed_model, no_warmup_or_engineered_coupling=True)
+    no_coupling_summary = asdict(compare_models(test, {"no_warmup_or_engineered_coupling": no_coupling_model})["no_warmup_or_engineered_coupling"])
+
+    payload: dict[str, object] = {
+        "model_path": str(model_path),
+        "summary_path": str(summary_path) if summary_path is not None else None,
+        "split_manifest_path": str(split_manifest_path) if split_manifest_path is not None else None,
+        "dataset_root": str(Path(flaredown_root).expanduser()),
+        "target_cohort": "flaredown",
+        "split_sizes": {
+            "train": len(train),
+            "validation": len(validation),
+            "test": len(test),
+        },
+        "loaded_manifest_counts": {
+            "train_patients": len(manifest.get("train_patients", [])),
+            "validation_patients": len(manifest.get("validation_patients", [])),
+            "test_patients": len(manifest.get("test_patients", [])),
+        },
+        "diagnostics": _transition_applicability_diagnostics(test, proposed_model),
+        "proposed_test": proposed_summary,
+        "comparisons": {
+            "no_warmup_or_engineered_coupling": no_coupling_summary,
+        },
+        "significance": {
+            "no_coupling_vs_proposed": {
+                metric: asdict(benchmark_significance(test, proposed_model, no_coupling_model, metric=metric))
+                for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+            }
+        },
+    }
+    payload.update(_coupling_delta_report(proposed_summary, no_coupling_summary))
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
+def compare_flaredown_trained_models(
+    *,
+    coupled_model_path: str | Path,
+    no_coupling_model_path: str | Path,
+    coupled_summary_path: str | Path,
+    no_coupling_summary_path: str | Path,
+    output_path: str | Path,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+) -> Path:
+    coupled_manifest = _load_flaredown_manifest_from_summary(coupled_summary_path)
+    no_coupling_manifest = _load_flaredown_manifest_from_summary(no_coupling_summary_path)
+    if (
+        coupled_manifest.get("train_patients") != no_coupling_manifest.get("train_patients")
+        or coupled_manifest.get("validation_patients") != no_coupling_manifest.get("validation_patients")
+        or coupled_manifest.get("test_patients") != no_coupling_manifest.get("test_patients")
+    ):
+        raise ValueError("Coupled and no-coupling FlareDown runs must use the same patient split.")
+
+    trajectories = load_flaredown_population_dataset(flaredown_root, min_observations=2)
+    train, validation, test = _split_trajectories_by_patient_lists(
+        trajectories,
+        train_patients=list(coupled_manifest.get("train_patients", [])),
+        validation_patients=list(coupled_manifest.get("validation_patients", [])),
+        test_patients=list(coupled_manifest.get("test_patients", [])),
+    )
+    if not train or not validation or not test:
+        raise ValueError("FlareDown manifest did not resolve to non-empty train/validation/test sets.")
+
+    coupled_model = JointSymptomRiskModel.load(coupled_model_path)
+    no_coupling_model = JointSymptomRiskModel.load(no_coupling_model_path)
+    coupled_summary = asdict(compare_models(test, {"coupled": coupled_model})["coupled"])
+    no_coupling_summary = asdict(compare_models(test, {"no_coupling": no_coupling_model})["no_coupling"])
+
+    payload: dict[str, object] = {
+        "target_cohort": "flaredown",
+        "dataset_root": str(Path(flaredown_root).expanduser()),
+        "coupled_model_path": str(coupled_model_path),
+        "no_coupling_model_path": str(no_coupling_model_path),
+        "coupled_summary_path": str(coupled_summary_path),
+        "no_coupling_summary_path": str(no_coupling_summary_path),
+        "split_sizes": {
+            "train": len(train),
+            "validation": len(validation),
+            "test": len(test),
+        },
+        "coupled_test": coupled_summary,
+        "no_coupling_test": no_coupling_summary,
+        "significance": {
+            "no_coupling_vs_coupled": {
+                metric: asdict(benchmark_significance(test, coupled_model, no_coupling_model, metric=metric))
+                for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+            }
+        },
+    }
+    payload.update(_coupling_delta_report(coupled_summary, no_coupling_summary))
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
+def compare_flaredown_suite(
+    *,
+    suite_dir: str | Path,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    force: bool = False,
+) -> Path:
+    suite_path = Path(suite_dir)
+    suite_summary = json.loads((suite_path / "multi_seed_summary.json").read_text(encoding="utf-8"))
+    runs: list[dict[str, Any]] = []
+    for run in suite_summary.get("runs", []):
+        model_seed = int(run["model_seed"])
+        compare_path = suite_path / f"model_seed_{model_seed}" / "compare_no_coupling.json"
+        if force or not compare_path.exists():
+            compare_flaredown_model(
+                model_path=run["best_model_path"],
+                summary_path=run["summary_path"],
+                flaredown_root=flaredown_root,
+                output_path=compare_path,
+            )
+        payload = json.loads(compare_path.read_text(encoding="utf-8"))
+        runs.append(
+            {
+                "model_seed": model_seed,
+                "compare_path": str(compare_path),
+                "proposed_test": payload["proposed_test"],
+                "no_warmup_or_engineered_coupling": payload["comparisons"]["no_warmup_or_engineered_coupling"],
+                "delta_vs_no_coupling": payload["delta_vs_no_coupling"],
+                "verdict": payload["verdict"],
+            }
+        )
+
+    aggregate = {
+        "n_runs": len(runs),
+        "mean_proposed_coupling_spearman": mean(run["proposed_test"]["coupling_spearman"] for run in runs),
+        "mean_no_coupling_coupling_spearman": mean(
+            run["no_warmup_or_engineered_coupling"]["coupling_spearman"] for run in runs
+        ),
+        "mean_delta_coupling_spearman": mean(run["delta_vs_no_coupling"]["coupling_spearman"] for run in runs),
+        "mean_delta_gi_auc": mean(run["delta_vs_no_coupling"]["gi_auc"] for run in runs),
+        "mean_delta_mh_auc": mean(run["delta_vs_no_coupling"]["mh_auc"] for run in runs),
+        "mean_delta_gi_brier": mean(run["delta_vs_no_coupling"]["gi_brier"] for run in runs),
+        "mean_delta_mh_brier": mean(run["delta_vs_no_coupling"]["mh_brier"] for run in runs),
+        "n_overall_pass": sum(1 for run in runs if run["verdict"]["overall_pass"]),
+    }
+    output = suite_path / "compare_no_coupling_suite_summary.json"
+    output.write_text(
+        json.dumps(
+            {
+                "suite_dir": str(suite_path),
+                "target_cohort": "flaredown",
+                "aggregate": aggregate,
+                "runs": runs,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return output
 
 
@@ -537,6 +772,35 @@ def main(argv: list[str] | None = None) -> int:
     compare_parser.add_argument("--skip-ablations", action="store_true")
     compare_parser.add_argument("--skip-baselines", action="store_true")
 
+    compare_flaredown_parser = subparsers.add_parser(
+        "compare-flaredown",
+        help="Evaluate a FlareDown fine-tuned model against the built-in no-coupling ablation on the held-out FlareDown test split.",
+    )
+    compare_flaredown_parser.add_argument("--model", required=True)
+    compare_flaredown_parser.add_argument("--output", required=True)
+    compare_flaredown_parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT))
+    compare_flaredown_parser.add_argument("--split-manifest", default=None)
+    compare_flaredown_parser.add_argument("--summary", default=None)
+
+    compare_flaredown_trained_parser = subparsers.add_parser(
+        "compare-flaredown-trained",
+        help="Compare a coupled FlareDown fine-tune against a separately trained no-coupling FlareDown fine-tune on the same held-out FlareDown split.",
+    )
+    compare_flaredown_trained_parser.add_argument("--coupled-model", required=True)
+    compare_flaredown_trained_parser.add_argument("--no-coupling-model", required=True)
+    compare_flaredown_trained_parser.add_argument("--coupled-summary", required=True)
+    compare_flaredown_trained_parser.add_argument("--no-coupling-summary", required=True)
+    compare_flaredown_trained_parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT))
+    compare_flaredown_trained_parser.add_argument("--output", required=True)
+
+    compare_flaredown_suite_parser = subparsers.add_parser(
+        "compare-flaredown-suite",
+        help="Generate per-seed FlareDown no-coupling comparisons for a multi-seed suite and write an aggregate summary.",
+    )
+    compare_flaredown_suite_parser.add_argument("--suite-dir", required=True)
+    compare_flaredown_suite_parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT))
+    compare_flaredown_suite_parser.add_argument("--force", action="store_true")
+
     compare_suite_parser = subparsers.add_parser(
         "compare-suite",
         help="Generate missing per-seed compare.json files for a multi-seed IBS suite and write an aggregate comparison summary.",
@@ -622,6 +886,29 @@ def main(argv: list[str] | None = None) -> int:
             scratch_model_path=args.scratch_model,
             include_ablations=not args.skip_ablations,
             include_baselines=not args.skip_baselines,
+        )
+    elif args.command == "compare-flaredown":
+        path = compare_flaredown_model(
+            model_path=args.model,
+            output_path=args.output,
+            flaredown_root=args.flaredown_root,
+            split_manifest_path=args.split_manifest,
+            summary_path=args.summary,
+        )
+    elif args.command == "compare-flaredown-trained":
+        path = compare_flaredown_trained_models(
+            coupled_model_path=args.coupled_model,
+            no_coupling_model_path=args.no_coupling_model,
+            coupled_summary_path=args.coupled_summary,
+            no_coupling_summary_path=args.no_coupling_summary,
+            flaredown_root=args.flaredown_root,
+            output_path=args.output,
+        )
+    elif args.command == "compare-flaredown-suite":
+        path = compare_flaredown_suite(
+            suite_dir=args.suite_dir,
+            flaredown_root=args.flaredown_root,
+            force=args.force,
         )
     elif args.command == "compare-suite":
         path = compare_transfer_suite(

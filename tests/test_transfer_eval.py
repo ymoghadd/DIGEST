@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +14,14 @@ if str(SRC) not in sys.path:
 
 from gbdt.evaluation import EvaluationSummary
 from gbdt.transfer import TransferArtifacts, TransferCurve, _evaluation_method_prefix
-from gbdt.transfer_eval import aggregate_compare_runs, main, run_transfer_suite
+from gbdt.transfer_eval import (
+    _coupling_delta_report,
+    aggregate_compare_runs,
+    compare_flaredown_trained_models,
+    compare_flaredown_suite,
+    main,
+    run_transfer_suite,
+)
 
 
 def _summary(method: str) -> EvaluationSummary:
@@ -203,6 +211,126 @@ class TransferEvalTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertTrue(output.exists())
+
+    def test_coupling_delta_report_flags_overall_pass(self) -> None:
+        report = _coupling_delta_report(
+            {"coupling_spearman": 0.3, "coupling_slope": 1.1, "gi_auc": 0.8, "mh_auc": 0.7, "gi_brier": 0.1, "mh_brier": 0.2},
+            {"coupling_spearman": 0.2, "coupling_slope": 1.0, "gi_auc": 0.75, "mh_auc": 0.69, "gi_brier": 0.11, "mh_brier": 0.21},
+        )
+        self.assertTrue(report["verdict"]["coupling_improved"])
+        self.assertTrue(report["verdict"]["overall_pass"])
+
+    def test_compare_flaredown_suite_aggregates_no_coupling_reports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            suite_dir = root / "suite"
+            suite_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "runs": [
+                    {
+                        "model_seed": 0,
+                        "best_model_path": str(suite_dir / "model_seed_0" / "best_model.json"),
+                        "summary_path": str(suite_dir / "model_seed_0" / "summary.json"),
+                    },
+                    {
+                        "model_seed": 1,
+                        "best_model_path": str(suite_dir / "model_seed_1" / "best_model.json"),
+                        "summary_path": str(suite_dir / "model_seed_1" / "summary.json"),
+                    },
+                ]
+            }
+            (suite_dir / "multi_seed_summary.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+            def fake_compare_flaredown_model(**kwargs):
+                out = Path(kwargs["output_path"])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                proposed = asdict(_summary("proposed"))
+                baseline = asdict(_summary("baseline"))
+                baseline["coupling_spearman"] = 0.2
+                baseline["gi_auc"] = 0.79
+                baseline["mh_auc"] = 0.69
+                baseline["gi_brier"] = 0.11
+                baseline["mh_brier"] = 0.21
+                out.write_text(
+                    json.dumps(
+                        {
+                            "proposed_test": proposed,
+                            "comparisons": {"no_warmup_or_engineered_coupling": baseline},
+                            **_coupling_delta_report(proposed, baseline),
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                return out
+
+            with patch("gbdt.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
+                output = compare_flaredown_suite(suite_dir=suite_dir)
+
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(result["aggregate"]["n_runs"], 2)
+            self.assertGreater(result["aggregate"]["mean_delta_coupling_spearman"], 0.0)
+            self.assertEqual(result["aggregate"]["n_overall_pass"], 2)
+
+    def test_main_compare_flaredown_accepts_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output = root / "compare.json"
+
+            with patch("gbdt.transfer_eval.compare_flaredown_model", return_value=output) as compare:
+                exit_code = main(
+                    [
+                        "compare-flaredown",
+                        "--model",
+                        str(root / "best_model.json"),
+                        "--summary",
+                        str(root / "summary.json"),
+                        "--output",
+                        str(output),
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(compare.call_args.kwargs["summary_path"], str(root / "summary.json"))
+
+    def test_compare_flaredown_trained_models_rejects_mismatched_splits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            coupled_summary = root / "coupled_summary.json"
+            no_coupling_summary = root / "no_coupling_summary.json"
+            coupled_summary.write_text(json.dumps({"split_manifest": {"train_patients": ["a"], "validation_patients": ["b"], "test_patients": ["c"]}}) + "\n", encoding="utf-8")
+            no_coupling_summary.write_text(json.dumps({"split_manifest": {"train_patients": ["a"], "validation_patients": ["b"], "test_patients": ["d"]}}) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compare_flaredown_trained_models(
+                    coupled_model_path=root / "coupled.json",
+                    no_coupling_model_path=root / "baseline.json",
+                    coupled_summary_path=coupled_summary,
+                    no_coupling_summary_path=no_coupling_summary,
+                    output_path=root / "compare.json",
+                )
+
+    def test_main_compare_flaredown_trained_accepts_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output = root / "compare_trained.json"
+            with patch("gbdt.transfer_eval.compare_flaredown_trained_models", return_value=output) as compare:
+                exit_code = main(
+                    [
+                        "compare-flaredown-trained",
+                        "--coupled-model",
+                        str(root / "coupled_best_model.json"),
+                        "--no-coupling-model",
+                        str(root / "baseline_best_model.json"),
+                        "--coupled-summary",
+                        str(root / "coupled_summary.json"),
+                        "--no-coupling-summary",
+                        str(root / "baseline_summary.json"),
+                        "--output",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(compare.call_args.kwargs["coupled_summary_path"], str(root / "coupled_summary.json"))
 
 
 if __name__ == "__main__":

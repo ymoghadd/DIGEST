@@ -26,6 +26,8 @@ MH_TO_GI_COUPLING_FLOOR = 0.0
 CROSS_DOMAIN_BURDEN_AUX_WEIGHT = 0.35
 DIRECT_COUPLING_AUX_WEIGHT = 0.5
 CONDITIONAL_MH_COUPLING_AUX_WEIGHT = 0.35
+COUPLING_INFORMATIVE_DELTA_THRESHOLD = 0.1
+COUPLING_BACKGROUND_WEIGHT = 0.25
 COHORT_HEADS = ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics", "flaredown")
 
 
@@ -330,8 +332,18 @@ def _mh_burden(values: dict[str, float]) -> float:
 
 
 def _mh_coupling_target(previous: SymptomState, current: SymptomState) -> float:
-    observed_delta = _mh_burden(current.mh) - _mh_burden(previous.mh)
-    return max(0.0, observed_delta)
+    return _mh_burden(current.mh) - _mh_burden(previous.mh)
+
+
+def _coupling_transition_weight(previous: SymptomState, current: SymptomState) -> float:
+    previous_gi_burden = _symptom_burden(previous.gi)
+    current_gi_burden = _symptom_burden(current.gi)
+    gi_delta = current_gi_burden - previous_gi_burden
+    if abs(gi_delta) >= COUPLING_INFORMATIVE_DELTA_THRESHOLD:
+        return 1.0
+    if max(previous_gi_burden, current_gi_burden) >= COUPLING_INFORMATIVE_DELTA_THRESHOLD:
+        return 1.0
+    return COUPLING_BACKGROUND_WEIGHT
 
 
 def _cohort_from_context(values: dict[str, float]) -> str:
@@ -487,8 +499,10 @@ def _lagged_cross_domain_features(
     features = {
         "lag_gi_burden_t": gi_burden_t,
         "lag_gi_burden_t_minus_1": gi_burden_t_minus_1,
+        "lag_gi_burden_mean_3": gi_burden_mean_3,
         "lag_gi_burden_delta": gi_burden_t - gi_burden_t_minus_1,
         "lag_gi_burden_delta_3": gi_burden_t - gi_burden_mean_3,
+        "lag_gi_flare_indicator": 1.0 if (gi_burden_t - gi_burden_mean_3) >= COUPLING_INFORMATIVE_DELTA_THRESHOLD else 0.0,
     }
     for name, value in previous_gi.items():
         features[f"lag_gi::{name}"] = value
@@ -532,8 +546,10 @@ def _engineered_context_feature_names(base_names: set[str], family_names: set[st
             "pathway_support_mh",
             "lag_gi_burden_t",
             "lag_gi_burden_t_minus_1",
+            "lag_gi_burden_mean_3",
             "lag_gi_burden_delta",
             "lag_gi_burden_delta_3",
+            "lag_gi_flare_indicator",
         }
     )
     symptom_names = {
@@ -643,10 +659,17 @@ def _prepare_population_transitions(
                     {
                         **{f"gi::{name}": value for name, value in current.symptoms.gi.items()},
                         **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
+                        **{
+                            f"mh_delta::{name}": current.symptoms.mh.get(name, 0.0) - previous.symptoms.mh.get(name, 0.0)
+                            for name in set(previous.symptoms.mh).union(current.symptoms.mh)
+                        },
                         "gi_burden": _symptom_burden(current.symptoms.gi),
+                        "gi_delta": _symptom_burden(current.symptoms.gi) - _symptom_burden(previous.symptoms.gi),
+                        "gi_delta_abs": abs(_symptom_burden(current.symptoms.gi) - _symptom_burden(previous.symptoms.gi)),
                         "mh_burden": _mh_burden(current.symptoms.mh),
                         "mh_delta": _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh),
                         "mh_coupling_target": _mh_coupling_target(previous.symptoms, current.symptoms),
+                        "coupling_transition_weight": _coupling_transition_weight(previous.symptoms, current.symptoms),
                     },
                 )
             )
@@ -693,10 +716,17 @@ def _prepare_patient_adaptation_transitions(
                 {
                     **{f"gi::{name}": value for name, value in current.symptoms.gi.items()},
                     **{f"mh::{name}": value for name, value in current.symptoms.mh.items()},
+                    **{
+                        f"mh_delta::{name}": current.symptoms.mh.get(name, 0.0) - previous.symptoms.mh.get(name, 0.0)
+                        for name in set(previous.symptoms.mh).union(current.symptoms.mh)
+                    },
                     "gi_burden": _symptom_burden(current.symptoms.gi),
+                    "gi_delta": _symptom_burden(current.symptoms.gi) - _symptom_burden(previous.symptoms.gi),
+                    "gi_delta_abs": abs(_symptom_burden(current.symptoms.gi) - _symptom_burden(previous.symptoms.gi)),
                     "mh_burden": _mh_burden(current.symptoms.mh),
                     "mh_delta": _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh),
                     "mh_coupling_target": _mh_coupling_target(previous.symptoms, current.symptoms),
+                    "coupling_transition_weight": _coupling_transition_weight(previous.symptoms, current.symptoms),
                 },
             )
         )
@@ -714,6 +744,23 @@ def _iter_population_transition_targets(
         for index, (previous, current) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
             targets.append((previous, current, ordered[:index]))
     return targets
+
+
+def _ablate_gi_history(history: list[PatientObservation]) -> list[PatientObservation]:
+    ablated: list[PatientObservation] = []
+    for observation in history:
+        ablated.append(
+            PatientObservation(
+                time_index=observation.time_index,
+                food=observation.food,
+                symptoms=SymptomState(
+                    gi={name: 0.0 for name in observation.symptoms.gi},
+                    mh=dict(observation.symptoms.mh),
+                ),
+                context=observation.context,
+            )
+        )
+    return ablated
 
 
 @dataclass(slots=True)
@@ -1280,6 +1327,8 @@ class PatientParameters:
         pathway_prior_strength: float = 0.1,
         pathway_lr_scale: float = 0.25,
         compound_weight_lr_scale: float = 1.0,
+        direct_coupling_weight: float = DIRECT_COUPLING_AUX_WEIGHT,
+        conditional_mh_coupling_weight: float = CONDITIONAL_MH_COUPLING_AUX_WEIGHT,
         component_config: ModelComponentConfig | None = None,
     ) -> None:
         config = component_config or ModelComponentConfig()
@@ -1331,6 +1380,7 @@ class PatientParameters:
             cohort = _cohort_from_context(context_values)
             gi_label_weight = _label_weight(context_values, "gi")
             mh_label_weight = _label_weight(context_values, "mh")
+            coupling_weight = labels.get("coupling_transition_weight", 1.0) * gi_label_weight * mh_label_weight
             same_domain_gi = previous_gi if config.use_temporal_recurrence else {name: 0.0 for name in previous_gi}
             same_domain_mh = previous_mh if config.use_temporal_recurrence else {name: 0.0 for name in previous_mh}
             cross_domain_gi = previous_gi if config.use_cross_domain_coupling else {name: 0.0 for name in previous_gi}
@@ -1471,14 +1521,13 @@ class PatientParameters:
                     ablated_linear = linear - _dot(self.rho[symptom], cross_domain_gi)
                     ablated_prediction = _sigmoid(ablated_linear)
                     predicted_coupling = prediction - ablated_prediction
-                    coupling_target = max(0.0, label - _mean(list(previous_mh.values())) if previous_mh else label)
-                    coupling_error = CONDITIONAL_MH_COUPLING_AUX_WEIGHT * (
+                    coupling_target = labels.get(f"mh_delta::{symptom}", label - previous_mh.get(symptom, 0.0))
+                    coupling_error = conditional_mh_coupling_weight * coupling_weight * (
                         predicted_coupling - coupling_target
-                    ) * mh_label_weight
+                    )
                     base_derivative = prediction * (1.0 - prediction)
-                    ablated_derivative = ablated_prediction * (1.0 - ablated_prediction)
                     for name, value in cross_domain_gi.items():
-                        gradient = value * (base_derivative - ablated_derivative)
+                        gradient = value * base_derivative
                         self.rho[symptom][name] -= learning_rate * (
                             coupling_error * gradient
                             + prior_strength * (self.rho[symptom][name] - priors.rho[symptom][name])
@@ -1541,12 +1590,11 @@ class PatientParameters:
                 ablated_burden_linear = burden_linear - _dot(self.rho_mh_burden, cross_domain_gi)
                 ablated_burden_prediction = _sigmoid(ablated_burden_linear)
                 predicted_coupling = burden_prediction - ablated_burden_prediction
-                coupling_target = labels.get("mh_coupling_target", max(labels.get("mh_delta", 0.0), 0.0))
-                coupling_error = DIRECT_COUPLING_AUX_WEIGHT * (predicted_coupling - coupling_target) * mh_label_weight
+                coupling_target = labels.get("mh_delta", labels.get("mh_coupling_target", 0.0))
+                coupling_error = direct_coupling_weight * coupling_weight * (predicted_coupling - coupling_target)
                 base_derivative = burden_prediction * (1.0 - burden_prediction)
-                ablated_derivative = ablated_burden_prediction * (1.0 - ablated_burden_prediction)
                 for name, value in cross_domain_gi.items():
-                    gradient = value * (base_derivative - ablated_derivative)
+                    gradient = value * base_derivative
                     self.rho_mh_burden[name] -= learning_rate * (
                         coupling_error * gradient
                         + prior_strength * (self.rho_mh_burden[name] - priors.rho_mh_burden[name])
@@ -2119,20 +2167,29 @@ class JointSymptomRiskModel:
         )
         return replace(self, parameters=trained_parameters)
 
-    def training_loss(self, trajectories: list[PatientTrajectory]) -> float:
+    def training_loss(
+        self,
+        trajectories: list[PatientTrajectory],
+        *,
+        direct_coupling_weight: float = DIRECT_COUPLING_AUX_WEIGHT,
+        conditional_mh_coupling_weight: float = CONDITIONAL_MH_COUPLING_AUX_WEIGHT,
+    ) -> float:
         losses: list[float] = []
         for trajectory in trajectories:
             ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
             for index, (previous, current) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
+                transition_context = ContextFeatures(values=_transition_context(previous, current))
+                history = ordered[:index]
                 risk = self.estimate_do_risk(
                     current.food,
                     previous.symptoms,
-                    ContextFeatures(values=_transition_context(previous, current)),
-                    history=ordered[:index],
+                    transition_context,
+                    history=history,
                 )
                 transition_context = _transition_context(previous, current)
                 gi_weight = _label_weight(transition_context, "gi")
                 mh_weight = _label_weight(transition_context, "mh")
+                coupling_weight = _coupling_transition_weight(previous.symptoms, current.symptoms) * gi_weight * mh_weight
                 for symptom, label in current.symptoms.gi.items():
                     losses.append(gi_weight * _log_loss(label, risk.gi.get(symptom, 0.5)))
                 for symptom, label in current.symptoms.mh.items():
@@ -2140,6 +2197,35 @@ class JointSymptomRiskModel:
                 losses.append(
                     mh_weight * _log_loss(_mh_burden(current.symptoms.mh), risk.mh_burden if risk.mh_burden is not None else 0.5)
                 )
+                if _symptom_burden(previous.symptoms.gi) <= 1e-12:
+                    continue
+                ablated_previous = SymptomState(
+                    gi={name: 0.0 for name in previous.symptoms.gi},
+                    mh=dict(previous.symptoms.mh),
+                )
+                ablated_risk = self.estimate_do_risk(
+                    current.food,
+                    ablated_previous,
+                    ContextFeatures(values=transition_context),
+                    history=_ablate_gi_history(history),
+                )
+                target_mh_delta = _mh_burden(current.symptoms.mh) - _mh_burden(previous.symptoms.mh)
+                predicted_mh_burden = risk.mh_burden if risk.mh_burden is not None else _mh_burden(risk.mh)
+                predicted_ablated_burden = (
+                    ablated_risk.mh_burden if ablated_risk.mh_burden is not None else _mh_burden(ablated_risk.mh)
+                )
+                losses.append(
+                    direct_coupling_weight
+                    * coupling_weight
+                    * (predicted_mh_burden - predicted_ablated_burden - target_mh_delta) ** 2
+                )
+                for symptom, label in current.symptoms.mh.items():
+                    target_delta = label - previous.symptoms.mh.get(symptom, 0.0)
+                    losses.append(
+                        conditional_mh_coupling_weight
+                        * coupling_weight
+                        * (risk.mh.get(symptom, 0.5) - ablated_risk.mh.get(symptom, 0.5) - target_delta) ** 2
+                    )
         return _mean(losses)
 
     def _preference_candidate_state(

@@ -2,6 +2,7 @@ import sys
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,7 +16,16 @@ from gbdt.knowledge_graph import MechanisticKnowledgeGraph
 from gbdt.evaluation import EvaluationSummary
 from gbdt.model import PatientParameters
 from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
-from gbdt.transfer import TransferArtifacts, TransferCurve, fine_tune_flaredown_suite, load_flaredown_transfer_split, main
+from gbdt.transfer import (
+    TransferArtifacts,
+    TransferCurve,
+    _coupling_scale_for_epoch,
+    _is_better_coupling_checkpoint,
+    _within_coupling_guardrails,
+    fine_tune_flaredown_suite,
+    load_flaredown_transfer_split,
+    main,
+)
 
 
 def _flaredown_trajectories() -> list[PatientTrajectory]:
@@ -176,6 +186,50 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(payload["aggregate"]["n_runs"], 2)
             self.assertEqual([run["model_seed"] for run in payload["runs"]], [0, 2])
             self.assertEqual(fine_tune.call_count, 2)
+            self.assertEqual(fine_tune.call_args.kwargs["coupling_weight_scale"], 2.0)
+            self.assertEqual(fine_tune.call_args.kwargs["coupling_warmup_epochs"], 8)
+            self.assertTrue(fine_tune.call_args.kwargs["select_best_by_coupling"])
+
+    def test_coupling_scale_ramps_to_requested_target(self) -> None:
+        self.assertEqual(_coupling_scale_for_epoch(1, final_scale=2.0, warmup_epochs=4), 1.0)
+        self.assertAlmostEqual(_coupling_scale_for_epoch(2, final_scale=2.0, warmup_epochs=4), 4.0 / 3.0)
+        self.assertEqual(_coupling_scale_for_epoch(4, final_scale=2.0, warmup_epochs=4), 2.0)
+
+    def test_coupling_guardrails_require_main_metrics_to_hold(self) -> None:
+        anchor = {"gi_auc": 0.8, "mh_auc": 0.7, "gi_brier": 0.1, "mh_brier": 0.2}
+        self.assertTrue(
+            _within_coupling_guardrails(
+                _summary("candidate"),
+                anchor,
+                gi_auc_drop_tolerance=0.01,
+                mh_auc_drop_tolerance=0.01,
+                gi_brier_increase_tolerance=0.01,
+                mh_brier_increase_tolerance=0.01,
+        )
+        )
+        worse = _summary("worse")
+        worse = replace(worse, gi_auc=0.78)
+        self.assertFalse(
+            _within_coupling_guardrails(
+                worse,
+                anchor,
+                gi_auc_drop_tolerance=0.005,
+                mh_auc_drop_tolerance=0.01,
+                gi_brier_increase_tolerance=0.01,
+                mh_brier_increase_tolerance=0.01,
+            )
+        )
+
+    def test_coupling_checkpoint_prefers_higher_spearman(self) -> None:
+        incumbent = _summary("incumbent")
+        candidate = replace(incumbent, coupling_spearman=0.42)
+        self.assertTrue(
+            _is_better_coupling_checkpoint(
+                candidate,
+                incumbent,
+                min_coupling_improvement=1e-3,
+            )
+        )
 
     def test_main_accepts_model_seeds_for_flaredown(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -204,6 +258,33 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             self.assertEqual(suite.call_args.kwargs["model_seeds"], [1, 3])
             self.assertEqual(suite.call_args.kwargs["llm_client"], "stub-llm")
+            self.assertEqual(suite.call_args.kwargs["coupling_weight_scale"], 2.0)
+            self.assertEqual(suite.call_args.kwargs["coupling_warmup_epochs"], 8)
+            self.assertTrue(suite.call_args.kwargs["select_best_by_coupling"])
+
+    def test_main_allows_no_coupling_component_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            summary = root / "summary.json"
+            summary.write_text("{}\n", encoding="utf-8")
+            with patch("gbdt.transfer.fine_tune_flaredown_model", return_value=_artifacts(root, "single")) as fine_tune:
+                exit_code = main(
+                    [
+                        "--pretrained-model",
+                        str(root / "pretrained.json"),
+                        "--target-cohort",
+                        "flaredown",
+                        "--output-dir",
+                        str(root / "single"),
+                        "--disable-cross-domain-coupling",
+                        "--disable-patient-warmup",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            config = fine_tune.call_args.kwargs["component_config"]
+            self.assertFalse(config.use_cross_domain_coupling)
+            self.assertFalse(config.use_patient_warmup)
 
 
 if __name__ == "__main__":

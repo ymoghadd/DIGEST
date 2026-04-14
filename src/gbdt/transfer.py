@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from statistics import mean
 
@@ -23,7 +23,10 @@ from .data_sources import (
 from .evaluation import EvaluationSummary, evaluate_model
 from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import (
+    CONDITIONAL_MH_COUPLING_AUX_WEIGHT,
+    DIRECT_COUPLING_AUX_WEIGHT,
     JointSymptomRiskModel,
+    ModelComponentConfig,
     PatientParameters,
     _iter_population_transition_targets,
     _prepare_population_transitions,
@@ -62,6 +65,73 @@ def _parse_seed_list(value: str) -> list[int]:
     if not seeds:
         raise ValueError("At least one seed must be provided.")
     return seeds
+
+
+def _coupling_scale_for_epoch(epoch: int, *, final_scale: float, warmup_epochs: int) -> float:
+    if final_scale <= 0.0:
+        raise ValueError("Coupling weight scale must be positive.")
+    if warmup_epochs <= 1 or final_scale == 1.0:
+        return final_scale
+    progress = min(max((epoch - 1) / float(warmup_epochs - 1), 0.0), 1.0)
+    return 1.0 + (final_scale - 1.0) * progress
+
+
+def _update_main_metric_anchor(
+    anchor: dict[str, float] | None,
+    summary: EvaluationSummary,
+) -> dict[str, float]:
+    if anchor is None:
+        return {
+            "gi_auc": summary.gi_auc,
+            "mh_auc": summary.mh_auc,
+            "gi_brier": summary.gi_brier,
+            "mh_brier": summary.mh_brier,
+        }
+    return {
+        "gi_auc": max(anchor["gi_auc"], summary.gi_auc),
+        "mh_auc": max(anchor["mh_auc"], summary.mh_auc),
+        "gi_brier": min(anchor["gi_brier"], summary.gi_brier),
+        "mh_brier": min(anchor["mh_brier"], summary.mh_brier),
+    }
+
+
+def _within_coupling_guardrails(
+    summary: EvaluationSummary,
+    anchor: dict[str, float] | None,
+    *,
+    gi_auc_drop_tolerance: float,
+    mh_auc_drop_tolerance: float,
+    gi_brier_increase_tolerance: float,
+    mh_brier_increase_tolerance: float,
+) -> bool:
+    if anchor is None:
+        return True
+    return (
+        summary.gi_auc >= anchor["gi_auc"] - gi_auc_drop_tolerance
+        and summary.mh_auc >= anchor["mh_auc"] - mh_auc_drop_tolerance
+        and summary.gi_brier <= anchor["gi_brier"] + gi_brier_increase_tolerance
+        and summary.mh_brier <= anchor["mh_brier"] + mh_brier_increase_tolerance
+    )
+
+
+def _is_better_coupling_checkpoint(
+    candidate: EvaluationSummary,
+    incumbent: EvaluationSummary | None,
+    *,
+    min_coupling_improvement: float,
+) -> bool:
+    if incumbent is None:
+        return True
+    if candidate.coupling_spearman > incumbent.coupling_spearman + min_coupling_improvement:
+        return True
+    if abs(candidate.coupling_spearman - incumbent.coupling_spearman) <= min_coupling_improvement:
+        if candidate.coupling_slope > incumbent.coupling_slope + min_coupling_improvement:
+            return True
+        if abs(candidate.coupling_slope - incumbent.coupling_slope) <= min_coupling_improvement:
+            candidate_main_score = candidate.gi_auc + candidate.mh_auc - candidate.gi_brier - candidate.mh_brier
+            incumbent_main_score = incumbent.gi_auc + incumbent.mh_auc - incumbent.gi_brier - incumbent.mh_brier
+            return candidate_main_score > incumbent_main_score
+    return False
 
 
 def _write_llm_preference_cache(
@@ -263,6 +333,14 @@ def _train_transfer_model(
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    coupling_weight_scale: float = 1.0,
+    coupling_warmup_epochs: int = 1,
+    select_best_by_coupling: bool = False,
+    coupling_metric_min_improvement: float = 1e-3,
+    gi_auc_drop_tolerance: float = 0.005,
+    mh_auc_drop_tolerance: float = 0.005,
+    gi_brier_increase_tolerance: float = 0.002,
+    mh_brier_increase_tolerance: float = 0.002,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -278,7 +356,11 @@ def _train_transfer_model(
     validation_loss: list[float] = []
     best_epoch = 1
     best_validation = float("inf")
+    best_loss_epoch = 1
+    best_loss_parameters = model.parameters.clone()
     best_parameters = model.parameters.clone()
+    best_validation_metrics: EvaluationSummary | None = None
+    main_metric_anchor: dict[str, float] | None = None
     stopped_early = False
     stop_reason: str | None = None
     lr_attempt_log: list[dict[str, float | int | bool | str]] = []
@@ -289,19 +371,19 @@ def _train_transfer_model(
     llm_train_cache_path: Path | None = None
     llm_validation_cache_path: Path | None = None
 
-    def record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float) -> None:
-        nonlocal best_epoch, best_validation, best_parameters, patience_remaining
+    prefix = _evaluation_method_prefix(summary_payload)
+
+    def record_epoch(epoch: int, current_train_loss: float, current_validation_loss: float) -> bool:
+        nonlocal best_loss_epoch, best_validation, best_loss_parameters
         epochs_axis.append(epoch)
         train_loss.append(current_train_loss)
         validation_loss.append(current_validation_loss)
         improved = current_validation_loss < (best_validation - min_improvement)
         if improved:
             best_validation = current_validation_loss
-            best_epoch = epoch
-            best_parameters = model.parameters.clone()
-            patience_remaining = early_stopping_patience
-        else:
-            patience_remaining -= 1
+            best_loss_epoch = epoch
+            best_loss_parameters = model.parameters.clone()
+        return improved
 
     for epoch in tqdm(range(1, epochs + 1), desc="transfer", unit="epoch"):
         if llm_preference_weight > 0.0 and llm_client is not None and (
@@ -332,6 +414,9 @@ def _train_transfer_model(
         candidate_lr = learning_rate
         accepted = False
         snapshot = model.parameters.clone()
+        coupling_scale = _coupling_scale_for_epoch(epoch, final_scale=coupling_weight_scale, warmup_epochs=coupling_warmup_epochs)
+        direct_coupling_weight = DIRECT_COUPLING_AUX_WEIGHT * coupling_scale
+        conditional_coupling_weight = CONDITIONAL_MH_COUPLING_AUX_WEIGHT * coupling_scale
         while candidate_lr >= learning_rate * min_learning_rate_ratio:
             model.parameters = snapshot.clone()
             model.parameters.train_epoch(
@@ -341,6 +426,8 @@ def _train_transfer_model(
                 learning_rate=candidate_lr,
                 prior_strength=prior_strength,
                 l1_cross_domain=l1_cross_domain,
+                direct_coupling_weight=direct_coupling_weight,
+                conditional_mh_coupling_weight=conditional_coupling_weight,
                 component_config=model.component_config,
             )
             if llm_preference_weight > 0.0 and train_preference_rows:
@@ -351,8 +438,16 @@ def _train_transfer_model(
                     prior_strength=prior_strength,
                     preference_weight=llm_preference_weight,
                 )
-            current_train_loss = model.training_loss(train)
-            current_validation_loss = model.training_loss(validation)
+            current_train_loss = model.training_loss(
+                train,
+                direct_coupling_weight=direct_coupling_weight,
+                conditional_mh_coupling_weight=conditional_coupling_weight,
+            )
+            current_validation_loss = model.training_loss(
+                validation,
+                direct_coupling_weight=direct_coupling_weight,
+                conditional_mh_coupling_weight=conditional_coupling_weight,
+            )
             train_preference_loss = (
                 model.preference_loss(train_preference_rows) if llm_preference_weight > 0.0 and train_preference_rows else 0.0
             )
@@ -372,19 +467,63 @@ def _train_transfer_model(
                     "validation_loss": current_validation_loss,
                     "train_preference_loss": train_preference_loss,
                     "validation_preference_loss": validation_preference_loss,
+                    "coupling_weight_scale": coupling_scale,
                     "accepted": validation_ok,
                     "best_validation_before_attempt": best_validation,
                 }
             )
             if validation_ok:
-                record_epoch(epoch, current_train_loss, current_validation_loss)
+                improved_loss = record_epoch(epoch, current_train_loss, current_validation_loss)
+                current_model = JointSymptomRiskModel(
+                    knowledge_graph=model.knowledge_graph,
+                    parameters=model.parameters.clone(),
+                    treatment_model=model.treatment_model,
+                    component_config=model.component_config,
+                )
+                current_validation_metrics = evaluate_model(validation, current_model, method_name=f"{prefix}_validation")
+                if select_best_by_coupling:
+                    main_metric_anchor = _update_main_metric_anchor(main_metric_anchor, current_validation_metrics)
+                    if _within_coupling_guardrails(
+                        current_validation_metrics,
+                        main_metric_anchor,
+                        gi_auc_drop_tolerance=gi_auc_drop_tolerance,
+                        mh_auc_drop_tolerance=mh_auc_drop_tolerance,
+                        gi_brier_increase_tolerance=gi_brier_increase_tolerance,
+                        mh_brier_increase_tolerance=mh_brier_increase_tolerance,
+                    ) and _is_better_coupling_checkpoint(
+                        current_validation_metrics,
+                        best_validation_metrics,
+                        min_coupling_improvement=coupling_metric_min_improvement,
+                    ):
+                        best_epoch = epoch
+                        best_parameters = model.parameters.clone()
+                        best_validation_metrics = current_validation_metrics
+                        patience_remaining = early_stopping_patience
+                    else:
+                        patience_remaining -= 1
+                else:
+                    if improved_loss:
+                        best_epoch = epoch
+                        best_parameters = model.parameters.clone()
+                        best_validation_metrics = current_validation_metrics
+                        patience_remaining = early_stopping_patience
+                    else:
+                        patience_remaining -= 1
                 accepted = True
                 break
             candidate_lr *= lr_decay
         if not accepted:
-            model.parameters = best_parameters.clone()
-            rejected_train_loss = model.training_loss(train)
-            rejected_validation_loss = model.training_loss(validation)
+            model.parameters = best_loss_parameters.clone()
+            rejected_train_loss = model.training_loss(
+                train,
+                direct_coupling_weight=direct_coupling_weight,
+                conditional_mh_coupling_weight=conditional_coupling_weight,
+            )
+            rejected_validation_loss = model.training_loss(
+                validation,
+                direct_coupling_weight=direct_coupling_weight,
+                conditional_mh_coupling_weight=conditional_coupling_weight,
+            )
             epochs_axis.append(epoch)
             train_loss.append(rejected_train_loss)
             validation_loss.append(rejected_validation_loss)
@@ -396,7 +535,11 @@ def _train_transfer_model(
             continue
         if patience_remaining <= 0:
             stopped_early = True
-            stop_reason = f"early_stopping_patience_epoch_{epoch}"
+            stop_reason = (
+                f"coupling_checkpoint_patience_epoch_{epoch}"
+                if select_best_by_coupling
+                else f"early_stopping_patience_epoch_{epoch}"
+            )
             break
 
     best_model = JointSymptomRiskModel(
@@ -414,7 +557,6 @@ def _train_transfer_model(
         lr_attempt_log=lr_attempt_log,
         stop_reason=stop_reason,
     )
-    prefix = _evaluation_method_prefix(summary_payload)
     evaluation = {
         "train": evaluate_model(train, best_model, method_name=f"{prefix}_train"),
         "validation": evaluate_model(validation, best_model, method_name=f"{prefix}_validation"),
@@ -454,6 +596,20 @@ def _train_transfer_model(
             "train_cache_path": str(llm_train_cache_path) if llm_train_cache_path is not None else None,
             "validation_cache_path": str(llm_validation_cache_path) if llm_validation_cache_path is not None else None,
         },
+        "checkpoint_selection": {
+            "strategy": "validation_coupling_under_main_metric_guardrails" if select_best_by_coupling else "validation_loss",
+            "best_validation_loss_epoch": best_loss_epoch,
+            "best_validation_loss": best_validation,
+            "coupling_weight_scale": coupling_weight_scale,
+            "coupling_warmup_epochs": coupling_warmup_epochs,
+            "direct_coupling_weight_final": DIRECT_COUPLING_AUX_WEIGHT * coupling_weight_scale,
+            "conditional_mh_coupling_weight_final": CONDITIONAL_MH_COUPLING_AUX_WEIGHT * coupling_weight_scale,
+            "coupling_metric_min_improvement": coupling_metric_min_improvement,
+            "gi_auc_drop_tolerance": gi_auc_drop_tolerance,
+            "mh_auc_drop_tolerance": mh_auc_drop_tolerance,
+            "gi_brier_increase_tolerance": gi_brier_increase_tolerance,
+            "mh_brier_increase_tolerance": mh_brier_increase_tolerance,
+        },
         "recommendation_report": str(recommendation_report),
         "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
     }
@@ -489,6 +645,15 @@ def fine_tune_transfer_model(
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    coupling_weight_scale: float = 1.0,
+    coupling_warmup_epochs: int = 1,
+    select_best_by_coupling: bool = False,
+    coupling_metric_min_improvement: float = 1e-3,
+    gi_auc_drop_tolerance: float = 0.005,
+    mh_auc_drop_tolerance: float = 0.005,
+    gi_brier_increase_tolerance: float = 0.002,
+    mh_brier_increase_tolerance: float = 0.002,
+    component_config: ModelComponentConfig | None = None,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -515,7 +680,7 @@ def fine_tune_transfer_model(
         knowledge_graph=pretrained.knowledge_graph,
         parameters=parameters,
         treatment_model=pretrained.treatment_model,
-        component_config=pretrained.component_config,
+        component_config=component_config or pretrained.component_config,
     )
     summary_payload = {
         "pretrained_model_path": str(pretrained_model_path),
@@ -542,6 +707,14 @@ def fine_tune_transfer_model(
         min_learning_rate_ratio=min_learning_rate_ratio,
         early_stopping_patience=early_stopping_patience,
         min_improvement=min_improvement,
+        coupling_weight_scale=coupling_weight_scale,
+        coupling_warmup_epochs=coupling_warmup_epochs,
+        select_best_by_coupling=select_best_by_coupling,
+        coupling_metric_min_improvement=coupling_metric_min_improvement,
+        gi_auc_drop_tolerance=gi_auc_drop_tolerance,
+        mh_auc_drop_tolerance=mh_auc_drop_tolerance,
+        gi_brier_increase_tolerance=gi_brier_increase_tolerance,
+        mh_brier_increase_tolerance=mh_brier_increase_tolerance,
         llm_preference_weight=llm_preference_weight,
         llm_top_k=llm_top_k,
         llm_preference_refresh_epochs=llm_preference_refresh_epochs,
@@ -571,6 +744,15 @@ def fine_tune_flaredown_model(
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    coupling_weight_scale: float = 2.0,
+    coupling_warmup_epochs: int = 8,
+    select_best_by_coupling: bool = True,
+    coupling_metric_min_improvement: float = 1e-3,
+    gi_auc_drop_tolerance: float = 0.005,
+    mh_auc_drop_tolerance: float = 0.005,
+    gi_brier_increase_tolerance: float = 0.002,
+    mh_brier_increase_tolerance: float = 0.002,
+    component_config: ModelComponentConfig | None = None,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -596,7 +778,7 @@ def fine_tune_flaredown_model(
         knowledge_graph=pretrained.knowledge_graph,
         parameters=parameters,
         treatment_model=pretrained.treatment_model,
-        component_config=pretrained.component_config,
+        component_config=component_config or pretrained.component_config,
     )
     summary_payload = {
         "pretrained_model_path": str(pretrained_model_path),
@@ -627,6 +809,14 @@ def fine_tune_flaredown_model(
         min_learning_rate_ratio=min_learning_rate_ratio,
         early_stopping_patience=early_stopping_patience,
         min_improvement=min_improvement,
+        coupling_weight_scale=coupling_weight_scale,
+        coupling_warmup_epochs=coupling_warmup_epochs,
+        select_best_by_coupling=select_best_by_coupling,
+        coupling_metric_min_improvement=coupling_metric_min_improvement,
+        gi_auc_drop_tolerance=gi_auc_drop_tolerance,
+        mh_auc_drop_tolerance=mh_auc_drop_tolerance,
+        gi_brier_increase_tolerance=gi_brier_increase_tolerance,
+        mh_brier_increase_tolerance=mh_brier_increase_tolerance,
         llm_preference_weight=llm_preference_weight,
         llm_top_k=llm_top_k,
         llm_preference_refresh_epochs=llm_preference_refresh_epochs,
@@ -656,6 +846,15 @@ def fine_tune_flaredown_suite(
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    coupling_weight_scale: float = 2.0,
+    coupling_warmup_epochs: int = 8,
+    select_best_by_coupling: bool = True,
+    coupling_metric_min_improvement: float = 1e-3,
+    gi_auc_drop_tolerance: float = 0.005,
+    mh_auc_drop_tolerance: float = 0.005,
+    gi_brier_increase_tolerance: float = 0.002,
+    mh_brier_increase_tolerance: float = 0.002,
+    component_config: ModelComponentConfig | None = None,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -686,6 +885,15 @@ def fine_tune_flaredown_suite(
             min_learning_rate_ratio=min_learning_rate_ratio,
             early_stopping_patience=early_stopping_patience,
             min_improvement=min_improvement,
+            coupling_weight_scale=coupling_weight_scale,
+            coupling_warmup_epochs=coupling_warmup_epochs,
+            select_best_by_coupling=select_best_by_coupling,
+            coupling_metric_min_improvement=coupling_metric_min_improvement,
+            gi_auc_drop_tolerance=gi_auc_drop_tolerance,
+            mh_auc_drop_tolerance=mh_auc_drop_tolerance,
+            gi_brier_increase_tolerance=gi_brier_increase_tolerance,
+            mh_brier_increase_tolerance=mh_brier_increase_tolerance,
+            component_config=component_config,
             llm_preference_weight=llm_preference_weight,
             llm_top_k=llm_top_k,
             llm_preference_refresh_epochs=llm_preference_refresh_epochs,
@@ -819,6 +1027,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--learning-rate", type=float, default=0.001, help="Fine-tuning learning rate.")
     parser.add_argument("--prior-strength", type=float, default=0.02, help="L2-style pull toward pretrained parameters.")
     parser.add_argument("--l1-cross-domain", type=float, default=0.0005, help="Cross-domain shrinkage strength during fine-tuning.")
+    parser.add_argument("--coupling-weight-scale", type=float, default=None, help="Final multiplier applied to the coupling auxiliary losses during fine-tuning.")
+    parser.add_argument("--coupling-warmup-epochs", type=int, default=None, help="Number of epochs used to linearly ramp coupling loss from its base weight to --coupling-weight-scale.")
+    parser.add_argument("--select-best-by-coupling", action="store_true", help="Select the best checkpoint by validation coupling, subject to main-metric guardrails.")
+    parser.add_argument("--coupling-metric-min-improvement", type=float, default=1e-3, help="Minimum validation coupling improvement required to replace the best checkpoint.")
+    parser.add_argument("--gi-auc-drop-tolerance", type=float, default=0.005, help="Maximum allowed validation GI AUC drop when selecting by coupling.")
+    parser.add_argument("--mh-auc-drop-tolerance", type=float, default=0.005, help="Maximum allowed validation MH AUC drop when selecting by coupling.")
+    parser.add_argument("--gi-brier-increase-tolerance", type=float, default=0.002, help="Maximum allowed validation GI Brier increase when selecting by coupling.")
+    parser.add_argument("--mh-brier-increase-tolerance", type=float, default=0.002, help="Maximum allowed validation MH Brier increase when selecting by coupling.")
+    parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Disable GI<->MH cross-domain coupling during fine-tuning and evaluation for a no-coupling baseline.")
+    parser.add_argument("--disable-patient-warmup", action="store_true", help="Disable symptom-history warmup transitions during fine-tuning and evaluation.")
     parser.add_argument("--use-llm", action="store_true", help="Use the frozen local LLM for recommendation report generation.")
     parser.add_argument("--use-llm-judge", action="store_true", help="Use a second local LLM pass to judge each exported recommendation.")
     parser.add_argument("--llm-judge-model", default=None, help="Optional model name for the LLM judge. Defaults to the same local model used for --use-llm.")
@@ -844,6 +1062,28 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     model_seeds = _parse_seed_list(args.model_seeds) if args.model_seeds else None
+    coupling_weight_scale = args.coupling_weight_scale
+    coupling_warmup_epochs = args.coupling_warmup_epochs
+    select_best_by_coupling = args.select_best_by_coupling
+    component_config_override: ModelComponentConfig | None = None
+    if args.disable_cross_domain_coupling or args.disable_patient_warmup:
+        component_config_override = replace(
+            ModelComponentConfig(),
+            use_cross_domain_coupling=not args.disable_cross_domain_coupling,
+            use_patient_warmup=not args.disable_patient_warmup,
+        )
+    if args.target_cohort == "flaredown":
+        if coupling_weight_scale is None:
+            coupling_weight_scale = 2.0
+        if coupling_warmup_epochs is None:
+            coupling_warmup_epochs = 8
+        if not args.select_best_by_coupling:
+            select_best_by_coupling = True
+    else:
+        if coupling_weight_scale is None:
+            coupling_weight_scale = 1.0
+        if coupling_warmup_epochs is None:
+            coupling_warmup_epochs = 1
 
     if model_seeds is not None:
         if args.target_cohort != "flaredown":
@@ -861,6 +1101,15 @@ def main(argv: list[str] | None = None) -> int:
             learning_rate=args.learning_rate,
             prior_strength=args.prior_strength,
             l1_cross_domain=args.l1_cross_domain,
+            coupling_weight_scale=coupling_weight_scale,
+            coupling_warmup_epochs=coupling_warmup_epochs,
+            select_best_by_coupling=select_best_by_coupling,
+            coupling_metric_min_improvement=args.coupling_metric_min_improvement,
+            gi_auc_drop_tolerance=args.gi_auc_drop_tolerance,
+            mh_auc_drop_tolerance=args.mh_auc_drop_tolerance,
+            gi_brier_increase_tolerance=args.gi_brier_increase_tolerance,
+            mh_brier_increase_tolerance=args.mh_brier_increase_tolerance,
+            component_config=component_config_override,
             llm_client=llm_client,
             judge_client=judge_client,
             llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
@@ -885,6 +1134,15 @@ def main(argv: list[str] | None = None) -> int:
             learning_rate=args.learning_rate,
             prior_strength=args.prior_strength,
             l1_cross_domain=args.l1_cross_domain,
+            coupling_weight_scale=coupling_weight_scale,
+            coupling_warmup_epochs=coupling_warmup_epochs,
+            select_best_by_coupling=select_best_by_coupling,
+            coupling_metric_min_improvement=args.coupling_metric_min_improvement,
+            gi_auc_drop_tolerance=args.gi_auc_drop_tolerance,
+            mh_auc_drop_tolerance=args.mh_auc_drop_tolerance,
+            gi_brier_increase_tolerance=args.gi_brier_increase_tolerance,
+            mh_brier_increase_tolerance=args.mh_brier_increase_tolerance,
+            component_config=component_config_override,
             llm_client=llm_client,
             judge_client=judge_client,
             llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
@@ -907,6 +1165,15 @@ def main(argv: list[str] | None = None) -> int:
             learning_rate=args.learning_rate,
             prior_strength=args.prior_strength,
             l1_cross_domain=args.l1_cross_domain,
+            coupling_weight_scale=coupling_weight_scale,
+            coupling_warmup_epochs=coupling_warmup_epochs,
+            select_best_by_coupling=select_best_by_coupling,
+            coupling_metric_min_improvement=args.coupling_metric_min_improvement,
+            gi_auc_drop_tolerance=args.gi_auc_drop_tolerance,
+            mh_auc_drop_tolerance=args.mh_auc_drop_tolerance,
+            gi_brier_increase_tolerance=args.gi_brier_increase_tolerance,
+            mh_brier_increase_tolerance=args.mh_brier_increase_tolerance,
+            component_config=component_config_override,
             llm_client=llm_client,
             judge_client=judge_client,
             llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,

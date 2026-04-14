@@ -17,6 +17,7 @@ from gbdt.model import (
     JointSymptomRiskModel,
     MH_TO_GI_COUPLING_FLOOR,
     PatientParameters,
+    _coupling_transition_weight,
     _compute_positive_class_weights,
     _history_feature_values,
     _lagged_cross_domain_features,
@@ -79,13 +80,23 @@ class ModelExtensionTest(unittest.TestCase):
         self.assertNotIn("delta_ctx::stress", features)
         self.assertEqual(features["time_gap_days"], 2.0)
 
-    def test_mh_coupling_target_only_counts_worsening(self) -> None:
+    def test_mh_coupling_target_preserves_signed_mh_delta(self) -> None:
         previous = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.7})
         worsening = SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.9})
         improving = SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.2})
 
         self.assertGreater(_mh_coupling_target(previous, worsening), 0.0)
-        self.assertEqual(_mh_coupling_target(previous, improving), 0.0)
+        self.assertLess(_mh_coupling_target(previous, improving), 0.0)
+
+    def test_coupling_transition_weight_upweights_gi_changes(self) -> None:
+        flat_previous = SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})
+        flat_current = SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})
+        changing_current = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0})
+
+        self.assertLess(
+            _coupling_transition_weight(flat_previous, flat_current),
+            _coupling_transition_weight(flat_previous, changing_current),
+        )
 
     def test_lagged_cross_domain_features_capture_gi_t_to_mh_t_plus_1_signal(self) -> None:
         history = [
@@ -107,7 +118,9 @@ class ModelExtensionTest(unittest.TestCase):
 
         self.assertEqual(features["lag_gi::bloating"], 0.9)
         self.assertGreater(features["lag_gi_burden_delta"], 0.0)
+        self.assertIn("lag_gi_burden_mean_3", features)
         self.assertIn("lag_gi_burden_delta_3", features)
+        self.assertIn("lag_gi_flare_indicator", features)
 
     def _build_model(self) -> JointSymptomRiskModel:
         kg = MechanisticKnowledgeGraph(
@@ -285,6 +298,38 @@ class ModelExtensionTest(unittest.TestCase):
 
         self.assertLess(low_gi.mh["anxiety"], high_gi.mh["anxiety"])
 
+    def test_training_loss_penalizes_missing_gi_to_mh_coupling(self) -> None:
+        food = FoodItem("meal", "neutral", {})
+        trajectories = [
+            PatientTrajectory(
+                patient_id="p1",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=food,
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        context=ContextFeatures(),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=food,
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
+                        context=ContextFeatures(),
+                    ),
+                ],
+            )
+        ]
+
+        weak = self._build_model()
+        weak.parameters.rho["anxiety"]["bloating"] = 0.0
+        weak.parameters.rho_mh_burden["bloating"] = 0.0
+
+        strong = self._build_model()
+        strong.parameters.rho["anxiety"]["bloating"] = 1.5
+        strong.parameters.rho_mh_burden["bloating"] = 1.5
+
+        self.assertLess(strong.training_loss(trajectories), weak.training_loss(trajectories))
+
     def test_clip_cross_domain_coupling_preserves_nonnegative_gi_to_mh_effects(self) -> None:
         params = PatientParameters(
             gi_symptoms=["bloating"],
@@ -357,7 +402,7 @@ class ModelExtensionTest(unittest.TestCase):
                 {"anxiety": 1.0},
                 {},
                 [],
-                {"mh::anxiety": 1.0, "mh_burden": 1.0, "mh_delta": 0.0, "mh_coupling_target": 0.0},
+                {"mh::anxiety": 1.0, "mh_burden": 1.0, "mh_delta": -1.0, "mh_coupling_target": -1.0},
             )
         ]
 
@@ -551,6 +596,9 @@ class ModelExtensionTest(unittest.TestCase):
         self.assertEqual(transitions[0][3]["stress"], 0.2)
         self.assertEqual(transitions[0][3]["prev_ctx::stress"], 0.2)
         self.assertNotIn("delta_ctx::stress", transitions[0][3])
+        self.assertIn("gi_delta", transitions[0][5])
+        self.assertIn("mh_delta::anxiety", transitions[0][5])
+        self.assertIn("coupling_transition_weight", transitions[0][5])
 
     def test_model_save_and_load_round_trip(self) -> None:
         model = self._build_model()
