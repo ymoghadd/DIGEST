@@ -126,6 +126,41 @@ class AnalysisTest(unittest.TestCase):
         self.assertTrue(ids_a.isdisjoint({trajectory.patient_id for trajectory in split_a.validation}))
         self.assertTrue(ids_a.isdisjoint({trajectory.patient_id for trajectory in split_a.test}))
 
+    def test_split_by_patient_stratifies_temporal_label_variety(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id=f"ai4fooddb-temporal::{index}",
+                observations=[
+                    PatientObservation(
+                        time_index=1,
+                        food=FoodItem(f"f{index}a", "meal1", {}),
+                        symptoms=SymptomState(
+                            gi={"bloating": 1.0 if index < 10 else 0.0},
+                            mh={"stress_level": 1.0 if index < 10 else 0.0},
+                        ),
+                        context=ContextFeatures(values={"stress": 1.0 if index < 10 else 0.0}),
+                    ),
+                    PatientObservation(
+                        time_index=2,
+                        food=FoodItem(f"f{index}b", "meal2", {}),
+                        symptoms=SymptomState(
+                            gi={"bloating": 1.0 if index < 10 else 0.0},
+                            mh={"stress_level": 1.0 if index < 10 else 0.0},
+                        ),
+                        context=ContextFeatures(values={"stress": 1.0 if index < 10 else 0.0}),
+                    ),
+                ],
+            )
+            for index in range(20)
+        ]
+
+        split = split_by_patient(trajectories, seed=0)
+
+        for partition in (split.train, split.validation, split.test):
+            labels = [trajectory.observations[1].symptoms.mh["stress_level"] for trajectory in partition]
+            self.assertIn(1.0, labels)
+            self.assertIn(0.0, labels)
+
     def test_train_with_curves_and_artifacts(self) -> None:
         trajectories = _trajectories()
         split = split_by_patient(trajectories)

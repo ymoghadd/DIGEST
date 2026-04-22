@@ -43,6 +43,10 @@ def _summary(method: str) -> EvaluationSummary:
         coupling_spearman=0.4,
         coupling_transition_count=12,
         coupling_usable_transition_count=12,
+        reverse_coupling_slope=0.3,
+        reverse_coupling_spearman=0.2,
+        reverse_coupling_transition_count=10,
+        reverse_coupling_usable_transition_count=9,
         symptom_reduction_rate=0.1,
     )
 
@@ -255,8 +259,12 @@ class TransferEvalTest(unittest.TestCase):
                     json.dumps(
                         {
                             "proposed_test": proposed,
-                            "comparisons": {"no_warmup_or_engineered_coupling": baseline},
+                            "comparisons": {
+                                "no_warmup_or_engineered_coupling": baseline,
+                                "no_cohort_offsets": baseline,
+                            },
                             **_coupling_delta_report(proposed, baseline),
+                            "delta_vs_no_cohort_offsets": _coupling_delta_report(proposed, baseline)["delta_vs_no_coupling"],
                         }
                     )
                     + "\n",
@@ -265,12 +273,56 @@ class TransferEvalTest(unittest.TestCase):
                 return out
 
             with patch("gbdt.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
-                output = compare_flaredown_suite(suite_dir=suite_dir)
+                output = compare_flaredown_suite(suite_dir=suite_dir, adapt_patients=False)
 
             result = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(result["aggregate"]["n_runs"], 2)
             self.assertGreater(result["aggregate"]["mean_delta_coupling_spearman"], 0.0)
+            self.assertGreater(result["aggregate"]["mean_delta_vs_no_cohort_offsets_coupling_spearman"], 0.0)
             self.assertEqual(result["aggregate"]["n_overall_pass"], 2)
+
+    def test_compare_flaredown_suite_forwards_adapt_patients(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            suite_dir = root / "suite"
+            suite_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "runs": [
+                    {
+                        "model_seed": 0,
+                        "best_model_path": str(suite_dir / "model_seed_0" / "best_model.json"),
+                        "summary_path": str(suite_dir / "model_seed_0" / "summary.json"),
+                    }
+                ]
+            }
+            (suite_dir / "multi_seed_summary.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+            def fake_compare_flaredown_model(**kwargs):
+                out = Path(kwargs["output_path"])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(
+                    json.dumps(
+                        {
+                            "proposed_test": asdict(_summary("proposed")),
+                            "comparisons": {
+                                "no_warmup_or_engineered_coupling": asdict(_summary("baseline")),
+                                "no_cohort_offsets": asdict(_summary("baseline")),
+                            },
+                            **_coupling_delta_report(asdict(_summary("proposed")), asdict(_summary("baseline"))),
+                            "delta_vs_no_cohort_offsets": _coupling_delta_report(
+                                asdict(_summary("proposed")),
+                                asdict(_summary("baseline")),
+                            )["delta_vs_no_coupling"],
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                self.assertFalse(kwargs["adapt_patients"])
+                return out
+
+            with patch("gbdt.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
+                compare_flaredown_suite(suite_dir=suite_dir, adapt_patients=False)
 
     def test_main_compare_flaredown_accepts_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -292,6 +344,45 @@ class TransferEvalTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(compare.call_args.kwargs["summary_path"], str(root / "summary.json"))
+
+    def test_main_compare_flaredown_accepts_no_adapt_patients(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output = root / "compare.json"
+
+            with patch("gbdt.transfer_eval.compare_flaredown_model", return_value=output) as compare:
+                exit_code = main(
+                    [
+                        "compare-flaredown",
+                        "--model",
+                        str(root / "best_model.json"),
+                        "--summary",
+                        str(root / "summary.json"),
+                        "--output",
+                        str(output),
+                        "--no-adapt-patients",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertFalse(compare.call_args.kwargs["adapt_patients"])
+
+    def test_main_compare_flaredown_suite_accepts_no_adapt_patients(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output = root / "compare_suite_summary.json"
+            with patch("gbdt.transfer_eval.compare_flaredown_suite", return_value=output) as compare:
+                exit_code = main(
+                    [
+                        "compare-flaredown-suite",
+                        "--suite-dir",
+                        str(root / "suite"),
+                        "--no-adapt-patients",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertFalse(compare.call_args.kwargs["adapt_patients"])
 
     def test_compare_flaredown_trained_models_rejects_mismatched_splits(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

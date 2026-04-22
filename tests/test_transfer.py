@@ -14,12 +14,13 @@ if str(SRC) not in sys.path:
 
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
 from gbdt.evaluation import EvaluationSummary
-from gbdt.model import PatientParameters
+from gbdt.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
 from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 from gbdt.transfer import (
     TransferArtifacts,
     TransferCurve,
     _coupling_scale_for_epoch,
+    _cross_domain_coupling_diagnostics,
     _is_better_coupling_checkpoint,
     _within_coupling_guardrails,
     fine_tune_flaredown_suite,
@@ -72,6 +73,10 @@ def _summary(method: str) -> EvaluationSummary:
         coupling_spearman=0.4,
         coupling_transition_count=12,
         coupling_usable_transition_count=12,
+        reverse_coupling_slope=0.3,
+        reverse_coupling_spearman=0.2,
+        reverse_coupling_transition_count=10,
+        reverse_coupling_usable_transition_count=9,
         symptom_reduction_rate=0.1,
     )
 
@@ -114,6 +119,28 @@ def _artifacts(root: Path, label: str) -> TransferArtifacts:
 
 
 class TransferTest(unittest.TestCase):
+    def test_cross_domain_coupling_diagnostics_separate_raw_and_effective_weights(self) -> None:
+        model = JointSymptomRiskModel(
+            knowledge_graph=MechanisticKnowledgeGraph(),
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                rho={"anxiety": {"gi_burden": 0.25}},
+                rho_mh_burden={"gi_burden": 0.5},
+                psi={"bloating": {"mh_burden": 0.75}},
+            ),
+            component_config=ModelComponentConfig(use_cross_domain_coupling=False, cross_domain_direction="none"),
+        )
+
+        diagnostics = _cross_domain_coupling_diagnostics(model)
+
+        self.assertFalse(diagnostics["enabled"]["gi_to_mh"])
+        self.assertFalse(diagnostics["enabled"]["mh_to_gi"])
+        self.assertEqual(diagnostics["raw_parameter_blocks"]["rho_gi_to_mh"]["active_count"], 1)
+        self.assertEqual(diagnostics["raw_parameter_blocks"]["psi_mh_to_gi"]["active_count"], 1)
+        self.assertEqual(diagnostics["effective_parameter_blocks"]["rho_gi_to_mh"]["active_count"], 0)
+        self.assertEqual(diagnostics["effective_parameter_blocks"]["psi_mh_to_gi"]["active_count"], 0)
+
     def test_ensure_support_adds_new_flaredown_symptoms_to_pretrained_parameters(self) -> None:
         knowledge_graph = MechanisticKnowledgeGraph(compound_to_family={"caffeine": {"stimulant": 1.0}})
         pretrained_like = PatientParameters(
@@ -284,6 +311,7 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             config = fine_tune.call_args.kwargs["component_config"]
             self.assertFalse(config.use_cross_domain_coupling)
+            self.assertEqual(config.cross_domain_direction, "none")
             self.assertFalse(config.use_patient_warmup)
 
 

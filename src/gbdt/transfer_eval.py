@@ -250,6 +250,7 @@ def compare_transfer_models(
     scratch_model_path: str | Path | None = None,
     include_ablations: bool = True,
     include_baselines: bool = True,
+    adapt_patients: bool = True,
 ) -> Path:
     train, validation, test, manifest, _trajectories = load_ibs_transfer_split(split_manifest_path, ibs_root=ibs_root)
     proposed_model = JointSymptomRiskModel.load(model_path)
@@ -269,7 +270,7 @@ def compare_transfer_models(
             "test_patients": len(manifest.get("test_patients", [])),
         },
         "diagnostics": _transition_applicability_diagnostics(test, proposed_model),
-        "proposed_test": asdict(compare_models(test, {"proposed": proposed_model})["proposed"]),
+        "proposed_test": asdict(compare_models(test, {"proposed": proposed_model}, adapt_patients=adapt_patients)["proposed"]),
     }
 
     comparisons: dict[str, object] = {}
@@ -277,10 +278,12 @@ def compare_transfer_models(
 
     if scratch_model_path is not None:
         scratch_model = JointSymptomRiskModel.load(scratch_model_path)
-        scratch_summary = compare_models(test, {"scratch": scratch_model})["scratch"]
+        scratch_summary = compare_models(test, {"scratch": scratch_model}, adapt_patients=adapt_patients)["scratch"]
         comparisons["scratch"] = asdict(scratch_summary)
         significance["scratch_vs_proposed"] = {
-            metric: asdict(benchmark_significance(test, proposed_model, scratch_model, metric=metric))
+            metric: asdict(
+                benchmark_significance(test, proposed_model, scratch_model, metric=metric, adapt_patients=adapt_patients)
+            )
             for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
         }
 
@@ -291,14 +294,25 @@ def compare_transfer_models(
             "no_pathway_features": ablate_joint_model(proposed_model, no_pathway_features=True),
             "no_symptom_history": ablate_joint_model(proposed_model, no_symptom_history=True),
             "no_context_variables": ablate_joint_model(proposed_model, no_context_variables=True),
+            "no_cohort_offsets": ablate_joint_model(proposed_model, no_cohort_offsets=True),
             "no_temporal_proxy": ablate_joint_model(proposed_model, no_temporal_proxy=True),
             "no_warmup_or_engineered_coupling": ablate_joint_model(proposed_model, no_warmup_or_engineered_coupling=True),
+            "gi_only": ablate_joint_model(proposed_model, gi_only=True),
+            "mh_only": ablate_joint_model(proposed_model, mh_only=True),
         }
-        ablations = compare_models(test, ablation_models)
+        ablations = compare_models(test, ablation_models, adapt_patients=adapt_patients)
         comparisons["ablations"] = {name: asdict(summary) for name, summary in ablations.items()}
         significance["ablations_vs_proposed"] = {
             name: {
-                metric: asdict(benchmark_significance(test, proposed_model, ablated_model, metric=metric))
+                metric: asdict(
+                    benchmark_significance(
+                        test,
+                        proposed_model,
+                        ablated_model,
+                        metric=metric,
+                        adapt_patients=adapt_patients,
+                    )
+                )
                 for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
             }
             for name, ablated_model in ablation_models.items()
@@ -306,11 +320,19 @@ def compare_transfer_models(
 
     if include_baselines:
         baselines = make_proposal_baselines(train, proposed_model.knowledge_graph)
-        baseline_summaries = compare_models(test, baselines)
+        baseline_summaries = compare_models(test, baselines, adapt_patients=adapt_patients)
         comparisons["baselines"] = {name: asdict(summary) for name, summary in baseline_summaries.items()}
         significance["baselines_vs_proposed"] = {
             name: {
-                metric: asdict(benchmark_significance(test, proposed_model, baseline_model, metric=metric))
+                metric: asdict(
+                    benchmark_significance(
+                        test,
+                        proposed_model,
+                        baseline_model,
+                        metric=metric,
+                        adapt_patients=adapt_patients,
+                    )
+                )
                 for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
             }
             for name, baseline_model in baselines.items()
@@ -331,6 +353,7 @@ def compare_flaredown_model(
     flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
     split_manifest_path: str | Path | None = None,
     summary_path: str | Path | None = None,
+    adapt_patients: bool = True,
 ) -> Path:
     if split_manifest_path is not None:
         manifest = json.loads(Path(split_manifest_path).read_text(encoding="utf-8"))
@@ -352,10 +375,31 @@ def compare_flaredown_model(
     if not train or not validation or not test:
         raise ValueError("FlareDown manifest did not resolve to non-empty train/validation/test sets.")
 
+    print(
+        "Evaluating FlareDown model "
+        f"{Path(model_path).name} on {len(test)} held-out patients "
+        f"(patient adaptation: {'on' if adapt_patients else 'off'})"
+    )
     proposed_model = JointSymptomRiskModel.load(model_path)
-    proposed_summary = asdict(compare_models(test, {"proposed": proposed_model})["proposed"])
-    no_coupling_model = ablate_joint_model(proposed_model, no_warmup_or_engineered_coupling=True)
-    no_coupling_summary = asdict(compare_models(test, {"no_warmup_or_engineered_coupling": no_coupling_model})["no_warmup_or_engineered_coupling"])
+    proposed_summary = asdict(compare_models(test, {"proposed": proposed_model}, adapt_patients=adapt_patients)["proposed"])
+    ablation_models = {
+        "no_gba_coupling": ablate_joint_model(proposed_model, no_gba_coupling=True),
+        "no_temporal_dependencies": ablate_joint_model(proposed_model, no_temporal_dependencies=True),
+        "no_pathway_features": ablate_joint_model(proposed_model, no_pathway_features=True),
+        "no_symptom_history": ablate_joint_model(proposed_model, no_symptom_history=True),
+        "no_context_variables": ablate_joint_model(proposed_model, no_context_variables=True),
+        "no_cohort_offsets": ablate_joint_model(proposed_model, no_cohort_offsets=True),
+        "no_temporal_proxy": ablate_joint_model(proposed_model, no_temporal_proxy=True),
+        "no_warmup_or_engineered_coupling": ablate_joint_model(proposed_model, no_warmup_or_engineered_coupling=True),
+        "gi_only": ablate_joint_model(proposed_model, gi_only=True),
+        "mh_only": ablate_joint_model(proposed_model, mh_only=True),
+    }
+    ablation_summaries = {
+        name: asdict(summary)
+        for name, summary in compare_models(test, ablation_models, adapt_patients=adapt_patients).items()
+    }
+    no_coupling_summary = ablation_summaries["no_warmup_or_engineered_coupling"]
+    no_cohort_offsets_summary = ablation_summaries["no_cohort_offsets"]
 
     payload: dict[str, object] = {
         "model_path": str(model_path),
@@ -377,15 +421,46 @@ def compare_flaredown_model(
         "proposed_test": proposed_summary,
         "comparisons": {
             "no_warmup_or_engineered_coupling": no_coupling_summary,
+            "no_cohort_offsets": no_cohort_offsets_summary,
+            "ablations": ablation_summaries,
         },
         "significance": {
-            "no_coupling_vs_proposed": {
-                metric: asdict(benchmark_significance(test, proposed_model, no_coupling_model, metric=metric))
-                for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
-            }
+            "ablations_vs_proposed": {
+                name: {
+                    metric: asdict(
+                        benchmark_significance(
+                            test,
+                            proposed_model,
+                            ablated_model,
+                            metric=metric,
+                            adapt_patients=adapt_patients,
+                        )
+                    )
+                    for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+                }
+                for name, ablated_model in ablation_models.items()
+            },
         },
     }
+    payload["significance"]["no_coupling_vs_proposed"] = payload["significance"]["ablations_vs_proposed"][
+        "no_warmup_or_engineered_coupling"
+    ]
+    payload["significance"]["no_cohort_offsets_vs_proposed"] = payload["significance"]["ablations_vs_proposed"][
+        "no_cohort_offsets"
+    ]
     payload.update(_coupling_delta_report(proposed_summary, no_coupling_summary))
+    payload["delta_vs_no_cohort_offsets"] = {
+        "coupling_spearman": float(proposed_summary.get("coupling_spearman", 0.0))
+        - float(no_cohort_offsets_summary.get("coupling_spearman", 0.0)),
+        "coupling_slope": float(proposed_summary.get("coupling_slope", 0.0))
+        - float(no_cohort_offsets_summary.get("coupling_slope", 0.0)),
+        "gi_auc": float(proposed_summary.get("gi_auc", 0.0)) - float(no_cohort_offsets_summary.get("gi_auc", 0.0)),
+        "mh_auc": float(proposed_summary.get("mh_auc", 0.0)) - float(no_cohort_offsets_summary.get("mh_auc", 0.0)),
+        "gi_brier": float(proposed_summary.get("gi_brier", 0.0))
+        - float(no_cohort_offsets_summary.get("gi_brier", 0.0)),
+        "mh_brier": float(proposed_summary.get("mh_brier", 0.0))
+        - float(no_cohort_offsets_summary.get("mh_brier", 0.0)),
+    }
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -458,20 +533,34 @@ def compare_flaredown_suite(
     suite_dir: str | Path,
     flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
     force: bool = False,
+    adapt_patients: bool = True,
 ) -> Path:
     suite_path = Path(suite_dir)
     suite_summary = json.loads((suite_path / "multi_seed_summary.json").read_text(encoding="utf-8"))
     runs: list[dict[str, Any]] = []
-    for run in suite_summary.get("runs", []):
+    suite_runs = suite_summary.get("runs", [])
+    total_runs = len(suite_runs)
+    for index, run in enumerate(suite_runs, start=1):
         model_seed = int(run["model_seed"])
         compare_path = suite_path / f"model_seed_{model_seed}" / "compare_no_coupling.json"
+        print(
+            f"[FlareDown compare {index}/{total_runs}] "
+            f"seed={model_seed} output={compare_path}"
+        )
         if force or not compare_path.exists():
+            print(
+                f"  generating per-seed comparison "
+                f"(patient adaptation: {'on' if adapt_patients else 'off'})"
+            )
             compare_flaredown_model(
                 model_path=run["best_model_path"],
                 summary_path=run["summary_path"],
                 flaredown_root=flaredown_root,
                 output_path=compare_path,
+                adapt_patients=adapt_patients,
             )
+        else:
+            print("  reusing existing compare_no_coupling.json")
         payload = json.loads(compare_path.read_text(encoding="utf-8"))
         runs.append(
             {
@@ -479,7 +568,9 @@ def compare_flaredown_suite(
                 "compare_path": str(compare_path),
                 "proposed_test": payload["proposed_test"],
                 "no_warmup_or_engineered_coupling": payload["comparisons"]["no_warmup_or_engineered_coupling"],
+                "no_cohort_offsets": payload["comparisons"].get("no_cohort_offsets"),
                 "delta_vs_no_coupling": payload["delta_vs_no_coupling"],
+                "delta_vs_no_cohort_offsets": payload.get("delta_vs_no_cohort_offsets"),
                 "verdict": payload["verdict"],
             }
         )
@@ -487,14 +578,35 @@ def compare_flaredown_suite(
     aggregate = {
         "n_runs": len(runs),
         "mean_proposed_coupling_spearman": mean(run["proposed_test"]["coupling_spearman"] for run in runs),
+        "mean_proposed_reverse_coupling_spearman": mean(
+            run["proposed_test"].get("reverse_coupling_spearman", 0.0) for run in runs
+        ),
         "mean_no_coupling_coupling_spearman": mean(
             run["no_warmup_or_engineered_coupling"]["coupling_spearman"] for run in runs
+        ),
+        "mean_no_coupling_reverse_coupling_spearman": mean(
+            run["no_warmup_or_engineered_coupling"].get("reverse_coupling_spearman", 0.0) for run in runs
         ),
         "mean_delta_coupling_spearman": mean(run["delta_vs_no_coupling"]["coupling_spearman"] for run in runs),
         "mean_delta_gi_auc": mean(run["delta_vs_no_coupling"]["gi_auc"] for run in runs),
         "mean_delta_mh_auc": mean(run["delta_vs_no_coupling"]["mh_auc"] for run in runs),
         "mean_delta_gi_brier": mean(run["delta_vs_no_coupling"]["gi_brier"] for run in runs),
         "mean_delta_mh_brier": mean(run["delta_vs_no_coupling"]["mh_brier"] for run in runs),
+        "mean_delta_vs_no_cohort_offsets_coupling_spearman": mean(
+            run["delta_vs_no_cohort_offsets"]["coupling_spearman"]
+            for run in runs
+            if run.get("delta_vs_no_cohort_offsets") is not None
+        ),
+        "mean_delta_vs_no_cohort_offsets_gi_auc": mean(
+            run["delta_vs_no_cohort_offsets"]["gi_auc"]
+            for run in runs
+            if run.get("delta_vs_no_cohort_offsets") is not None
+        ),
+        "mean_delta_vs_no_cohort_offsets_mh_auc": mean(
+            run["delta_vs_no_cohort_offsets"]["mh_auc"]
+            for run in runs
+            if run.get("delta_vs_no_cohort_offsets") is not None
+        ),
         "n_overall_pass": sum(1 for run in runs if run["verdict"]["overall_pass"]),
     }
     output = suite_path / "compare_no_coupling_suite_summary.json"
@@ -519,6 +631,7 @@ def compare_transfer_suite(
     suite_dir: str | Path,
     ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
     force: bool = False,
+    adapt_patients: bool = True,
 ) -> Path:
     suite_path = Path(suite_dir)
     suite_summary = json.loads((suite_path / "suite_summary.json").read_text(encoding="utf-8"))
@@ -534,6 +647,7 @@ def compare_transfer_suite(
                 split_manifest_path=run["manifest_path"],
                 ibs_root=ibs_root,
                 output_path=compare_path,
+                adapt_patients=adapt_patients,
             )
         if compare_path.exists():
             seed_payload = json.loads(compare_path.read_text(encoding="utf-8"))
@@ -551,6 +665,9 @@ def compare_transfer_suite(
                 "mean_proposed_mh_auc": mean(item["payload"]["proposed_test"]["mh_auc"] for item in seed_payloads),
                 "mean_proposed_coupling_spearman": mean(
                     item["payload"]["proposed_test"]["coupling_spearman"] for item in seed_payloads
+                ),
+                "mean_proposed_reverse_coupling_spearman": mean(
+                    item["payload"]["proposed_test"].get("reverse_coupling_spearman", 0.0) for item in seed_payloads
                 ),
                 "mean_scratch_mh_auc": mean(
                     item["payload"]["comparisons"]["scratch"]["mh_auc"]
@@ -659,6 +776,8 @@ def aggregate_compare_runs(
         "proposed_test_gi_auc": aggregate_metric(("proposed_test", "gi_auc")),
         "proposed_test_coupling_spearman": aggregate_metric(("proposed_test", "coupling_spearman")),
         "proposed_test_coupling_slope": aggregate_metric(("proposed_test", "coupling_slope")),
+        "proposed_test_reverse_coupling_spearman": aggregate_metric(("proposed_test", "reverse_coupling_spearman")),
+        "proposed_test_reverse_coupling_slope": aggregate_metric(("proposed_test", "reverse_coupling_slope")),
         "delta_vs_scratch_mh_auc": aggregate_metric(("delta_vs_scratch", "mh_auc")),
         "delta_vs_scratch_coupling_spearman": aggregate_metric(("delta_vs_scratch", "coupling_spearman")),
     }
@@ -771,6 +890,11 @@ def main(argv: list[str] | None = None) -> int:
     compare_parser.add_argument("--scratch-model", default=None)
     compare_parser.add_argument("--skip-ablations", action="store_true")
     compare_parser.add_argument("--skip-baselines", action="store_true")
+    compare_parser.add_argument(
+        "--no-adapt-patients",
+        action="store_true",
+        help="Skip per-patient test-time adaptation during IBS evaluation.",
+    )
 
     compare_flaredown_parser = subparsers.add_parser(
         "compare-flaredown",
@@ -781,6 +905,11 @@ def main(argv: list[str] | None = None) -> int:
     compare_flaredown_parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT))
     compare_flaredown_parser.add_argument("--split-manifest", default=None)
     compare_flaredown_parser.add_argument("--summary", default=None)
+    compare_flaredown_parser.add_argument(
+        "--no-adapt-patients",
+        action="store_true",
+        help="Skip per-patient test-time adaptation during FlareDown evaluation.",
+    )
 
     compare_flaredown_trained_parser = subparsers.add_parser(
         "compare-flaredown-trained",
@@ -800,6 +929,11 @@ def main(argv: list[str] | None = None) -> int:
     compare_flaredown_suite_parser.add_argument("--suite-dir", required=True)
     compare_flaredown_suite_parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT))
     compare_flaredown_suite_parser.add_argument("--force", action="store_true")
+    compare_flaredown_suite_parser.add_argument(
+        "--no-adapt-patients",
+        action="store_true",
+        help="Skip per-patient test-time adaptation during FlareDown suite evaluation.",
+    )
 
     compare_suite_parser = subparsers.add_parser(
         "compare-suite",
@@ -808,6 +942,11 @@ def main(argv: list[str] | None = None) -> int:
     compare_suite_parser.add_argument("--suite-dir", required=True)
     compare_suite_parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT))
     compare_suite_parser.add_argument("--force", action="store_true")
+    compare_suite_parser.add_argument(
+        "--no-adapt-patients",
+        action="store_true",
+        help="Skip per-patient test-time adaptation during IBS suite evaluation.",
+    )
 
     aggregate_parser = subparsers.add_parser(
         "aggregate-compare",
@@ -886,6 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
             scratch_model_path=args.scratch_model,
             include_ablations=not args.skip_ablations,
             include_baselines=not args.skip_baselines,
+            adapt_patients=not args.no_adapt_patients,
         )
     elif args.command == "compare-flaredown":
         path = compare_flaredown_model(
@@ -894,6 +1034,7 @@ def main(argv: list[str] | None = None) -> int:
             flaredown_root=args.flaredown_root,
             split_manifest_path=args.split_manifest,
             summary_path=args.summary,
+            adapt_patients=not args.no_adapt_patients,
         )
     elif args.command == "compare-flaredown-trained":
         path = compare_flaredown_trained_models(
@@ -909,12 +1050,14 @@ def main(argv: list[str] | None = None) -> int:
             suite_dir=args.suite_dir,
             flaredown_root=args.flaredown_root,
             force=args.force,
+            adapt_patients=not args.no_adapt_patients,
         )
     elif args.command == "compare-suite":
         path = compare_transfer_suite(
             suite_dir=args.suite_dir,
             ibs_root=args.ibs_root,
             force=args.force,
+            adapt_patients=not args.no_adapt_patients,
         )
     elif args.command == "aggregate-compare":
         path = aggregate_compare_runs(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from math import exp, log
+from math import exp, log, sqrt, tanh
 
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .schemas import ContextFeatures, FoodItem, PatientTrajectory, RiskVector, SymptomState
@@ -69,6 +69,43 @@ def _stump_features(
 def _dot(left: dict[str, float], right: dict[str, float]) -> float:
     shared_keys = set(left).intersection(right)
     return sum(left[key] * right[key] for key in shared_keys)
+
+
+def _cosine_similarity(left: dict[str, float], right: dict[str, float]) -> float:
+    shared_keys = set(left).intersection(right)
+    if not shared_keys:
+        return 1.0 if left == right and left else 0.0
+    dot = sum(left[key] * right[key] for key in shared_keys)
+    left_norm = sqrt(sum(value * value for value in left.values()))
+    right_norm = sqrt(sum(value * value for value in right.values()))
+    return dot / max(left_norm * right_norm, 1e-9)
+
+
+def _symptom_features(previous_symptoms: SymptomState) -> dict[str, float]:
+    return {
+        **{f"prev_gi::{key}": value for key, value in previous_symptoms.gi.items()},
+        **{f"prev_mh::{key}": value for key, value in previous_symptoms.mh.items()},
+        "prev_gi_burden": _mean(list(previous_symptoms.gi.values())),
+        "prev_mh_burden": _mean(list(previous_symptoms.mh.values())),
+    }
+
+
+def _context_features(context: ContextFeatures | None) -> dict[str, float]:
+    if context is None:
+        return {}
+    return {f"context::{key}": value for key, value in context.values.items()}
+
+
+def _family_features(food: FoodItem, knowledge_graph: MechanisticKnowledgeGraph) -> dict[str, float]:
+    families = knowledge_graph.family_exposures(food)
+    pathways = knowledge_graph.pathway_activations_from_families(families)
+    support = knowledge_graph.domain_support_from_pathways(pathways)
+    return {
+        **{f"family::{key}": value for key, value in families.items()},
+        **{f"pathway::{key}": value for key, value in pathways.items()},
+        "pathway_support::gi": support.get("gi", 0.0),
+        "pathway_support::mh": support.get("mh", 0.0),
+    }
 
 
 @dataclass(slots=True)
@@ -629,6 +666,483 @@ class AutoregressivePatientBaseline:
         return RiskVector(gi=gi, mh=mh)
 
 
+@dataclass(slots=True)
+class PatientConditionedGRUBaseline:
+    """Lightweight GRU-style sequence baseline without mechanistic causal structure."""
+
+    gi_symptoms: list[str]
+    mh_symptoms: list[str]
+    feature_weights_gi: dict[str, float] = field(default_factory=dict)
+    feature_weights_mh: dict[str, float] = field(default_factory=dict)
+    output_weights_gi: dict[str, float] = field(default_factory=dict)
+    output_weights_mh: dict[str, float] = field(default_factory=dict)
+    intercept_gi: dict[str, float] = field(default_factory=dict)
+    intercept_mh: dict[str, float] = field(default_factory=dict)
+    patient_bias_gi: dict[str, float] = field(default_factory=dict)
+    patient_bias_mh: dict[str, float] = field(default_factory=dict)
+    update_bias_gi: float = 0.0
+    update_bias_mh: float = 0.0
+    carry_weight_gi: float = 0.4
+    carry_weight_mh: float = 0.4
+
+    @classmethod
+    def from_trajectories(cls, trajectories: list[PatientTrajectory]) -> "PatientConditionedGRUBaseline":
+        gi_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.gi})
+        mh_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.mh})
+        return cls(gi_symptoms=gi_symptoms, mh_symptoms=mh_symptoms)
+
+    def clone(self) -> "PatientConditionedGRUBaseline":
+        return PatientConditionedGRUBaseline(
+            gi_symptoms=list(self.gi_symptoms),
+            mh_symptoms=list(self.mh_symptoms),
+            feature_weights_gi=dict(self.feature_weights_gi),
+            feature_weights_mh=dict(self.feature_weights_mh),
+            output_weights_gi=dict(self.output_weights_gi),
+            output_weights_mh=dict(self.output_weights_mh),
+            intercept_gi=dict(self.intercept_gi),
+            intercept_mh=dict(self.intercept_mh),
+            patient_bias_gi=dict(self.patient_bias_gi),
+            patient_bias_mh=dict(self.patient_bias_mh),
+            update_bias_gi=self.update_bias_gi,
+            update_bias_mh=self.update_bias_mh,
+            carry_weight_gi=self.carry_weight_gi,
+            carry_weight_mh=self.carry_weight_mh,
+        )
+
+    def _sequence_features(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+    ) -> dict[str, float]:
+        return {
+            **_food_features(food),
+            **_context_features(context),
+            **_symptom_features(previous_symptoms),
+        }
+
+    @staticmethod
+    def _hidden_step(
+        features: dict[str, float],
+        weights: dict[str, float],
+        previous_hidden: float,
+        *,
+        update_bias: float,
+        carry_weight: float,
+    ) -> tuple[float, float]:
+        feature_score = _dot(weights, features)
+        update_gate = _sigmoid(update_bias + 0.5 * feature_score + 0.5 * previous_hidden)
+        candidate = tanh(feature_score + carry_weight * previous_hidden)
+        hidden = (1.0 - update_gate) * previous_hidden + update_gate * candidate
+        dh_df = (
+            0.5 * update_gate * (1.0 - update_gate) * (candidate - previous_hidden)
+            + update_gate * (1.0 - candidate * candidate)
+        )
+        return hidden, dh_df
+
+    def fit(
+        self,
+        trajectories: list[PatientTrajectory],
+        *,
+        epochs: int = 60,
+        learning_rate: float = 0.03,
+    ) -> "PatientConditionedGRUBaseline":
+        feature_names: set[str] = set()
+        transitions: list[tuple[dict[str, float], dict[str, float], dict[str, float]]] = []
+        for trajectory in trajectories:
+            ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+            for previous, current in zip(ordered, ordered[1:], strict=False):
+                features = self._sequence_features(current.food, previous.symptoms, previous.context)
+                feature_names.update(features)
+                transitions.append((features, dict(current.symptoms.gi), dict(current.symptoms.mh)))
+        self.feature_weights_gi = {name: self.feature_weights_gi.get(name, 0.0) for name in feature_names}
+        self.feature_weights_mh = {name: self.feature_weights_mh.get(name, 0.0) for name in feature_names}
+        for symptom in self.gi_symptoms:
+            self.output_weights_gi.setdefault(symptom, 0.5)
+            self.intercept_gi.setdefault(symptom, 0.0)
+        for symptom in self.mh_symptoms:
+            self.output_weights_mh.setdefault(symptom, 0.5)
+            self.intercept_mh.setdefault(symptom, 0.0)
+        if not transitions:
+            return self
+
+        for _ in range(epochs):
+            hidden_gi = 0.0
+            hidden_mh = 0.0
+            for features, gi_labels, mh_labels in transitions:
+                hidden_gi, dh_df_gi = self._hidden_step(
+                    features,
+                    self.feature_weights_gi,
+                    hidden_gi,
+                    update_bias=self.update_bias_gi,
+                    carry_weight=self.carry_weight_gi,
+                )
+                hidden_mh, dh_df_mh = self._hidden_step(
+                    features,
+                    self.feature_weights_mh,
+                    hidden_mh,
+                    update_bias=self.update_bias_mh,
+                    carry_weight=self.carry_weight_mh,
+                )
+
+                dloss_dhidden_gi = 0.0
+                for symptom in self.gi_symptoms:
+                    prediction = _sigmoid(self.intercept_gi[symptom] + self.output_weights_gi[symptom] * hidden_gi)
+                    error = prediction - gi_labels.get(symptom, 0.0)
+                    self.intercept_gi[symptom] -= learning_rate * error
+                    self.output_weights_gi[symptom] -= learning_rate * error * hidden_gi
+                    dloss_dhidden_gi += error * self.output_weights_gi[symptom]
+                for name, value in features.items():
+                    self.feature_weights_gi[name] -= learning_rate * dloss_dhidden_gi * dh_df_gi * value
+
+                dloss_dhidden_mh = 0.0
+                for symptom in self.mh_symptoms:
+                    prediction = _sigmoid(self.intercept_mh[symptom] + self.output_weights_mh[symptom] * hidden_mh)
+                    error = prediction - mh_labels.get(symptom, 0.0)
+                    self.intercept_mh[symptom] -= learning_rate * error
+                    self.output_weights_mh[symptom] -= learning_rate * error * hidden_mh
+                    dloss_dhidden_mh += error * self.output_weights_mh[symptom]
+                for name, value in features.items():
+                    self.feature_weights_mh[name] -= learning_rate * dloss_dhidden_mh * dh_df_mh * value
+        return self
+
+    def adapt_to_patient(
+        self,
+        trajectory: PatientTrajectory,
+        learning_rate: float = 0.4,
+    ) -> "PatientConditionedGRUBaseline":
+        adapted = self.clone()
+        adapted.patient_bias_gi = {
+            symptom: learning_rate * (_mean([obs.symptoms.gi.get(symptom, 0.0) for obs in trajectory.observations]) - 0.5)
+            for symptom in self.gi_symptoms
+        }
+        adapted.patient_bias_mh = {
+            symptom: learning_rate * (_mean([obs.symptoms.mh.get(symptom, 0.0) for obs in trajectory.observations]) - 0.5)
+            for symptom in self.mh_symptoms
+        }
+        return adapted
+
+    def _hidden_from_history(
+        self,
+        history: list[PatientObservation] | None,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        food: FoodItem,
+    ) -> tuple[float, float]:
+        hidden_gi = 0.0
+        hidden_mh = 0.0
+        for observation in history or []:
+            features = self._sequence_features(observation.food, observation.symptoms, observation.context)
+            hidden_gi, _ = self._hidden_step(
+                features,
+                self.feature_weights_gi,
+                hidden_gi,
+                update_bias=self.update_bias_gi,
+                carry_weight=self.carry_weight_gi,
+            )
+            hidden_mh, _ = self._hidden_step(
+                features,
+                self.feature_weights_mh,
+                hidden_mh,
+                update_bias=self.update_bias_mh,
+                carry_weight=self.carry_weight_mh,
+            )
+        current_features = self._sequence_features(food, previous_symptoms, context)
+        hidden_gi, _ = self._hidden_step(
+            current_features,
+            self.feature_weights_gi,
+            hidden_gi,
+            update_bias=self.update_bias_gi,
+            carry_weight=self.carry_weight_gi,
+        )
+        hidden_mh, _ = self._hidden_step(
+            current_features,
+            self.feature_weights_mh,
+            hidden_mh,
+            update_bias=self.update_bias_mh,
+            carry_weight=self.carry_weight_mh,
+        )
+        return hidden_gi, hidden_mh
+
+    def predict_next_risk(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+        history: list[PatientObservation] | None = None,
+    ) -> RiskVector:
+        del remove_families
+        hidden_gi, hidden_mh = self._hidden_from_history(history, previous_symptoms, context, food)
+        gi = {
+            symptom: _sigmoid(self.intercept_gi.get(symptom, 0.0) + self.patient_bias_gi.get(symptom, 0.0) + self.output_weights_gi.get(symptom, 0.0) * hidden_gi)
+            for symptom in self.gi_symptoms
+        }
+        mh = {
+            symptom: _sigmoid(self.intercept_mh.get(symptom, 0.0) + self.patient_bias_mh.get(symptom, 0.0) + self.output_weights_mh.get(symptom, 0.0) * hidden_mh)
+            for symptom in self.mh_symptoms
+        }
+        return RiskVector(gi=gi, mh=mh)
+
+
+@dataclass(slots=True)
+class Food4HealthKGRetrievalBaseline:
+    """KG retrieval baseline using nearest historical transitions in family/pathway space."""
+
+    knowledge_graph: MechanisticKnowledgeGraph
+    gi_symptoms: list[str]
+    mh_symptoms: list[str]
+    exemplars: list[tuple[dict[str, float], dict[str, float], dict[str, float]]] = field(default_factory=list)
+    gi_prevalence: dict[str, float] = field(default_factory=dict)
+    mh_prevalence: dict[str, float] = field(default_factory=dict)
+    patient_bias_gi: dict[str, float] = field(default_factory=dict)
+    patient_bias_mh: dict[str, float] = field(default_factory=dict)
+    top_k: int = 12
+
+    @classmethod
+    def from_trajectories(
+        cls,
+        trajectories: list[PatientTrajectory],
+        knowledge_graph: MechanisticKnowledgeGraph,
+        *,
+        top_k: int = 12,
+    ) -> "Food4HealthKGRetrievalBaseline":
+        gi_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.gi})
+        mh_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.mh})
+        return cls(knowledge_graph=knowledge_graph, gi_symptoms=gi_symptoms, mh_symptoms=mh_symptoms, top_k=top_k)
+
+    def _retrieval_query(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+    ) -> dict[str, float]:
+        return {
+            **_family_features(food, self.knowledge_graph),
+            **_symptom_features(previous_symptoms),
+            **_context_features(context),
+        }
+
+    def fit(self, trajectories: list[PatientTrajectory]) -> "Food4HealthKGRetrievalBaseline":
+        gi_values = {symptom: [] for symptom in self.gi_symptoms}
+        mh_values = {symptom: [] for symptom in self.mh_symptoms}
+        exemplars: list[tuple[dict[str, float], dict[str, float], dict[str, float]]] = []
+        for trajectory in trajectories:
+            ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+            for previous, current in zip(ordered, ordered[1:], strict=False):
+                query = self._retrieval_query(current.food, previous.symptoms, previous.context)
+                next_gi = dict(current.symptoms.gi)
+                next_mh = dict(current.symptoms.mh)
+                exemplars.append((query, next_gi, next_mh))
+                for symptom in self.gi_symptoms:
+                    gi_values[symptom].append(next_gi.get(symptom, 0.0))
+                for symptom in self.mh_symptoms:
+                    mh_values[symptom].append(next_mh.get(symptom, 0.0))
+        self.exemplars = exemplars
+        self.gi_prevalence = {symptom: _mean(values) for symptom, values in gi_values.items()}
+        self.mh_prevalence = {symptom: _mean(values) for symptom, values in mh_values.items()}
+        return self
+
+    def adapt_to_patient(
+        self,
+        trajectory: PatientTrajectory,
+        learning_rate: float = 0.3,
+    ) -> "Food4HealthKGRetrievalBaseline":
+        adapted = replace(self)
+        adapted.patient_bias_gi = {
+            symptom: learning_rate * (_mean([obs.symptoms.gi.get(symptom, 0.0) for obs in trajectory.observations]) - self.gi_prevalence.get(symptom, 0.5))
+            for symptom in self.gi_symptoms
+        }
+        adapted.patient_bias_mh = {
+            symptom: learning_rate * (_mean([obs.symptoms.mh.get(symptom, 0.0) for obs in trajectory.observations]) - self.mh_prevalence.get(symptom, 0.5))
+            for symptom in self.mh_symptoms
+        }
+        return adapted
+
+    def predict_next_risk(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+    ) -> RiskVector:
+        del remove_families
+        query = self._retrieval_query(food, previous_symptoms, context)
+        ranked = sorted(
+            (
+                (_cosine_similarity(query, exemplar_query), next_gi, next_mh)
+                for exemplar_query, next_gi, next_mh in self.exemplars
+            ),
+            key=lambda item: item[0],
+            reverse=True,
+        )[: self.top_k]
+        support = self.knowledge_graph.domain_support_from_pathways(
+            self.knowledge_graph.pathway_activations_from_families(self.knowledge_graph.family_exposures(food))
+        )
+        if not ranked:
+            gi = {
+                symptom: min(max(self.gi_prevalence.get(symptom, 0.5) + 0.05 * support.get("gi", 0.0) + self.patient_bias_gi.get(symptom, 0.0), 0.0), 1.0)
+                for symptom in self.gi_symptoms
+            }
+            mh = {
+                symptom: min(max(self.mh_prevalence.get(symptom, 0.5) + 0.05 * support.get("mh", 0.0) + self.patient_bias_mh.get(symptom, 0.0), 0.0), 1.0)
+                for symptom in self.mh_symptoms
+            }
+            return RiskVector(gi=gi, mh=mh)
+        weighted_total = sum(max(score, 0.0) + 1e-6 for score, _next_gi, _next_mh in ranked)
+        gi = {}
+        mh = {}
+        for symptom in self.gi_symptoms:
+            weighted = sum((max(score, 0.0) + 1e-6) * next_gi.get(symptom, 0.0) for score, next_gi, _next_mh in ranked) / weighted_total
+            gi[symptom] = min(max(weighted + self.patient_bias_gi.get(symptom, 0.0), 0.0), 1.0)
+        for symptom in self.mh_symptoms:
+            weighted = sum((max(score, 0.0) + 1e-6) * next_mh.get(symptom, 0.0) for score, _next_gi, next_mh in ranked) / weighted_total
+            mh[symptom] = min(max(weighted + self.patient_bias_mh.get(symptom, 0.0), 0.0), 1.0)
+        return RiskVector(gi=gi, mh=mh)
+
+
+@dataclass(slots=True)
+class PersonalizedCausalGraphBaseline:
+    """Simplified personalized causal competitor with direct family/context coupling."""
+
+    knowledge_graph: MechanisticKnowledgeGraph
+    gi_symptoms: list[str]
+    mh_symptoms: list[str]
+    weights_gi: dict[str, dict[str, float]] = field(default_factory=dict)
+    weights_mh: dict[str, dict[str, float]] = field(default_factory=dict)
+    intercept_gi: dict[str, float] = field(default_factory=dict)
+    intercept_mh: dict[str, float] = field(default_factory=dict)
+    patient_bias_gi: dict[str, float] = field(default_factory=dict)
+    patient_bias_mh: dict[str, float] = field(default_factory=dict)
+
+    @classmethod
+    def from_trajectories(
+        cls,
+        trajectories: list[PatientTrajectory],
+        knowledge_graph: MechanisticKnowledgeGraph,
+    ) -> "PersonalizedCausalGraphBaseline":
+        gi_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.gi})
+        mh_symptoms = sorted({name for t in trajectories for o in t.observations for name in o.symptoms.mh})
+        return cls(knowledge_graph=knowledge_graph, gi_symptoms=gi_symptoms, mh_symptoms=mh_symptoms)
+
+    def clone(self) -> "PersonalizedCausalGraphBaseline":
+        return PersonalizedCausalGraphBaseline(
+            knowledge_graph=self.knowledge_graph,
+            gi_symptoms=list(self.gi_symptoms),
+            mh_symptoms=list(self.mh_symptoms),
+            weights_gi=_copy_nested_dict(self.weights_gi),
+            weights_mh=_copy_nested_dict(self.weights_mh),
+            intercept_gi=dict(self.intercept_gi),
+            intercept_mh=dict(self.intercept_mh),
+            patient_bias_gi=dict(self.patient_bias_gi),
+            patient_bias_mh=dict(self.patient_bias_mh),
+        )
+
+    def _features(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+    ) -> dict[str, float]:
+        return {
+            **_family_features(food, self.knowledge_graph),
+            **_symptom_features(previous_symptoms),
+            **_context_features(context),
+        }
+
+    def fit(
+        self,
+        trajectories: list[PatientTrajectory],
+        *,
+        epochs: int = 80,
+        learning_rate: float = 0.05,
+        l2_penalty: float = 0.01,
+    ) -> "PersonalizedCausalGraphBaseline":
+        feature_space: set[str] = set()
+        transitions: list[tuple[dict[str, float], dict[str, float], dict[str, float]]] = []
+        for trajectory in trajectories:
+            ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+            for previous, current in zip(ordered, ordered[1:], strict=False):
+                features = self._features(current.food, previous.symptoms, previous.context)
+                feature_space.update(features)
+                transitions.append((features, dict(current.symptoms.gi), dict(current.symptoms.mh)))
+        for symptom in self.gi_symptoms:
+            self.weights_gi.setdefault(symptom, {})
+            for feature in feature_space:
+                self.weights_gi[symptom].setdefault(feature, 0.0)
+            self.intercept_gi.setdefault(symptom, 0.0)
+        for symptom in self.mh_symptoms:
+            self.weights_mh.setdefault(symptom, {})
+            for feature in feature_space:
+                self.weights_mh[symptom].setdefault(feature, 0.0)
+            self.intercept_mh.setdefault(symptom, 0.0)
+
+        for _ in range(epochs):
+            for features, gi_labels, mh_labels in transitions:
+                for symptom in self.gi_symptoms:
+                    linear = self.intercept_gi[symptom] + _dot(self.weights_gi[symptom], features)
+                    prediction = _sigmoid(linear)
+                    error = prediction - gi_labels.get(symptom, 0.0)
+                    self.intercept_gi[symptom] -= learning_rate * error
+                    for feature, value in features.items():
+                        self.weights_gi[symptom][feature] -= learning_rate * (
+                            error * value + l2_penalty * self.weights_gi[symptom][feature]
+                        )
+                for symptom in self.mh_symptoms:
+                    linear = self.intercept_mh[symptom] + _dot(self.weights_mh[symptom], features)
+                    prediction = _sigmoid(linear)
+                    error = prediction - mh_labels.get(symptom, 0.0)
+                    self.intercept_mh[symptom] -= learning_rate * error
+                    for feature, value in features.items():
+                        self.weights_mh[symptom][feature] -= learning_rate * (
+                            error * value + l2_penalty * self.weights_mh[symptom][feature]
+                        )
+        return self
+
+    def adapt_to_patient(
+        self,
+        trajectory: PatientTrajectory,
+        learning_rate: float = 0.4,
+    ) -> "PersonalizedCausalGraphBaseline":
+        adapted = self.clone()
+        adapted.patient_bias_gi = {
+            symptom: learning_rate * (_mean([obs.symptoms.gi.get(symptom, 0.0) for obs in trajectory.observations]) - 0.5)
+            for symptom in self.gi_symptoms
+        }
+        adapted.patient_bias_mh = {
+            symptom: learning_rate * (_mean([obs.symptoms.mh.get(symptom, 0.0) for obs in trajectory.observations]) - 0.5)
+            for symptom in self.mh_symptoms
+        }
+        return adapted
+
+    def predict_next_risk(
+        self,
+        food: FoodItem,
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None = None,
+        remove_families: set[str] | None = None,
+    ) -> RiskVector:
+        del remove_families
+        features = self._features(food, previous_symptoms, context)
+        gi = {
+            symptom: _sigmoid(
+                self.intercept_gi.get(symptom, 0.0)
+                + self.patient_bias_gi.get(symptom, 0.0)
+                + _dot(self.weights_gi.get(symptom, {}), features)
+            )
+            for symptom in self.gi_symptoms
+        }
+        mh = {
+            symptom: _sigmoid(
+                self.intercept_mh.get(symptom, 0.0)
+                + self.patient_bias_mh.get(symptom, 0.0)
+                + _dot(self.weights_mh.get(symptom, {}), features)
+            )
+            for symptom in self.mh_symptoms
+        }
+        return RiskVector(gi=gi, mh=mh)
+
+
 def make_proposal_baselines(
     trajectories: list[PatientTrajectory],
     knowledge_graph: MechanisticKnowledgeGraph,
@@ -659,6 +1173,16 @@ def make_proposal_baselines(
     ).fit(trajectories)
     kg_rule = KnowledgeGraphRuleBaseline.from_trajectories(trajectories, knowledge_graph).fit(trajectories)
     ar_ps = AutoregressivePatientBaseline.from_trajectories(trajectories).fit(trajectories)
+    elastic_net = PopulationLinearBaseline.from_trajectories(
+        trajectories,
+        use_previous_gi=True,
+        use_previous_mh=True,
+        use_context=True,
+        l1_penalty=0.01,
+    ).fit(trajectories)
+    pgru = PatientConditionedGRUBaseline.from_trajectories(trajectories).fit(trajectories)
+    food4healthkg = Food4HealthKGRetrievalBaseline.from_trajectories(trajectories, knowledge_graph).fit(trajectories)
+    pcgr = PersonalizedCausalGraphBaseline.from_trajectories(trajectories, knowledge_graph).fit(trajectories)
     return {
         "lr_fg": lr_fg,
         "lasso_ml": lasso_ml,
@@ -667,4 +1191,8 @@ def make_proposal_baselines(
         "gbt_tabular": gbt_tabular,
         "kg_rule": kg_rule,
         "ar_ps": ar_ps,
+        "elastic_net": elastic_net,
+        "pgru": pgru,
+        "food4healthkg": food4healthkg,
+        "pcgr": pcgr,
     }

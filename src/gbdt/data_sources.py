@@ -2776,30 +2776,27 @@ def write_ibs_multi_omics_split_manifest(
     validation_ratio: float = 0.15,
     seed: int = 0,
 ) -> Path:
-    from .evaluation import _allocate_split_counts
+    from .evaluation import train_test_split_by_patient
 
-    patient_ids = extract_ibs_multi_omics_patient_ids(root_dir)
-    rng = random.Random(seed)
-    shuffled = list(patient_ids)
-    rng.shuffle(shuffled)
-    train_count, validation_count, test_count = _allocate_split_counts(
-        len(shuffled),
-        train_ratio,
-        validation_ratio,
+    trajectories = load_ibs_multi_omics_population_dataset(root_dir)
+    train, validation, test = train_test_split_by_patient(
+        trajectories,
+        train_ratio=train_ratio,
+        validation_ratio=validation_ratio,
+        seed=seed,
     )
-    train_end = train_count
-    validation_end = train_count + validation_count
+    patient_ids = sorted(trajectory.patient_id.split("::", 1)[-1] for trajectory in trajectories)
     payload = {
         "dataset_root": str(Path(root_dir).expanduser()),
-        "patient_count": len(shuffled),
+        "patient_count": len(patient_ids),
         "train_ratio": train_ratio,
         "validation_ratio": validation_ratio,
         "test_ratio": max(0.0, 1.0 - train_ratio - validation_ratio),
         "seed": seed,
-        "patient_ids": shuffled,
-        "train_patients": shuffled[:train_end],
-        "validation_patients": shuffled[train_end:validation_end],
-        "test_patients": shuffled[validation_end:validation_end + test_count],
+        "patient_ids": patient_ids,
+        "train_patients": sorted(trajectory.patient_id.split("::", 1)[-1] for trajectory in train),
+        "validation_patients": sorted(trajectory.patient_id.split("::", 1)[-1] for trajectory in validation),
+        "test_patients": sorted(trajectory.patient_id.split("::", 1)[-1] for trajectory in test),
     }
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)

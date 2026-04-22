@@ -4,7 +4,6 @@ import argparse
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
-import random
 
 import matplotlib
 
@@ -30,14 +29,20 @@ from .data_sources import (
 from .evaluation import (
     OffPolicyEvaluationSummary,
     RecommendationOutcomeSummary,
-    _allocate_split_counts,
     evaluate_model,
     evaluate_recommendation_outcomes,
     evaluate_recommendation_policy_offline,
+    train_test_split_by_patient,
 )
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .llm_client import FrozenHuggingFaceRecommendationClient
-from .model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions, _transition_context
+from .model import (
+    JointSymptomRiskModel,
+    ModelComponentConfig,
+    PatientParameters,
+    _prepare_population_transitions,
+    _transition_context,
+)
 from .recommender import GBDTRecommender
 from .schemas import ContextFeatures, FoodItem, PatientTrajectory
 
@@ -127,39 +132,12 @@ def split_by_patient(
     validation_ratio: float = 0.2,
     seed: int = 0,
 ) -> DatasetSplit:
-    def cohort_key(trajectory: PatientTrajectory) -> str:
-        patient_id = trajectory.patient_id
-        if patient_id.startswith("flaredown::"):
-            return "flaredown"
-        if patient_id.startswith("ibs_multi_omics::"):
-            return "ibs_multi_omics"
-        if patient_id.startswith("ai4fooddb-temporal::"):
-            return "ai4fooddb_temporal"
-        if patient_id.startswith("ai4fooddb::"):
-            return "ai4fooddb"
-        return "nhanes"
-
-    by_cohort: dict[str, list[PatientTrajectory]] = {}
-    for trajectory in trajectories:
-        by_cohort.setdefault(cohort_key(trajectory), []).append(trajectory)
-
-    rng = random.Random(seed)
-    train: list[PatientTrajectory] = []
-    validation: list[PatientTrajectory] = []
-    test: list[PatientTrajectory] = []
-    for cohort_trajectories in by_cohort.values():
-        shuffled = list(cohort_trajectories)
-        rng.shuffle(shuffled)
-        train_count, validation_count, test_count = _allocate_split_counts(
-            len(shuffled),
-            train_ratio,
-            validation_ratio,
-        )
-        train_end = train_count
-        validation_end = train_count + validation_count
-        train.extend(shuffled[:train_end])
-        validation.extend(shuffled[train_end:validation_end])
-        test.extend(shuffled[validation_end:validation_end + test_count])
+    train, validation, test = train_test_split_by_patient(
+        trajectories,
+        train_ratio=train_ratio,
+        validation_ratio=validation_ratio,
+        seed=seed,
+    )
     return DatasetSplit(
         train=train,
         validation=validation,
@@ -229,12 +207,14 @@ def train_with_curves(
     min_learning_rate_ratio: float = 1.0 / 512.0,
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
+    component_config: ModelComponentConfig | None = None,
 ) -> tuple[JointSymptomRiskModel, TrainingCurve]:
+    config = component_config or ModelComponentConfig()
     parameters = PatientParameters.from_population(train, knowledge_graph)
     parameters.ensure_support(train, knowledge_graph)
     priors = parameters.clone()
     priors.ensure_support(train, knowledge_graph)
-    model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=parameters)
+    model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=parameters, component_config=config)
     train_transitions = _prepare_population_transitions(train)
 
     epochs_axis: list[int] = []
@@ -275,6 +255,7 @@ def train_with_curves(
                 learning_rate=candidate_lr,
                 prior_strength=prior_strength,
                 l1_cross_domain=l1_cross_domain,
+                component_config=config,
             )
             current_train_loss = model.training_loss(train)
             current_validation_loss = model.training_loss(validation) if validation else current_train_loss
@@ -314,7 +295,11 @@ def train_with_curves(
             stop_reason = f"early_stopping_patience_epoch_{epoch}"
             break
 
-    best_model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=best_parameters).fit_treatment_assignment(
+    best_model = JointSymptomRiskModel(
+        knowledge_graph=knowledge_graph,
+        parameters=best_parameters,
+        component_config=config,
+    ).fit_treatment_assignment(
         train,
         candidate_foods=food_library,
     )
@@ -437,6 +422,70 @@ def _prediction_diagnostics(
 
 def _transition_count(trajectories: list[PatientTrajectory]) -> int:
     return sum(max(len(trajectory.observations) - 1, 0) for trajectory in trajectories)
+
+
+def _evaluation_bucket_definitions() -> dict[str, dict[str, object]]:
+    return {
+        "proxy_task_recovery": {
+            "description": "Metrics on cohorts with proxy-derived or weakly supervised labels. Treat these as task-recovery checks, not biological validation.",
+            "cohorts": ["ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics"],
+        },
+        "observed_label_evaluation": {
+            "description": "Metrics on cohorts with more directly observed symptom labels. Use these for primary predictive claims.",
+            "cohorts": ["flaredown", "nhanes"],
+        },
+        "mechanistic_interpretability_analysis": {
+            "description": "Descriptive diagnostics for pathway priors, counterfactual attribution, and sensitivity. Do not read these as held-out predictive validation.",
+            "cohorts": [],
+        },
+    }
+
+
+def _result_bucket_payload(
+    evaluation: dict[str, EvaluationSummary],
+    cohort_evaluation: dict[str, dict[str, EvaluationSummary]],
+    prediction_diagnostics: dict[str, dict[str, float]],
+    sensitivity_analysis: list[dict[str, float | int]],
+    *,
+    component_config: dict[str, bool],
+) -> dict[str, object]:
+    payload: dict[str, object] = {}
+    for bucket_name, definition in _evaluation_bucket_definitions().items():
+        cohorts = list(definition["cohorts"])
+        if cohorts:
+            payload[bucket_name] = {
+                "description": definition["description"],
+                "cohorts": cohorts,
+                "cohort_evaluation": {
+                    split_name: {
+                        cohort: asdict(summary)
+                        for cohort, summary in summaries.items()
+                        if cohort in cohorts
+                    }
+                    for split_name, summaries in cohort_evaluation.items()
+                },
+            }
+            continue
+        payload[bucket_name] = {
+            "description": definition["description"],
+            "modeling_scope": {
+                "component_config": component_config,
+                "structural_feature_policy": "pathway_only"
+                if (
+                    component_config.get("use_pathway_features")
+                    and not component_config.get("use_compound_features")
+                    and not component_config.get("use_family_features")
+                )
+                else "mixed_feature_stack",
+                "temporal_proxy_policy": "disabled_by_default"
+                if not component_config.get("use_temporal_proxy")
+                else "enabled",
+            },
+            "prediction_diagnostics": prediction_diagnostics,
+            "sensitivity_analysis": sensitivity_analysis,
+            "split_evaluation_context": {name: asdict(summary) for name, summary in evaluation.items()},
+        }
+    return payload
 
 
 def _plot_split_summary(evaluation: dict[str, EvaluationSummary], output_dir: Path) -> Path:
@@ -567,6 +616,7 @@ def _build_test_recommendation_report(
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
     judge_client: FrozenHuggingFaceRecommendationClient | None = None,
     max_patients: int = 50,
+    adapt_patients: bool = True,
 ) -> Path:
     report: list[dict[str, object]] = []
     limited_test = test[:max_patients]
@@ -585,10 +635,14 @@ def _build_test_recommendation_report(
         if len(ordered) < 2:
             continue
         for index, (previous, target) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
-            adapted = model.adapt_to_patient(
-                PatientTrajectory(patient_id=trajectory.patient_id, observations=ordered[:index])
+            working_model = (
+                model.adapt_to_patient(
+                    PatientTrajectory(patient_id=trajectory.patient_id, observations=ordered[:index])
+                )
+                if adapt_patients
+                else model
             )
-            recommender = GBDTRecommender(model=adapted)
+            recommender = GBDTRecommender(model=working_model)
             candidates = _candidate_foods_for_patient(
                 previous.food,
                 model.knowledge_graph,
@@ -688,6 +742,7 @@ def run_full_analysis(
     skip_off_policy: bool = False,
     skip_report: bool = False,
     skip_plots: bool = False,
+    disable_cohort_offsets: bool = False,
 ) -> AnalysisArtifacts:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -739,6 +794,7 @@ def run_full_analysis(
     food_library = load_foodb_food_items(foodb_root, limit_foods=candidate_food_limit)
 
     print("training model...")
+    component_config = ModelComponentConfig(use_cohort_offsets=not disable_cohort_offsets)
     model, curve = train_with_curves(
         split.train,
         split.validation,
@@ -746,6 +802,7 @@ def run_full_analysis(
         knowledge_graph,
         food_library=food_library,
         epochs=epochs,
+        component_config=component_config,
     )
 
     print("evaluating train/validation/test splits...")
@@ -844,6 +901,13 @@ def run_full_analysis(
         "best_epoch": curve.best_epoch,
         "stopped_early": curve.stopped_early,
         "stop_reason": curve.stop_reason,
+        "methodology": {
+            "component_config": model.component_config.to_dict(),
+            "result_bucket_note": (
+                "Interpret AI4FoodDB and IBS multi-omics metrics as proxy-task recovery, "
+                "Flaredown/NHANES metrics as observed-label evaluation, and diagnostics/ablations as mechanistic interpretability analysis."
+            ),
+        },
         "best_model_path": str(best_model_path),
         "epoch_loss_log": str(epoch_loss_log),
         "lr_attempt_log": str(lr_attempt_log),
@@ -853,6 +917,13 @@ def run_full_analysis(
             for split_name, summaries in cohort_evaluation.items()
         },
         "prediction_diagnostics": prediction_diagnostics,
+        "result_buckets": _result_bucket_payload(
+            evaluation,
+            cohort_evaluation,
+            prediction_diagnostics,
+            [asdict(item) for item in sensitivity_analysis],
+            component_config=model.component_config.to_dict(),
+        ),
         "recommendation_outcome_evaluation": asdict(recommendation_outcome_evaluation),
         "sensitivity_analysis": [asdict(item) for item in sensitivity_analysis],
         "off_policy_evaluation": asdict(off_policy_evaluation),
@@ -907,6 +978,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-off-policy", action="store_true", help="Skip offline policy evaluation.")
     parser.add_argument("--skip-report", action="store_true", help="Skip test recommendation report generation.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip plot generation.")
+    parser.add_argument("--disable-cohort-offsets", action="store_true", help="Disable cohort-specific offset terms during training and evaluation.")
     args = parser.parse_args(argv)
 
     llm_client = FrozenHuggingFaceRecommendationClient() if args.use_llm else None
@@ -940,6 +1012,7 @@ def main(argv: list[str] | None = None) -> int:
         skip_off_policy=args.skip_off_policy,
         skip_report=args.skip_report,
         skip_plots=args.skip_plots,
+        disable_cohort_offsets=args.disable_cohort_offsets,
     )
     print(f"analysis complete: {artifacts.output_dir}")
     for path in artifacts.plot_paths:

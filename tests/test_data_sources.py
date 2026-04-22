@@ -30,6 +30,7 @@ from gbdt.data_sources import (  # noqa: E402
     write_catalog_json,
     write_ibs_multi_omics_split_manifest,
 )
+from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState  # noqa: E402
 
 
 class DataSourcesTest(unittest.TestCase):
@@ -355,24 +356,35 @@ class DataSourcesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "ibs"
             root.mkdir(parents=True, exist_ok=True)
-            self._write_minimal_xlsx(
-                root / "metadata.xlsx",
-                "meta",
-                [
-                    ["SubjectID", "ID_on_tube", "SampleID"],
-                    ["10007539", "41", "41.T.0"],
-                    ["10007540", "42", "42.T.0"],
-                    ["10007541", "43", "43.T.0"],
-                ],
-            )
+            trajectories = [
+                PatientTrajectory(
+                    patient_id=f"ibs_multi_omics::{patient_id}",
+                    observations=[
+                        PatientObservation(
+                            time_index=1,
+                            food=FoodItem(f"{patient_id}-0", "baseline", {"marker": 1.0}),
+                            symptoms=SymptomState(gi={"bloating": 0.0}, mh={"stress_level": 0.0}),
+                            context=ContextFeatures(values={"ibs_healthy": 1.0 if patient_id == '10007539' else 0.0}),
+                        ),
+                        PatientObservation(
+                            time_index=2,
+                            food=FoodItem(f"{patient_id}-1", "followup", {"marker": 1.0}),
+                            symptoms=SymptomState(gi={"bloating": 1.0 if patient_id != '10007539' else 0.0}, mh={"stress_level": 1.0 if patient_id == '10007541' else 0.0}),
+                            context=ContextFeatures(values={"ibs_flare": 1.0 if patient_id == '10007541' else 0.0}),
+                        ),
+                    ],
+                )
+                for patient_id in ("10007539", "10007540", "10007541")
+            ]
 
-            manifest_path = write_ibs_multi_omics_split_manifest(
-                Path(tmpdir) / "ibs_split.json",
-                root_dir=root,
-                train_ratio=0.7,
-                validation_ratio=0.2,
-                seed=0,
-            )
+            with patch("gbdt.data_sources.load_ibs_multi_omics_population_dataset", return_value=trajectories):
+                manifest_path = write_ibs_multi_omics_split_manifest(
+                    Path(tmpdir) / "ibs_split.json",
+                    root_dir=root,
+                    train_ratio=0.7,
+                    validation_ratio=0.2,
+                    seed=0,
+                )
 
             payload = json.loads(manifest_path.read_text(encoding="utf-8"))
             all_patients = set(payload["patient_ids"])

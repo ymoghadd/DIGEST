@@ -26,7 +26,7 @@ from gbdt.evaluation import (
     run_proxy_robustness_suite,
 )
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import ModelComponentConfig
+from gbdt.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
 from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
 
 
@@ -146,6 +146,73 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         self.assertEqual(matched, "close")
 
+    def test_evaluate_model_splits_explicit_coupling_from_cross_domain_dependence(self) -> None:
+        kg = MechanisticKnowledgeGraph()
+        food = FoodItem("meal", "meal", {})
+        trajectories = [
+            PatientTrajectory(
+                patient_id="u1",
+                observations=[
+                    PatientObservation(1, food, SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0})),
+                    PatientObservation(2, food, SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0})),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="u2",
+                observations=[
+                    PatientObservation(1, food, SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})),
+                    PatientObservation(2, food, SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="u3",
+                observations=[
+                    PatientObservation(1, food, SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0})),
+                    PatientObservation(2, food, SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.5})),
+                ],
+            ),
+        ]
+        leaked_history_model = JointSymptomRiskModel(
+            knowledge_graph=kg,
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                intercept_gi={"bloating": 0.0},
+                intercept_mh={"anxiety": -2.0},
+                intercept_mh_burden=-2.0,
+                delta_mh={"anxiety": {"hist_gi_last": 4.0}},
+                delta_mh_burden={"hist_gi_last": 4.0},
+                rho={"anxiety": {"gi_burden": 0.0}},
+                rho_mh_burden={"gi_burden": 0.0},
+            ),
+            component_config=ModelComponentConfig(use_cross_domain_coupling=False, cross_domain_direction="none"),
+        )
+
+        leaked_summary = evaluate_model(trajectories, leaked_history_model, adapt_patients=False)
+
+        self.assertEqual(leaked_summary.explicit_coupling_spearman, 0.0)
+        self.assertEqual(leaked_summary.cross_domain_dependence_spearman, 0.0)
+
+        burden_coupled_model = JointSymptomRiskModel(
+            knowledge_graph=kg,
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                intercept_gi={"bloating": 0.0},
+                intercept_mh={"anxiety": -2.0},
+                intercept_mh_burden=-2.0,
+                rho={"anxiety": {"gi_burden": 4.0}},
+                rho_mh_burden={"gi_burden": 4.0},
+            ),
+            component_config=ModelComponentConfig(use_cross_domain_coupling=True, cross_domain_direction="gi_to_mh"),
+        )
+
+        coupled_summary = evaluate_model(trajectories, burden_coupled_model, adapt_patients=False)
+
+        self.assertGreater(coupled_summary.explicit_coupling_spearman, 0.0)
+        self.assertEqual(coupled_summary.coupling_spearman, coupled_summary.explicit_coupling_spearman)
+        self.assertGreater(coupled_summary.cross_domain_dependence_spearman, 0.0)
+
     def test_evaluate_model_uses_all_transitions_in_longer_trajectories(self) -> None:
         class StubModel:
             def predict_next_risk(self, food, previous_symptoms, context):
@@ -220,15 +287,15 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertEqual(summary.gi_auc, pooled_auc)
         self.assertEqual(summary.mh_auc, pooled_auc)
 
-    def test_evaluate_model_reports_nonzero_coupling_for_transition_level_gi_to_mh_effect(self) -> None:
+    def test_evaluate_model_reports_nonzero_coupling_for_transition_level_mh_to_gi_effect(self) -> None:
         class CoupledStubModel:
             def predict_next_risk(self, food, previous_symptoms, context):
                 del food, context
-                coupling = previous_symptoms.gi.get("bloating", 0.0)
+                coupling = previous_symptoms.mh.get("anxiety", 0.0)
                 return RiskVector(
                     gi={"bloating": coupling},
-                    mh={"anxiety": coupling},
-                    mh_burden=coupling,
+                    mh={"anxiety": 0.0},
+                    mh_burden=0.0,
                 )
 
         trajectories = [
@@ -238,13 +305,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("c1-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("c1-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -255,13 +322,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("c2-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("c2-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
+                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -287,20 +354,20 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         summary = evaluate_model(trajectories, CoupledStubModel(), adapt_patients=False)
 
-        self.assertGreater(summary.coupling_slope, 0.0)
-        self.assertGreater(summary.coupling_spearman, 0.0)
-        self.assertEqual(summary.coupling_transition_count, 3)
-        self.assertEqual(summary.coupling_usable_transition_count, 2)
+        self.assertGreater(summary.reverse_coupling_slope, 0.0)
+        self.assertGreater(summary.reverse_coupling_spearman, 0.0)
+        self.assertEqual(summary.reverse_coupling_transition_count, 3)
+        self.assertEqual(summary.reverse_coupling_usable_transition_count, 2)
 
-    def test_evaluate_model_coupling_ignores_zero_previous_gi_transitions(self) -> None:
+    def test_evaluate_model_coupling_ignores_zero_previous_mh_transitions(self) -> None:
         class CoupledStubModel:
             def predict_next_risk(self, food, previous_symptoms, context):
                 del food, context
-                coupling = previous_symptoms.gi.get("bloating", 0.0)
+                coupling = previous_symptoms.mh.get("anxiety", 0.0)
                 return RiskVector(
                     gi={"bloating": coupling},
-                    mh={"anxiety": coupling},
-                    mh_burden=coupling,
+                    mh={"anxiety": 0.0},
+                    mh_burden=0.0,
                 )
 
         trajectories = [
@@ -310,13 +377,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("z1-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("z1-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -327,7 +394,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("z2-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
@@ -344,13 +411,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("z3-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("z3-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
+                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -359,20 +426,20 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         summary = evaluate_model(trajectories, CoupledStubModel(), adapt_patients=False)
 
-        self.assertGreater(summary.coupling_slope, 0.0)
-        self.assertGreater(summary.coupling_spearman, 0.0)
-        self.assertEqual(summary.coupling_transition_count, 3)
-        self.assertEqual(summary.coupling_usable_transition_count, 2)
+        self.assertGreater(summary.reverse_coupling_slope, 0.0)
+        self.assertGreater(summary.reverse_coupling_spearman, 0.0)
+        self.assertEqual(summary.reverse_coupling_transition_count, 3)
+        self.assertEqual(summary.reverse_coupling_usable_transition_count, 2)
 
-    def test_evaluate_model_ablation_scrubs_gi_signal_from_history(self) -> None:
+    def test_evaluate_model_ablation_scrubs_mh_signal_from_history(self) -> None:
         class HistoryCoupledStubModel:
             def predict_next_risk(self, food, previous_symptoms, context, history=None):
                 del food, previous_symptoms, context
-                coupling = history[-1].symptoms.gi.get("bloating", 0.0) if history else 0.0
+                coupling = history[-1].symptoms.mh.get("anxiety", 0.0) if history else 0.0
                 return RiskVector(
-                    gi={"bloating": 0.0},
-                    mh={"anxiety": coupling},
-                    mh_burden=coupling,
+                    gi={"bloating": coupling},
+                    mh={"anxiety": 0.0},
+                    mh_burden=0.0,
                 )
 
         trajectories = [
@@ -382,13 +449,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("h1-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("h1-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -399,13 +466,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("h2-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("h2-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.5}),
+                        symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -431,20 +498,20 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         summary = evaluate_model(trajectories, HistoryCoupledStubModel(), adapt_patients=False)
 
-        self.assertGreater(summary.coupling_slope, 0.0)
-        self.assertGreater(summary.coupling_spearman, 0.0)
-        self.assertEqual(summary.coupling_transition_count, 3)
-        self.assertEqual(summary.coupling_usable_transition_count, 2)
+        self.assertGreater(summary.reverse_coupling_slope, 0.0)
+        self.assertGreater(summary.reverse_coupling_spearman, 0.0)
+        self.assertEqual(summary.reverse_coupling_transition_count, 3)
+        self.assertEqual(summary.reverse_coupling_usable_transition_count, 2)
 
     def test_evaluate_model_coupling_slope_preserves_negative_signed_association(self) -> None:
         class CoupledStubModel:
             def predict_next_risk(self, food, previous_symptoms, context):
                 del food, context
-                coupling = previous_symptoms.gi.get("bloating", 0.0)
+                coupling = previous_symptoms.mh.get("anxiety", 0.0)
                 return RiskVector(
                     gi={"bloating": coupling},
-                    mh={"anxiety": coupling},
-                    mh_burden=coupling,
+                    mh={"anxiety": 0.0},
+                    mh_burden=0.0,
                 )
 
         trajectories = [
@@ -454,13 +521,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("w1-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("w1-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.2}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -471,7 +538,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("w2-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.8}, mh={"anxiety": 1.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.8}, mh={"anxiety": 0.8}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
@@ -488,13 +555,13 @@ class EvaluationExtensionsTest(unittest.TestCase):
                     PatientObservation(
                         time_index=1,
                         food=FoodItem("w3-prev", "prev", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.2}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.2}),
                         context=ContextFeatures(),
                     ),
                     PatientObservation(
                         time_index=2,
                         food=FoodItem("w3-target", "target", {}),
-                        symptoms=SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0}),
+                        symptoms=SymptomState(gi={"bloating": 0.2}, mh={"anxiety": 0.0}),
                         context=ContextFeatures(),
                     ),
                 ],
@@ -520,9 +587,9 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         summary = evaluate_model(trajectories, CoupledStubModel(), adapt_patients=False)
 
-        self.assertLess(summary.coupling_slope, 0.0)
-        self.assertEqual(summary.coupling_transition_count, 4)
-        self.assertEqual(summary.coupling_usable_transition_count, 3)
+        self.assertLess(summary.reverse_coupling_slope, 0.0)
+        self.assertEqual(summary.reverse_coupling_transition_count, 4)
+        self.assertEqual(summary.reverse_coupling_usable_transition_count, 3)
 
     def test_auc_binarizes_soft_labels_for_ranking(self) -> None:
         predictions = [0.9, 0.8, 0.2, 0.1]
@@ -550,6 +617,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertIn("no_pathway_features", summaries)
         self.assertIn("no_symptom_history", summaries)
         self.assertIn("no_context_variables", summaries)
+        self.assertIn("no_cohort_offsets", summaries)
         self.assertIn("no_temporal_proxy", summaries)
         self.assertIn("no_warmup_or_engineered_coupling", summaries)
         self.assertIn("gi_only", summaries)
@@ -567,6 +635,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
                 use_context_variables=False,
                 use_temporal_recurrence=False,
                 use_cross_domain_coupling=False,
+                use_cohort_offsets=False,
                 use_temporal_proxy=False,
                 use_patient_warmup=False,
             ),
@@ -577,6 +646,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertFalse(model.component_config.use_context_variables)
         self.assertFalse(model.component_config.use_temporal_recurrence)
         self.assertFalse(model.component_config.use_cross_domain_coupling)
+        self.assertFalse(model.component_config.use_cohort_offsets)
         self.assertFalse(model.component_config.use_temporal_proxy)
         self.assertFalse(model.component_config.use_patient_warmup)
 
@@ -608,6 +678,22 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertIn("proposed", compared)
         self.assertIn("lr_fg", compared)
         self.assertIn("gbt_tabular", baselines)
+        self.assertIn("elastic_net", baselines)
+        self.assertIn("pgru", baselines)
+        self.assertIn("food4healthkg", baselines)
+        self.assertIn("pcgr", baselines)
+
+    def test_new_baselines_produce_risk_vectors(self) -> None:
+        trajectories = _trajectories()
+        kg = _knowledge_graph()
+        baselines = make_proposal_baselines(trajectories, kg)
+        previous = trajectories[0].observations[0]
+        target_food = trajectories[0].observations[1].food
+
+        for name in ("elastic_net", "pgru", "food4healthkg", "pcgr", "ar_ps"):
+            risk = baselines[name].predict_next_risk(target_food, previous.symptoms, previous.context)
+            self.assertTrue(risk.gi)
+            self.assertTrue(risk.mh)
 
     def test_doubly_robust_off_policy_evaluation_returns_valid_summary(self) -> None:
         trajectories = _trajectories()

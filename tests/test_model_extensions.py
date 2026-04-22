@@ -16,8 +16,10 @@ from gbdt.model import (
     GI_TO_MH_COUPLING_FLOOR,
     JointSymptomRiskModel,
     MH_TO_GI_COUPLING_FLOOR,
+    ModelComponentConfig,
     PatientParameters,
     _coupling_transition_weight,
+    _lagged_coupling_targets,
     _compute_positive_class_weights,
     _history_feature_values,
     _lagged_cross_domain_features,
@@ -98,6 +100,34 @@ class ModelExtensionTest(unittest.TestCase):
             _coupling_transition_weight(flat_previous, changing_current),
         )
 
+    def test_lagged_coupling_targets_ignore_small_future_changes(self) -> None:
+        ordered = [
+            PatientObservation(
+                time_index=1,
+                food=FoodItem("f1", "meal1", {}),
+                symptoms=SymptomState(gi={"bloating": 0.1}, mh={"anxiety": 0.2}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=2,
+                food=FoodItem("f2", "meal2", {}),
+                symptoms=SymptomState(gi={"bloating": 0.3}, mh={"anxiety": 0.22}),
+                context=ContextFeatures(),
+            ),
+            PatientObservation(
+                time_index=3,
+                food=FoodItem("f3", "meal3", {}),
+                symptoms=SymptomState(gi={"bloating": 0.4}, mh={"anxiety": 0.24}),
+                context=ContextFeatures(),
+            ),
+        ]
+
+        targets = _lagged_coupling_targets(ordered, 0, horizon=2, deadzone=0.05, baseline_mode="current")
+
+        self.assertGreater(targets["mh_future_delta"], 0.0)
+        self.assertEqual(targets["mh_future_direction_weight"], 0.0)
+        self.assertEqual(targets["mh_future_direction_label"], 1.0)
+
     def test_lagged_cross_domain_features_capture_gi_t_to_mh_t_plus_1_signal(self) -> None:
         history = [
             PatientObservation(
@@ -149,7 +179,11 @@ class ModelExtensionTest(unittest.TestCase):
             intercept_gi={"bloating": -0.8},
             intercept_mh={"anxiety": -0.7},
         )
-        return JointSymptomRiskModel(knowledge_graph=kg, parameters=params)
+        return JointSymptomRiskModel(
+            knowledge_graph=kg,
+            parameters=params,
+            component_config=ModelComponentConfig(use_family_features=True),
+        )
 
     def _build_training_trajectories(self) -> list[PatientTrajectory]:
         return [
@@ -321,12 +355,12 @@ class ModelExtensionTest(unittest.TestCase):
         ]
 
         weak = self._build_model()
-        weak.parameters.rho["anxiety"]["bloating"] = 0.0
-        weak.parameters.rho_mh_burden["bloating"] = 0.0
+        weak.parameters.rho["anxiety"]["gi_burden"] = 0.0
+        weak.parameters.rho_mh_burden["gi_burden"] = 0.0
 
         strong = self._build_model()
-        strong.parameters.rho["anxiety"]["bloating"] = 1.5
-        strong.parameters.rho_mh_burden["bloating"] = 1.5
+        strong.parameters.rho["anxiety"]["gi_burden"] = 1.5
+        strong.parameters.rho_mh_burden["gi_burden"] = 1.5
 
         self.assertLess(strong.training_loss(trajectories), weak.training_loss(trajectories))
 
@@ -341,8 +375,8 @@ class ModelExtensionTest(unittest.TestCase):
 
         params.clip_cross_domain_coupling()
 
-        self.assertEqual(params.rho["anxiety"]["bloating"], GI_TO_MH_COUPLING_FLOOR)
-        self.assertEqual(params.rho_mh_burden["bloating"], GI_TO_MH_BURDEN_COUPLING_FLOOR)
+        self.assertEqual(params.rho["anxiety"]["gi_burden"], GI_TO_MH_COUPLING_FLOOR)
+        self.assertEqual(params.rho_mh_burden["gi_burden"], GI_TO_MH_BURDEN_COUPLING_FLOOR)
 
     def test_direct_coupling_auxiliary_update_tracks_worsening_mh_delta(self) -> None:
         kg = MechanisticKnowledgeGraph(
@@ -423,7 +457,104 @@ class ModelExtensionTest(unittest.TestCase):
             l1_cross_domain=0.0,
         )
 
-        self.assertGreater(worsening.rho_mh_burden["bloating"], stable.rho_mh_burden["bloating"])
+        self.assertGreater(worsening.rho_mh_burden["gi_burden"], stable.rho_mh_burden["gi_burden"])
+
+    def test_lagged_direction_coupling_updates_track_future_direction(self) -> None:
+        kg = MechanisticKnowledgeGraph(
+            compound_to_family={"lactose": {"fodmap": 1.0}},
+            family_to_pathway={"fodmap": {"osmotic_load": 1.0}},
+        )
+
+        def build_params() -> PatientParameters:
+            params = PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                compound_family_weights={"lactose": {"fodmap": 1.0}},
+                beta_gi={"bloating": {"fodmap": 0.0}},
+                beta_mh={"anxiety": {"fodmap": 0.0}},
+                alpha_gi={"bloating": {"lactose": 0.0}},
+                alpha_mh={"anxiety": {"lactose": 0.0}},
+                gamma={"bloating": {"bloating": 0.0}},
+                lambda_mh={"anxiety": {"anxiety": 0.0}},
+                rho={"anxiety": {"bloating": 0.0}},
+                psi={"bloating": {"anxiety": 0.0}},
+                delta_gi={"bloating": {}},
+                delta_mh={"anxiety": {}},
+                eta_gi={"bloating": {"osmotic_load": 0.0}},
+                eta_mh={"anxiety": {"osmotic_load": 0.0}},
+                beta_mh_burden={"fodmap": 0.0},
+                alpha_mh_burden={"lactose": 0.0},
+                lambda_mh_burden={"anxiety": 0.0},
+                rho_mh_burden={"bloating": 0.0},
+                delta_mh_burden={},
+                eta_mh_burden={"osmotic_load": 0.0},
+                intercept_gi={"bloating": 0.0},
+                intercept_mh={"anxiety": 0.0},
+                intercept_mh_burden=0.0,
+            )
+            params.ensure_support([], kg)
+            return params
+
+        worsening = build_params()
+        worsening_priors = worsening.clone()
+        improving = build_params()
+        improving_priors = improving.clone()
+
+        worsening_transition = [
+            (
+                {"lactose": 1.0},
+                {"bloating": 1.0},
+                {"anxiety": 0.0},
+                {},
+                [],
+                {
+                    "mh::anxiety": 1.0,
+                    "mh_burden": 1.0,
+                    "mh_future_delta": 0.8,
+                    "mh_future_direction_label": 1.0,
+                    "mh_future_direction_weight": 1.0,
+                },
+            )
+        ]
+        improving_transition = [
+            (
+                {"lactose": 1.0},
+                {"bloating": 1.0},
+                {"anxiety": 1.0},
+                {},
+                [],
+                {
+                    "mh::anxiety": 0.0,
+                    "mh_burden": 0.0,
+                    "mh_future_delta": -0.8,
+                    "mh_future_direction_label": 0.0,
+                    "mh_future_direction_weight": 1.0,
+                },
+            )
+        ]
+
+        worsening.train_epoch(
+            worsening_transition,
+            kg,
+            worsening_priors,
+            learning_rate=0.1,
+            prior_strength=0.0,
+            l1_cross_domain=0.0,
+            coupling_target_mode="lagged_direction",
+            coupling_aux_reg_weight=0.1,
+        )
+        improving.train_epoch(
+            improving_transition,
+            kg,
+            improving_priors,
+            learning_rate=0.1,
+            prior_strength=0.0,
+            l1_cross_domain=0.0,
+            coupling_target_mode="lagged_direction",
+            coupling_aux_reg_weight=0.1,
+        )
+
+        self.assertGreater(worsening.rho_mh_burden["gi_burden"], improving.rho_mh_burden["gi_burden"])
 
     def test_population_fit_updates_cross_domain_weights(self) -> None:
         model = self._build_model()
@@ -438,23 +569,23 @@ class ModelExtensionTest(unittest.TestCase):
         )
 
         self.assertNotEqual(
-            trained.parameters.rho["anxiety"]["bloating"],
-            model.parameters.rho["anxiety"]["bloating"],
+            trained.parameters.rho["anxiety"]["gi_burden"],
+            model.parameters.rho["anxiety"]["gi_burden"],
         )
         self.assertNotEqual(
-            trained.parameters.psi["bloating"]["anxiety"],
-            model.parameters.psi["bloating"]["anxiety"],
+            trained.parameters.psi["bloating"]["mh_burden"],
+            model.parameters.psi["bloating"]["mh_burden"],
         )
         self.assertGreaterEqual(
-            trained.parameters.psi["bloating"]["anxiety"],
+            trained.parameters.psi["bloating"]["mh_burden"],
             MH_TO_GI_COUPLING_FLOOR,
         )
         self.assertGreaterEqual(
-            trained.parameters.rho["anxiety"]["bloating"],
+            trained.parameters.rho["anxiety"]["gi_burden"],
             GI_TO_MH_COUPLING_FLOOR,
         )
         self.assertGreaterEqual(
-            trained.parameters.rho_mh_burden["bloating"],
+            trained.parameters.rho_mh_burden["gi_burden"],
             GI_TO_MH_BURDEN_COUPLING_FLOOR,
         )
 
@@ -599,6 +730,8 @@ class ModelExtensionTest(unittest.TestCase):
         self.assertIn("gi_delta", transitions[0][5])
         self.assertIn("mh_delta::anxiety", transitions[0][5])
         self.assertIn("coupling_transition_weight", transitions[0][5])
+        self.assertIn("mh_future_delta", transitions[0][5])
+        self.assertIn("mh_future_direction_label", transitions[0][5])
 
     def test_model_save_and_load_round_trip(self) -> None:
         model = self._build_model()

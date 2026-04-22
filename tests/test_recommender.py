@@ -10,7 +10,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import JointSymptomRiskModel, PatientParameters
+from gbdt.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
 from gbdt.recommender import GBDTRecommender
 from gbdt.schemas import CandidateFoodScore, ContextFeatures, FoodItem, PatientObservation, RiskVector, SymptomState
 
@@ -28,6 +28,14 @@ class StubLLMClient:
 
 
 class RecommenderTest(unittest.TestCase):
+    @staticmethod
+    def _family_model(kg: MechanisticKnowledgeGraph, params: PatientParameters) -> JointSymptomRiskModel:
+        return JointSymptomRiskModel(
+            knowledge_graph=kg,
+            parameters=params,
+            component_config=ModelComponentConfig(use_family_features=True),
+        )
+
     def test_recommender_prefers_lower_joint_risk_food(self) -> None:
         kg = MechanisticKnowledgeGraph(
             compound_to_family={
@@ -53,7 +61,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_gi={"bloating": -1.0},
             intercept_mh={"anxiety": -1.2},
         )
-        model = JointSymptomRiskModel(knowledge_graph=kg, parameters=params)
+        model = self._family_model(kg, params)
         recommender = GBDTRecommender(model=model, alpha=0.5)
 
         foods = [
@@ -99,7 +107,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_mh={"anxiety": -1.2},
         )
         recommender = GBDTRecommender(
-            model=JointSymptomRiskModel(knowledge_graph=kg, parameters=params),
+            model=self._family_model(kg, params),
             alpha=0.5,
         )
         foods = [
@@ -141,7 +149,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_mh={"anxiety": -1.2},
         )
         recommender = GBDTRecommender(
-            model=JointSymptomRiskModel(knowledge_graph=kg, parameters=params),
+            model=self._family_model(kg, params),
             alpha=0.5,
         )
         foods = [
@@ -188,7 +196,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_mh={"anxiety": -1.2},
         )
         recommender = GBDTRecommender(
-            model=JointSymptomRiskModel(knowledge_graph=kg, parameters=params),
+            model=self._family_model(kg, params),
             alpha=0.5,
         )
         foods = [
@@ -303,7 +311,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_mh={"anxiety": -1.2},
         )
         recommender = GBDTRecommender(
-            model=JointSymptomRiskModel(knowledge_graph=kg, parameters=params),
+            model=self._family_model(kg, params),
             alpha=0.5,
             anchor_family_retention_weight=0.5,
         )

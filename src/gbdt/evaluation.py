@@ -75,38 +75,132 @@ def train_test_split_by_patient(
     *,
     seed: int | None = None,
 ) -> tuple[list[PatientTrajectory], list[PatientTrajectory], list[PatientTrajectory]]:
-    def cohort_key(trajectory: PatientTrajectory) -> str:
-        if trajectory.patient_id.startswith("ibs_multi_omics::"):
-            return "ibs_multi_omics"
-        if trajectory.patient_id.startswith("ai4fooddb-temporal::"):
-            return "ai4fooddb_temporal"
-        if trajectory.patient_id.startswith("ai4fooddb::"):
-            return "ai4fooddb"
-        return "nhanes"
-
     rng = Random(seed)
-    by_cohort: dict[str, list[PatientTrajectory]] = {}
-    for trajectory in trajectories:
-        by_cohort.setdefault(cohort_key(trajectory), []).append(trajectory)
-
     train: list[PatientTrajectory] = []
     validation: list[PatientTrajectory] = []
     test: list[PatientTrajectory] = []
-    for cohort_trajectories in by_cohort.values():
-        shuffled = list(cohort_trajectories)
-        if seed is not None:
-            rng.shuffle(shuffled)
-        train_count, validation_count, test_count = _allocate_split_counts(
-            len(shuffled),
-            train_ratio,
-            validation_ratio,
+    split_names = ("train", "validation", "test")
+    grouped: dict[str, dict[tuple[object, ...], list[PatientTrajectory]]] = {}
+    for trajectory in trajectories:
+        grouped.setdefault(_split_cohort_key(trajectory), {}).setdefault(
+            _trajectory_stratification_key(trajectory),
+            [],
+        ).append(trajectory)
+
+    for by_signature in grouped.values():
+        cohort_total = sum(len(items) for items in by_signature.values())
+        target_counts = dict(
+            zip(
+                split_names,
+                _allocate_split_counts(cohort_total, train_ratio, validation_ratio),
+                strict=True,
+            )
         )
-        train_end = train_count
-        validation_end = train_count + validation_count
-        train.extend(shuffled[:train_end])
-        validation.extend(shuffled[train_end:validation_end])
-        test.extend(shuffled[validation_end:validation_end + test_count])
+        assigned_counts = {name: 0 for name in split_names}
+        split_items = {name: [] for name in split_names}
+        groups = list(by_signature.values())
+        if seed is not None:
+            rng.shuffle(groups)
+        groups.sort(key=len)
+        for group in groups:
+            shuffled = list(group)
+            if seed is not None:
+                rng.shuffle(shuffled)
+            desired_group_counts = _stratified_group_split_counts(
+                len(shuffled),
+                train_ratio,
+                validation_ratio,
+                target_counts,
+            )
+            planned: list[str] = []
+            for name in split_names:
+                planned.extend([name] * desired_group_counts[name])
+            if seed is not None:
+                rng.shuffle(planned)
+            planned.sort(key=lambda name: (assigned_counts[name] - target_counts[name], assigned_counts[name]))
+            for trajectory, planned_name in zip(shuffled, planned, strict=False):
+                if assigned_counts[planned_name] < target_counts[planned_name]:
+                    chosen = planned_name
+                else:
+                    eligible = [
+                        name
+                        for name in split_names
+                        if desired_group_counts[name] > 0 and assigned_counts[name] < target_counts[name]
+                    ]
+                    chosen = (
+                        min(eligible, key=lambda name: (assigned_counts[name] / max(target_counts[name], 1), assigned_counts[name]))
+                        if eligible
+                        else planned_name
+                    )
+                split_items[chosen].append(trajectory)
+                assigned_counts[chosen] += 1
+        train.extend(split_items["train"])
+        validation.extend(split_items["validation"])
+        test.extend(split_items["test"])
     return train, validation, test
+
+
+def _stratified_group_split_counts(
+    total: int,
+    train_ratio: float,
+    validation_ratio: float,
+    cohort_targets: dict[str, int],
+) -> dict[str, int]:
+    names = ("train", "validation", "test")
+    counts = dict(zip(names, _allocate_split_counts(total, train_ratio, validation_ratio), strict=True))
+    active = [name for name in names if cohort_targets.get(name, 0) > 0]
+    if total >= len(active):
+        for name in active:
+            if counts[name] == 0:
+                donor = max(
+                    (candidate for candidate in names if candidate != name and counts[candidate] > 1),
+                    key=lambda candidate: counts[candidate],
+                    default=None,
+                )
+                if donor is not None:
+                    counts[donor] -= 1
+                    counts[name] += 1
+    return counts
+
+
+def _split_cohort_key(trajectory: PatientTrajectory) -> str:
+    if trajectory.patient_id.startswith("flaredown::"):
+        return "flaredown"
+    if trajectory.patient_id.startswith("ibs_multi_omics::"):
+        return "ibs_multi_omics"
+    if trajectory.patient_id.startswith("ai4fooddb-temporal::"):
+        return "ai4fooddb_temporal"
+    if trajectory.patient_id.startswith("ai4fooddb::"):
+        return "ai4fooddb"
+    return "nhanes"
+
+
+def _event_count(values: dict[str, float], threshold: float = SOFT_LABEL_EVENT_THRESHOLD) -> int:
+    return sum(1 for value in values.values() if value >= threshold)
+
+
+def _trajectory_stratification_key(trajectory: PatientTrajectory) -> tuple[object, ...]:
+    observations = trajectory.observations
+    previous = observations[0]
+    target = observations[1] if len(observations) >= 2 else observations[-1]
+    previous_context = previous.context.values
+    target_context = target.context.values
+    cohort_subtype = (
+        "healthy"
+        if max(previous_context.get("ibs_healthy", 0.0), target_context.get("ibs_healthy", 0.0)) > 0.5
+        else "ibs_c"
+        if max(previous_context.get("ibs_c", 0.0), target_context.get("ibs_c", 0.0)) > 0.5
+        else "ibs_d"
+        if max(previous_context.get("ibs_d", 0.0), target_context.get("ibs_d", 0.0)) > 0.5
+        else "generic"
+    )
+    return (
+        _split_cohort_key(trajectory),
+        min(len(observations), 4),
+        1 if _event_count(target.symptoms.mh) > 0 else 0,
+        1 if previous_context.get("ibs_flare", 0.0) >= 0.5 or target_context.get("ibs_flare", 0.0) >= 0.5 else 0,
+        cohort_subtype,
+    )
 
 
 def _brier(predictions: list[float], labels: list[float]) -> float:
@@ -270,7 +364,27 @@ class EvaluationSummary:
     coupling_spearman: float
     coupling_transition_count: int
     coupling_usable_transition_count: int
+    reverse_coupling_slope: float
+    reverse_coupling_spearman: float
+    reverse_coupling_transition_count: int
+    reverse_coupling_usable_transition_count: int
     symptom_reduction_rate: float
+    explicit_coupling_slope: float = 0.0
+    explicit_coupling_spearman: float = 0.0
+    explicit_coupling_transition_count: int = 0
+    explicit_coupling_usable_transition_count: int = 0
+    reverse_explicit_coupling_slope: float = 0.0
+    reverse_explicit_coupling_spearman: float = 0.0
+    reverse_explicit_coupling_transition_count: int = 0
+    reverse_explicit_coupling_usable_transition_count: int = 0
+    cross_domain_dependence_slope: float = 0.0
+    cross_domain_dependence_spearman: float = 0.0
+    cross_domain_dependence_transition_count: int = 0
+    cross_domain_dependence_usable_transition_count: int = 0
+    reverse_cross_domain_dependence_slope: float = 0.0
+    reverse_cross_domain_dependence_spearman: float = 0.0
+    reverse_cross_domain_dependence_transition_count: int = 0
+    reverse_cross_domain_dependence_usable_transition_count: int = 0
 
 
 @dataclass(slots=True, frozen=True)
@@ -399,6 +513,19 @@ def _ablate_gi_history(history: list[PatientObservation]) -> list[PatientObserva
             symptoms=SymptomState(
                 gi={name: 0.0 for name in observation.symptoms.gi},
                 mh=dict(observation.symptoms.mh),
+            ),
+        )
+        for observation in history
+    ]
+
+
+def _ablate_mh_history(history: list[PatientObservation]) -> list[PatientObservation]:
+    return [
+        replace(
+            observation,
+            symptoms=SymptomState(
+                gi=dict(observation.symptoms.gi),
+                mh={name: 0.0 for name in observation.symptoms.mh},
             ),
         )
         for observation in history
@@ -1014,6 +1141,7 @@ def _coupling_pair_metrics(
     model,
     *,
     adapt_patients: bool = False,
+    direction: str = "gi_to_mh",
 ) -> tuple[float, float, int, int]:
     transition_predictions: list[float] = []
     transition_observations: list[float] = []
@@ -1024,28 +1152,41 @@ def _coupling_pair_metrics(
         adapt_patients=adapt_patients,
     ):
         transition_count += 1
-        if _burden(previous.symptoms.gi) <= 1e-12:
-            continue
         transition_context = ContextFeatures(values=_transition_context(previous, target))
-        base_risk = _predict_transition_risk(working_model, previous, target, history)
-        target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
-        previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
-        predicted_short_horizon_mh = {
-            symptom: base_risk.mh.get(symptom, 0.0)
-            for symptom in target_short_horizon_mh
-        }
-        predicted_base_burden = (
-            base_risk.mh_burden
-            if base_risk.mh_burden is not None
-            else _burden(predicted_short_horizon_mh)
-        )
-        observed_target_burden = _burden(target_short_horizon_mh)
-        observed_previous_burden = _burden(previous_short_horizon_mh)
-        ablated_previous = SymptomState(
-            gi={name: 0.0 for name in previous.symptoms.gi},
-            mh=dict(previous.symptoms.mh),
-        )
-        ablated_history = _ablate_gi_history(history)
+        if direction == "mh_to_gi":
+            if _burden(previous.symptoms.mh) <= 1e-12:
+                continue
+            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            predicted_base_burden = _burden(base_risk.gi)
+            observed_target_burden = _burden(target.symptoms.gi)
+            observed_previous_burden = _burden(previous.symptoms.gi)
+            ablated_previous = SymptomState(
+                gi=dict(previous.symptoms.gi),
+                mh={name: 0.0 for name in previous.symptoms.mh},
+            )
+            ablated_history = _ablate_mh_history(history)
+        else:
+            if _burden(previous.symptoms.gi) <= 1e-12:
+                continue
+            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+            previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
+            predicted_short_horizon_mh = {
+                symptom: base_risk.mh.get(symptom, 0.0)
+                for symptom in target_short_horizon_mh
+            }
+            predicted_base_burden = (
+                base_risk.mh_burden
+                if base_risk.mh_burden is not None
+                else _burden(predicted_short_horizon_mh)
+            )
+            observed_target_burden = _burden(target_short_horizon_mh)
+            observed_previous_burden = _burden(previous_short_horizon_mh)
+            ablated_previous = SymptomState(
+                gi={name: 0.0 for name in previous.symptoms.gi},
+                mh=dict(previous.symptoms.mh),
+            )
+            ablated_history = _ablate_gi_history(history)
         try:
             ablated_risk = working_model.predict_next_risk(
                 target.food,
@@ -1055,18 +1196,112 @@ def _coupling_pair_metrics(
             )
         except TypeError:
             ablated_risk = working_model.predict_next_risk(target.food, ablated_previous, transition_context)
-        ablated_short_horizon_mh = {
-            symptom: ablated_risk.mh.get(symptom, 0.0)
-            for symptom in target_short_horizon_mh
-        }
-        predicted_ablated_burden = (
-            ablated_risk.mh_burden
-            if ablated_risk.mh_burden is not None
-            else _burden(ablated_short_horizon_mh)
-        )
+        if direction == "mh_to_gi":
+            predicted_ablated_burden = _burden(ablated_risk.gi)
+        else:
+            ablated_short_horizon_mh = {
+                symptom: ablated_risk.mh.get(symptom, 0.0)
+                for symptom in target_short_horizon_mh
+            }
+            predicted_ablated_burden = (
+                ablated_risk.mh_burden
+                if ablated_risk.mh_burden is not None
+                else _burden(ablated_short_horizon_mh)
+            )
         transition_predictions.append(predicted_base_burden - predicted_ablated_burden)
         # Keep the observed burden change signed: improvements are evidence against
-        # the predicted GI->MH coupling effect and should remain in the metric.
+        # the predicted cross-domain coupling effect and should remain in the metric.
+        transition_observations.append(observed_target_burden - observed_previous_burden)
+    if len(transition_predictions) < 2:
+        return 0.0, 0.0, transition_count, len(transition_predictions)
+    return (
+        _regression_slope(transition_predictions, transition_observations),
+        _spearman(transition_predictions, transition_observations),
+        transition_count,
+        len(transition_predictions),
+    )
+
+
+def _explicit_coupling_ablated_model(model, *, direction: str):
+    if not isinstance(model, JointSymptomRiskModel):
+        return None
+    params = model.parameters.clone()
+    if direction == "mh_to_gi":
+        params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+    else:
+        params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
+        params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+    return JointSymptomRiskModel(
+        knowledge_graph=model.knowledge_graph,
+        parameters=params,
+        treatment_model=model.treatment_model,
+        component_config=model.component_config,
+    )
+
+
+def _explicit_coupling_pair_metrics(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    adapt_patients: bool = False,
+    direction: str = "gi_to_mh",
+) -> tuple[float, float, int, int]:
+    transition_predictions: list[float] = []
+    transition_observations: list[float] = []
+    transition_count = 0
+    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+    ):
+        transition_count += 1
+        if direction == "mh_to_gi":
+            if _burden(previous.symptoms.mh) <= 1e-12:
+                continue
+            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            predicted_base_burden = _burden(base_risk.gi)
+            observed_target_burden = _burden(target.symptoms.gi)
+            observed_previous_burden = _burden(previous.symptoms.gi)
+        else:
+            if _burden(previous.symptoms.gi) <= 1e-12:
+                continue
+            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+            previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
+            predicted_short_horizon_mh = {
+                symptom: base_risk.mh.get(symptom, 0.0)
+                for symptom in target_short_horizon_mh
+            }
+            predicted_base_burden = (
+                base_risk.mh_burden
+                if base_risk.mh_burden is not None
+                else _burden(predicted_short_horizon_mh)
+            )
+            observed_target_burden = _burden(target_short_horizon_mh)
+            observed_previous_burden = _burden(previous_short_horizon_mh)
+
+        ablated_model = _explicit_coupling_ablated_model(working_model, direction=direction)
+        if ablated_model is None:
+            return _coupling_pair_metrics(
+                trajectories,
+                model,
+                adapt_patients=adapt_patients,
+                direction=direction,
+            )
+        ablated_risk = _predict_transition_risk(ablated_model, previous, target, history)
+        if direction == "mh_to_gi":
+            predicted_ablated_burden = _burden(ablated_risk.gi)
+        else:
+            ablated_short_horizon_mh = {
+                symptom: ablated_risk.mh.get(symptom, 0.0)
+                for symptom in target_short_horizon_mh
+            }
+            predicted_ablated_burden = (
+                ablated_risk.mh_burden
+                if ablated_risk.mh_burden is not None
+                else _burden(ablated_short_horizon_mh)
+            )
+        transition_predictions.append(predicted_base_burden - predicted_ablated_burden)
         transition_observations.append(observed_target_burden - observed_previous_burden)
     if len(transition_predictions) < 2:
         return 0.0, 0.0, transition_count, len(transition_predictions)
@@ -1091,10 +1326,29 @@ def evaluate_model(
         if score is not None
     ]
     pooled = _population_level_predictions(trajectories, model, adapt_patients=adapt_patients)
-    coupling_slope, coupling_spearman, coupling_transition_count, coupling_usable_transition_count = _coupling_pair_metrics(
+    cross_domain_slope, cross_domain_spearman, cross_domain_transition_count, cross_domain_usable_transition_count = _coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        direction="gi_to_mh",
+    )
+    reverse_cross_domain_slope, reverse_cross_domain_spearman, reverse_cross_domain_transition_count, reverse_cross_domain_usable_transition_count = _coupling_pair_metrics(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        direction="mh_to_gi",
+    )
+    explicit_coupling_slope, explicit_coupling_spearman, explicit_coupling_transition_count, explicit_coupling_usable_transition_count = _explicit_coupling_pair_metrics(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        direction="gi_to_mh",
+    )
+    reverse_explicit_coupling_slope, reverse_explicit_coupling_spearman, reverse_explicit_coupling_transition_count, reverse_explicit_coupling_usable_transition_count = _explicit_coupling_pair_metrics(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        direction="mh_to_gi",
     )
     if not patient_scores:
         return EvaluationSummary(
@@ -1111,11 +1365,31 @@ def evaluate_model(
             mh_short_horizon_burden_rmse=0.0,
             mh_short_horizon_delta_mae=0.0,
             mh_short_horizon_delta_rmse=0.0,
-            coupling_slope=0.0,
-            coupling_spearman=0.0,
-            coupling_transition_count=coupling_transition_count,
-            coupling_usable_transition_count=coupling_usable_transition_count,
+            coupling_slope=explicit_coupling_slope,
+            coupling_spearman=explicit_coupling_spearman,
+            coupling_transition_count=explicit_coupling_transition_count,
+            coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+            reverse_coupling_slope=reverse_explicit_coupling_slope,
+            reverse_coupling_spearman=reverse_explicit_coupling_spearman,
+            reverse_coupling_transition_count=reverse_explicit_coupling_transition_count,
+            reverse_coupling_usable_transition_count=reverse_explicit_coupling_usable_transition_count,
             symptom_reduction_rate=0.0,
+            explicit_coupling_slope=explicit_coupling_slope,
+            explicit_coupling_spearman=explicit_coupling_spearman,
+            explicit_coupling_transition_count=explicit_coupling_transition_count,
+            explicit_coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+            reverse_explicit_coupling_slope=reverse_explicit_coupling_slope,
+            reverse_explicit_coupling_spearman=reverse_explicit_coupling_spearman,
+            reverse_explicit_coupling_transition_count=reverse_explicit_coupling_transition_count,
+            reverse_explicit_coupling_usable_transition_count=reverse_explicit_coupling_usable_transition_count,
+            cross_domain_dependence_slope=cross_domain_slope,
+            cross_domain_dependence_spearman=cross_domain_spearman,
+            cross_domain_dependence_transition_count=cross_domain_transition_count,
+            cross_domain_dependence_usable_transition_count=cross_domain_usable_transition_count,
+            reverse_cross_domain_dependence_slope=reverse_cross_domain_slope,
+            reverse_cross_domain_dependence_spearman=reverse_cross_domain_spearman,
+            reverse_cross_domain_dependence_transition_count=reverse_cross_domain_transition_count,
+            reverse_cross_domain_dependence_usable_transition_count=reverse_cross_domain_usable_transition_count,
         )
 
     return EvaluationSummary(
@@ -1132,11 +1406,31 @@ def evaluate_model(
         mh_short_horizon_burden_rmse=sum(score["mh_short_horizon_burden_rmse"] for score in patient_scores) / len(patient_scores),
         mh_short_horizon_delta_mae=sum(score["mh_short_horizon_delta_mae"] for score in patient_scores) / len(patient_scores),
         mh_short_horizon_delta_rmse=sum(score["mh_short_horizon_delta_rmse"] for score in patient_scores) / len(patient_scores),
-        coupling_slope=coupling_slope,
-        coupling_spearman=coupling_spearman,
-        coupling_transition_count=coupling_transition_count,
-        coupling_usable_transition_count=coupling_usable_transition_count,
+        coupling_slope=explicit_coupling_slope,
+        coupling_spearman=explicit_coupling_spearman,
+        coupling_transition_count=explicit_coupling_transition_count,
+        coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+        reverse_coupling_slope=reverse_explicit_coupling_slope,
+        reverse_coupling_spearman=reverse_explicit_coupling_spearman,
+        reverse_coupling_transition_count=reverse_explicit_coupling_transition_count,
+        reverse_coupling_usable_transition_count=reverse_explicit_coupling_usable_transition_count,
         symptom_reduction_rate=sum(score["symptom_reduction_rate"] for score in patient_scores) / len(patient_scores),
+        explicit_coupling_slope=explicit_coupling_slope,
+        explicit_coupling_spearman=explicit_coupling_spearman,
+        explicit_coupling_transition_count=explicit_coupling_transition_count,
+        explicit_coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+        reverse_explicit_coupling_slope=reverse_explicit_coupling_slope,
+        reverse_explicit_coupling_spearman=reverse_explicit_coupling_spearman,
+        reverse_explicit_coupling_transition_count=reverse_explicit_coupling_transition_count,
+        reverse_explicit_coupling_usable_transition_count=reverse_explicit_coupling_usable_transition_count,
+        cross_domain_dependence_slope=cross_domain_slope,
+        cross_domain_dependence_spearman=cross_domain_spearman,
+        cross_domain_dependence_transition_count=cross_domain_transition_count,
+        cross_domain_dependence_usable_transition_count=cross_domain_usable_transition_count,
+        reverse_cross_domain_dependence_slope=reverse_cross_domain_slope,
+        reverse_cross_domain_dependence_spearman=reverse_cross_domain_spearman,
+        reverse_cross_domain_dependence_transition_count=reverse_cross_domain_transition_count,
+        reverse_cross_domain_dependence_usable_transition_count=reverse_cross_domain_usable_transition_count,
     )
 
 
@@ -1338,10 +1632,12 @@ def ablate_joint_model(
     model: JointSymptomRiskModel,
     *,
     no_gba_coupling: bool = False,
+    cross_domain_direction: str | None = None,
     no_temporal_dependencies: bool = False,
     no_pathway_features: bool = False,
     no_symptom_history: bool = False,
     no_context_variables: bool = False,
+    no_cohort_offsets: bool = False,
     no_temporal_proxy: bool = False,
     no_warmup_or_engineered_coupling: bool = False,
     gi_only: bool = False,
@@ -1354,7 +1650,25 @@ def ablate_joint_model(
         params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
         params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
         params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
-        config = replace(config, use_cross_domain_coupling=False)
+        config = replace(config, use_cross_domain_coupling=False, cross_domain_direction="none")
+    elif cross_domain_direction is not None:
+        direction = str(cross_domain_direction)
+        if direction == "none":
+            params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
+            params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+            params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+            config = replace(config, use_cross_domain_coupling=False, cross_domain_direction="none")
+        elif direction == "gi_to_mh":
+            params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+            config = replace(config, use_cross_domain_coupling=True, cross_domain_direction="gi_to_mh")
+        elif direction == "mh_to_gi":
+            params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
+            params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+            config = replace(config, use_cross_domain_coupling=True, cross_domain_direction="mh_to_gi")
+        elif direction == "both":
+            config = replace(config, use_cross_domain_coupling=True, cross_domain_direction="both")
+        else:
+            raise ValueError(f"Unsupported cross_domain_direction: {direction}")
     if no_temporal_dependencies:
         params.gamma = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.gamma.items()}
         params.lambda_mh = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.lambda_mh.items()}
@@ -1374,6 +1688,8 @@ def ablate_joint_model(
         config = replace(config, use_symptom_history=False)
     if no_context_variables:
         config = replace(config, use_context_variables=False)
+    if no_cohort_offsets:
+        config = replace(config, use_cohort_offsets=False)
     if no_temporal_proxy:
         config = replace(config, use_temporal_proxy=False)
     if no_warmup_or_engineered_coupling:
@@ -1416,6 +1732,7 @@ def run_ablation_suite(
         "no_pathway_features": ablate_joint_model(model, no_pathway_features=True),
         "no_symptom_history": ablate_joint_model(model, no_symptom_history=True),
         "no_context_variables": ablate_joint_model(model, no_context_variables=True),
+        "no_cohort_offsets": ablate_joint_model(model, no_cohort_offsets=True),
         "no_temporal_proxy": ablate_joint_model(model, no_temporal_proxy=True),
         "no_warmup_or_engineered_coupling": ablate_joint_model(model, no_warmup_or_engineered_coupling=True),
         "gi_only": ablate_joint_model(model, gi_only=True),

@@ -91,7 +91,8 @@ There are two AI4FoodDB loader modes in this repository:
 2. `load_ai4fooddb_temporal_population_dataset()`: a day-level loader that
    uses FoodNExtDB meal-image labels for food names, derives GI proxy targets
    from the available longitudinal streams, and uses observed daily stress as
-   the mental-health label.
+   the mental-health label. Treat this loader as weak supervision / proxy-task
+   pretraining rather than clean outcome validation.
 
 To train, validate, and test on temporal AI4FoodDB only, with the built-in
 0.7 / 0.2 / 0.1 patient split and artifact export (`summary.json`,
@@ -112,9 +113,14 @@ If you want pooled NHANES + temporal AI4FoodDB instead, replace
 
 The preferred dataset role assignment in this repository is now:
 
-1. pretrain on temporal AI4FoodDB to learn structured food representations
-2. fine-tune on Flaredown to learn real observed trigger -> GI / MH dynamics
-3. evaluate externally on IBS multi-omics to test cross-domain coupling and temporal generalization
+1. pretrain on temporal AI4FoodDB to learn structured food representations on a proxy task
+2. fine-tune on Flaredown to learn observed trigger -> GI / MH dynamics
+3. evaluate externally on IBS multi-omics as a proxy-task transfer check, not a substitute for observed-label validation
+
+The default structural model configuration is pathway-only with the temporal
+proxy disabled. Compound and family layers remain available for ablations, but
+the main model now treats the knowledge graph as a fixed feature extractor
+instead of stacking compounds, families, and pathways into the same logits.
 
 Pretrain on temporal AI4FoodDB:
 
@@ -171,6 +177,61 @@ in one command, use:
 The script is parameterized through environment variables such as
 `ROOT_DATA_DIR`, `MODEL_SEEDS`, `USE_LLM_TRAIN`, `PRETRAIN_EPOCHS`, and
 `FINETUNE_EPOCHS`.
+
+## Script Commands
+
+Run shell scripts from the repository root after installing the package:
+
+```bash
+python -m pip install -e .
+```
+
+All scripts default to `ROOT_DATA_DIR=/home/ubuntu/data`. Override it, and any
+other environment variable shown in a script header, by prefixing the command:
+
+```bash
+ROOT_DATA_DIR=/path/to/data MODEL_SEEDS=0,1,2 ./scripts/run_coupling_v2_pipeline.sh
+```
+
+Available scripts:
+
+| Script | Command | What it does |
+| --- | --- | --- |
+| Primary Flaredown + secondary IBS pipeline | `./scripts/run_primary_flaredown_secondary_ibs_pipeline.sh` | Pretrains on temporal AI4FoodDB, fine-tunes one Flaredown model, evaluates held-out Flaredown patients, optionally writes an IBS split, trains an IBS scratch baseline, and compares the Flaredown model on IBS. Use this for the clearest primary/secondary evaluation story. |
+| Coupling v2 multi-seed pipeline | `./scripts/run_coupling_v2_pipeline.sh` | Runs temporal AI4FoodDB pretraining, multi-seed Flaredown fine-tuning, IBS split creation, per-seed IBS evaluation, and aggregate IBS comparison. Optional `RUN_COHORT_OFFSET_COMPARISON=1` adds with-vs-without cohort-offset suites. |
+| Single-seed pretrain + Flaredown + IBS fine-tune | `./scripts/run_pretrain_flaredown_and_ibs.sh` | Pretrains temporal AI4FoodDB, fine-tunes and evaluates one Flaredown model, then fine-tunes and evaluates one IBS model on a patient split. This treats IBS as a fine-tuning target rather than only external evaluation. |
+| Multi-seed directional coupling study | `./scripts/run_pretrain_flaredown_and_ibs_multi_seed.sh` | Runs a larger study across coupling directions (`both`, `gi_to_mh`, `mh_to_gi`, `none` by default), Flaredown model seeds, and IBS split seeds. Supports step gating with `START_STEP` and `END_STEP`. |
+| Flaredown coupled vs no-coupling paired comparison | `./scripts/run_flaredown_coupled_vs_no_coupling.sh` | Trains coupled and no-coupling Flaredown multi-seed suites from the same pretrained model, compares matched seeds, and writes a paired aggregate JSON. |
+| Flaredown cohort offsets vs no offsets | `bash scripts/run_flaredown_cohort_offsets_vs_no_offsets.sh` | Reuses or trains with-cohort-offset and no-cohort-offset Flaredown models, evaluates both on Flaredown and optionally IBS, then writes a metric delta report. Requires an IBS split manifest if `RUN_IBS_EVAL=1`. |
+| Flaredown coupling uncertainty | `python scripts/eval_flaredown_coupling_uncertainty.py --suite-dir /path/to/flaredown_suite --flaredown-root /home/ubuntu/data/FlareDown.csv` | Runs eval-only patient bootstrap and transition permutation uncertainty estimates for explicit coupling and cross-domain dependence metrics from a Flaredown multi-seed suite. |
+
+Useful examples:
+
+```bash
+# Recommended primary story: Flaredown is primary, IBS is secondary external validation.
+./scripts/run_primary_flaredown_secondary_ibs_pipeline.sh
+
+# Skip IBS scratch baseline but still evaluate the Flaredown model externally.
+RUN_IBS_SCRATCH=0 ./scripts/run_primary_flaredown_secondary_ibs_pipeline.sh
+
+# Full coupling-v2 multi-seed pipeline, reusing an existing AI4FoodDB pretrain.
+RUN_PRETRAIN=0 MODEL_SEEDS=0,1,2 ./scripts/run_coupling_v2_pipeline.sh
+
+# Coupled-vs-no-coupling paired Flaredown comparison.
+PRETRAIN_MODEL_PATH=/home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_v2/best_model.json \
+  ./scripts/run_flaredown_coupled_vs_no_coupling.sh
+
+# Directional coupling ablation, Flaredown steps only.
+START_STEP=2 END_STEP=3 COUPLING_VARIANTS=both,gi_to_mh,mh_to_gi,none \
+  ./scripts/run_pretrain_flaredown_and_ibs_multi_seed.sh
+
+# Bootstrap/permutation uncertainty for a completed Flaredown suite.
+python scripts/eval_flaredown_coupling_uncertainty.py \
+  --suite-dir /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb_coupling_v2_multi_seed \
+  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --resamples 500 \
+  --permutations 1000
+```
 
 Train and evaluate on Flaredown only from scratch if you want a non-transfer
 baseline with the same observed-label cohort:
