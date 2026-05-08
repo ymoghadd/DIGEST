@@ -373,6 +373,18 @@ class EvaluationSummary:
     explicit_coupling_spearman: float = 0.0
     explicit_coupling_transition_count: int = 0
     explicit_coupling_usable_transition_count: int = 0
+    direct_gi_to_mh_coupling_slope: float = 0.0
+    direct_gi_to_mh_coupling_spearman: float = 0.0
+    direct_gi_to_mh_coupling_transition_count: int = 0
+    direct_gi_to_mh_coupling_usable_transition_count: int = 0
+    mediated_gi_to_mh_coupling_slope: float = 0.0
+    mediated_gi_to_mh_coupling_spearman: float = 0.0
+    mediated_gi_to_mh_coupling_transition_count: int = 0
+    mediated_gi_to_mh_coupling_usable_transition_count: int = 0
+    combined_explicit_gi_to_mh_coupling_slope: float = 0.0
+    combined_explicit_gi_to_mh_coupling_spearman: float = 0.0
+    combined_explicit_gi_to_mh_coupling_transition_count: int = 0
+    combined_explicit_gi_to_mh_coupling_usable_transition_count: int = 0
     reverse_explicit_coupling_slope: float = 0.0
     reverse_explicit_coupling_spearman: float = 0.0
     reverse_explicit_coupling_transition_count: int = 0
@@ -479,6 +491,7 @@ def _iter_evaluation_transitions(
     model,
     *,
     adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
 ):
     for trajectory in trajectories:
         ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
@@ -487,9 +500,15 @@ def _iter_evaluation_transitions(
         for index, (previous, target) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
             working_model = model
             if adapt_patients and hasattr(model, "adapt_to_patient"):
-                working_model = model.adapt_to_patient(
-                    PatientTrajectory(patient_id=trajectory.patient_id, observations=ordered[:index])
-                )
+                cache_key = (trajectory.patient_id, index)
+                if adaptation_cache is not None and cache_key in adaptation_cache:
+                    working_model = adaptation_cache[cache_key]
+                else:
+                    working_model = model.adapt_to_patient(
+                        PatientTrajectory(patient_id=trajectory.patient_id, observations=ordered[:index])
+                    )
+                    if adaptation_cache is not None:
+                        adaptation_cache[cache_key] = working_model
             yield trajectory, previous, target, ordered[:index], working_model
 
 
@@ -1011,12 +1030,14 @@ def _patient_level_scores(
     model,
     *,
     adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
 ) -> dict[str, float] | None:
     transition_scores: list[dict[str, float]] = []
     for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
         [trajectory],
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
     ):
         risk = _predict_transition_risk(working_model, previous, target, history)
         gi_predictions = [risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi]
@@ -1078,6 +1099,7 @@ def _population_level_predictions(
     model,
     *,
     adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
 ) -> dict[str, list[float]]:
     pooled = {
         "gi_predictions": [],
@@ -1091,6 +1113,7 @@ def _population_level_predictions(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
     ):
         risk = _predict_transition_risk(working_model, previous, target, history)
         pooled["gi_predictions"].extend(risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi)
@@ -1116,6 +1139,7 @@ def _macro_domain_predictions(
     model,
     *,
     adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
 ) -> dict[str, dict[str, tuple[list[float], list[float]]]]:
     gi_by_symptom: dict[str, tuple[list[float], list[float]]] = {}
     mh_by_symptom: dict[str, tuple[list[float], list[float]]] = {}
@@ -1123,6 +1147,7 @@ def _macro_domain_predictions(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
     ):
         risk = _predict_transition_risk(working_model, previous, target, history)
         for symptom, label in target.symptoms.gi.items():
@@ -1141,6 +1166,7 @@ def _coupling_pair_metrics(
     model,
     *,
     adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
     direction: str = "gi_to_mh",
 ) -> tuple[float, float, int, int]:
     transition_predictions: list[float] = []
@@ -1150,6 +1176,7 @@ def _coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
     ):
         transition_count += 1
         transition_context = ContextFeatures(values=_transition_context(previous, target))
@@ -1222,15 +1249,22 @@ def _coupling_pair_metrics(
     )
 
 
-def _explicit_coupling_ablated_model(model, *, direction: str):
+def _explicit_coupling_ablated_model(model, *, direction: str, mode: str = "combined"):
     if not isinstance(model, JointSymptomRiskModel):
         return None
     params = model.parameters.clone()
     if direction == "mh_to_gi":
-        params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+        if mode in ("combined", "direct"):
+            params.psi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.psi.items()}
+        if mode in ("combined", "mediated"):
+            params.omega_gi = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.omega_gi.items()}
     else:
-        params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
-        params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+        if mode in ("combined", "direct"):
+            params.rho = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.rho.items()}
+            params.rho_mh_burden = {symptom: 0.0 for symptom in params.rho_mh_burden}
+        if mode in ("combined", "mediated"):
+            params.omega_mh = {symptom: {other: 0.0 for other in weights} for symptom, weights in params.omega_mh.items()}
+            params.omega_mh_burden = {symptom: 0.0 for symptom in params.omega_mh_burden}
     return JointSymptomRiskModel(
         knowledge_graph=model.knowledge_graph,
         parameters=params,
@@ -1244,7 +1278,9 @@ def _explicit_coupling_pair_metrics(
     model,
     *,
     adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
     direction: str = "gi_to_mh",
+    mode: str = "combined",
 ) -> tuple[float, float, int, int]:
     transition_predictions: list[float] = []
     transition_observations: list[float] = []
@@ -1253,6 +1289,7 @@ def _explicit_coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
     ):
         transition_count += 1
         if direction == "mh_to_gi":
@@ -1280,12 +1317,13 @@ def _explicit_coupling_pair_metrics(
             observed_target_burden = _burden(target_short_horizon_mh)
             observed_previous_burden = _burden(previous_short_horizon_mh)
 
-        ablated_model = _explicit_coupling_ablated_model(working_model, direction=direction)
+        ablated_model = _explicit_coupling_ablated_model(working_model, direction=direction, mode=mode)
         if ablated_model is None:
             return _coupling_pair_metrics(
                 trajectories,
                 model,
                 adapt_patients=adapt_patients,
+                adaptation_cache=adaptation_cache,
                 direction=direction,
             )
         ablated_risk = _predict_transition_risk(ablated_model, previous, target, history)
@@ -1320,35 +1358,71 @@ def evaluate_model(
     *,
     adapt_patients: bool = False,
 ) -> EvaluationSummary:
+    adaptation_cache: dict[tuple[str, int], object] | None = {} if adapt_patients else None
     patient_scores = [
         score
-        for score in (_patient_level_scores(trajectory, model, adapt_patients=adapt_patients) for trajectory in trajectories)
+        for score in (
+            _patient_level_scores(
+                trajectory,
+                model,
+                adapt_patients=adapt_patients,
+                adaptation_cache=adaptation_cache,
+            )
+            for trajectory in trajectories
+        )
         if score is not None
     ]
-    pooled = _population_level_predictions(trajectories, model, adapt_patients=adapt_patients)
+    pooled = _population_level_predictions(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
+    )
     cross_domain_slope, cross_domain_spearman, cross_domain_transition_count, cross_domain_usable_transition_count = _coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
         direction="gi_to_mh",
     )
     reverse_cross_domain_slope, reverse_cross_domain_spearman, reverse_cross_domain_transition_count, reverse_cross_domain_usable_transition_count = _coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
         direction="mh_to_gi",
     )
     explicit_coupling_slope, explicit_coupling_spearman, explicit_coupling_transition_count, explicit_coupling_usable_transition_count = _explicit_coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
         direction="gi_to_mh",
+        mode="combined",
+    )
+    direct_gi_to_mh_coupling_slope, direct_gi_to_mh_coupling_spearman, direct_gi_to_mh_coupling_transition_count, direct_gi_to_mh_coupling_usable_transition_count = _explicit_coupling_pair_metrics(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
+        direction="gi_to_mh",
+        mode="direct",
+    )
+    mediated_gi_to_mh_coupling_slope, mediated_gi_to_mh_coupling_spearman, mediated_gi_to_mh_coupling_transition_count, mediated_gi_to_mh_coupling_usable_transition_count = _explicit_coupling_pair_metrics(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
+        direction="gi_to_mh",
+        mode="mediated",
     )
     reverse_explicit_coupling_slope, reverse_explicit_coupling_spearman, reverse_explicit_coupling_transition_count, reverse_explicit_coupling_usable_transition_count = _explicit_coupling_pair_metrics(
         trajectories,
         model,
         adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
         direction="mh_to_gi",
+        mode="combined",
     )
     if not patient_scores:
         return EvaluationSummary(
@@ -1378,6 +1452,18 @@ def evaluate_model(
             explicit_coupling_spearman=explicit_coupling_spearman,
             explicit_coupling_transition_count=explicit_coupling_transition_count,
             explicit_coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+            direct_gi_to_mh_coupling_slope=direct_gi_to_mh_coupling_slope,
+            direct_gi_to_mh_coupling_spearman=direct_gi_to_mh_coupling_spearman,
+            direct_gi_to_mh_coupling_transition_count=direct_gi_to_mh_coupling_transition_count,
+            direct_gi_to_mh_coupling_usable_transition_count=direct_gi_to_mh_coupling_usable_transition_count,
+            mediated_gi_to_mh_coupling_slope=mediated_gi_to_mh_coupling_slope,
+            mediated_gi_to_mh_coupling_spearman=mediated_gi_to_mh_coupling_spearman,
+            mediated_gi_to_mh_coupling_transition_count=mediated_gi_to_mh_coupling_transition_count,
+            mediated_gi_to_mh_coupling_usable_transition_count=mediated_gi_to_mh_coupling_usable_transition_count,
+            combined_explicit_gi_to_mh_coupling_slope=explicit_coupling_slope,
+            combined_explicit_gi_to_mh_coupling_spearman=explicit_coupling_spearman,
+            combined_explicit_gi_to_mh_coupling_transition_count=explicit_coupling_transition_count,
+            combined_explicit_gi_to_mh_coupling_usable_transition_count=explicit_coupling_usable_transition_count,
             reverse_explicit_coupling_slope=reverse_explicit_coupling_slope,
             reverse_explicit_coupling_spearman=reverse_explicit_coupling_spearman,
             reverse_explicit_coupling_transition_count=reverse_explicit_coupling_transition_count,
@@ -1419,6 +1505,18 @@ def evaluate_model(
         explicit_coupling_spearman=explicit_coupling_spearman,
         explicit_coupling_transition_count=explicit_coupling_transition_count,
         explicit_coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+        direct_gi_to_mh_coupling_slope=direct_gi_to_mh_coupling_slope,
+        direct_gi_to_mh_coupling_spearman=direct_gi_to_mh_coupling_spearman,
+        direct_gi_to_mh_coupling_transition_count=direct_gi_to_mh_coupling_transition_count,
+        direct_gi_to_mh_coupling_usable_transition_count=direct_gi_to_mh_coupling_usable_transition_count,
+        mediated_gi_to_mh_coupling_slope=mediated_gi_to_mh_coupling_slope,
+        mediated_gi_to_mh_coupling_spearman=mediated_gi_to_mh_coupling_spearman,
+        mediated_gi_to_mh_coupling_transition_count=mediated_gi_to_mh_coupling_transition_count,
+        mediated_gi_to_mh_coupling_usable_transition_count=mediated_gi_to_mh_coupling_usable_transition_count,
+        combined_explicit_gi_to_mh_coupling_slope=explicit_coupling_slope,
+        combined_explicit_gi_to_mh_coupling_spearman=explicit_coupling_spearman,
+        combined_explicit_gi_to_mh_coupling_transition_count=explicit_coupling_transition_count,
+        combined_explicit_gi_to_mh_coupling_usable_transition_count=explicit_coupling_usable_transition_count,
         reverse_explicit_coupling_slope=reverse_explicit_coupling_slope,
         reverse_explicit_coupling_spearman=reverse_explicit_coupling_spearman,
         reverse_explicit_coupling_transition_count=reverse_explicit_coupling_transition_count,
@@ -1530,6 +1628,36 @@ def compare_models(
     }
 
 
+def _benchmark_metric_vectors(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    adapt_patients: bool = True,
+    score_cache: dict[tuple[int, bool], dict[str, list[float]]] | None = None,
+) -> dict[str, list[float]]:
+    cache_key = (id(model), adapt_patients)
+    if score_cache is not None and cache_key in score_cache:
+        return score_cache[cache_key]
+
+    metric_vectors: dict[str, list[float]] = {}
+    adaptation_cache: dict[tuple[str, int], object] | None = {} if adapt_patients else None
+    for trajectory in trajectories:
+        scores = _patient_level_scores(
+            trajectory,
+            model,
+            adapt_patients=adapt_patients,
+            adaptation_cache=adaptation_cache,
+        )
+        if scores is None:
+            continue
+        for metric_name, value in scores.items():
+            metric_vectors.setdefault(metric_name, []).append(value)
+
+    if score_cache is not None:
+        score_cache[cache_key] = metric_vectors
+    return metric_vectors
+
+
 def benchmark_significance(
     trajectories: list[PatientTrajectory],
     left_model,
@@ -1537,16 +1665,20 @@ def benchmark_significance(
     *,
     metric: str = "gi_auc",
     adapt_patients: bool = True,
+    score_cache: dict[tuple[int, bool], dict[str, list[float]]] | None = None,
 ) -> PairedTestResult:
-    left_scores: list[float] = []
-    right_scores: list[float] = []
-    for trajectory in trajectories:
-        left = _patient_level_scores(trajectory, left_model, adapt_patients=adapt_patients)
-        right = _patient_level_scores(trajectory, right_model, adapt_patients=adapt_patients)
-        if left is None or right is None:
-            continue
-        left_scores.append(left[metric])
-        right_scores.append(right[metric])
+    left_scores = _benchmark_metric_vectors(
+        trajectories,
+        left_model,
+        adapt_patients=adapt_patients,
+        score_cache=score_cache,
+    ).get(metric, [])
+    right_scores = _benchmark_metric_vectors(
+        trajectories,
+        right_model,
+        adapt_patients=adapt_patients,
+        score_cache=score_cache,
+    ).get(metric, [])
     return paired_wilcoxon_signed_rank(left_scores, right_scores)
 
 

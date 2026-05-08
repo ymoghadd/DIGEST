@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -147,8 +148,12 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertEqual(matched, "close")
 
     def test_evaluate_model_splits_explicit_coupling_from_cross_domain_dependence(self) -> None:
-        kg = MechanisticKnowledgeGraph()
-        food = FoodItem("meal", "meal", {})
+        kg = MechanisticKnowledgeGraph(
+            compound_to_family={"trigger": {"family": 1.0}},
+            family_to_pathway={"family": {"mh_pathway": 1.0}},
+            pathway_to_domain={"mh_pathway": {"mh": 1.0}},
+        )
+        food = FoodItem("meal", "meal", {"trigger": 1.0})
         trajectories = [
             PatientTrajectory(
                 patient_id="u1",
@@ -211,7 +216,33 @@ class EvaluationExtensionsTest(unittest.TestCase):
 
         self.assertGreater(coupled_summary.explicit_coupling_spearman, 0.0)
         self.assertEqual(coupled_summary.coupling_spearman, coupled_summary.explicit_coupling_spearman)
+        self.assertGreater(coupled_summary.direct_gi_to_mh_coupling_spearman, 0.0)
+        self.assertEqual(
+            coupled_summary.combined_explicit_gi_to_mh_coupling_spearman,
+            coupled_summary.explicit_coupling_spearman,
+        )
+        self.assertEqual(coupled_summary.mediated_gi_to_mh_coupling_spearman, 0.0)
         self.assertGreater(coupled_summary.cross_domain_dependence_spearman, 0.0)
+
+        mediated_coupled_model = JointSymptomRiskModel(
+            knowledge_graph=kg,
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                intercept_gi={"bloating": 0.0},
+                intercept_mh={"anxiety": -2.0},
+                intercept_mh_burden=-2.0,
+                omega_mh={"anxiety": {"gi_burden_x_pathway_support_mh": 4.0}},
+                omega_mh_burden={"gi_burden_x_pathway_support_mh": 4.0},
+            ),
+            component_config=ModelComponentConfig(use_cross_domain_coupling=True, cross_domain_direction="gi_to_mh"),
+        )
+
+        mediated_summary = evaluate_model(trajectories, mediated_coupled_model, adapt_patients=False)
+
+        self.assertGreater(mediated_summary.mediated_gi_to_mh_coupling_spearman, 0.0)
+        self.assertEqual(mediated_summary.direct_gi_to_mh_coupling_spearman, 0.0)
+        self.assertGreater(mediated_summary.combined_explicit_gi_to_mh_coupling_spearman, 0.0)
 
     def test_evaluate_model_uses_all_transitions_in_longer_trajectories(self) -> None:
         class StubModel:
@@ -753,6 +784,38 @@ class EvaluationExtensionsTest(unittest.TestCase):
         comparison = benchmark_significance(trajectories, proposed, baseline, metric="gi_auc")
         self.assertGreaterEqual(comparison.p_value, 0.0)
         self.assertLessEqual(comparison.p_value, 1.0)
+
+    def test_benchmark_significance_reuses_cached_patient_scores_across_metrics(self) -> None:
+        left_model = object()
+        right_model = object()
+        trajectories = [object(), object()]
+        score_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
+
+        def fake_patient_level_scores(trajectory, model, *, adapt_patients=False, adaptation_cache=None):
+            del adaptation_cache
+            offset = 0.1 if model is left_model else 0.0
+            return {
+                "gi_auc": 0.6 + offset,
+                "mh_brier": 0.2 + offset,
+            }
+
+        with patch("gbdt.evaluation._patient_level_scores", side_effect=fake_patient_level_scores) as scorer:
+            benchmark_significance(
+                trajectories,
+                left_model,
+                right_model,
+                metric="gi_auc",
+                score_cache=score_cache,
+            )
+            benchmark_significance(
+                trajectories,
+                left_model,
+                right_model,
+                metric="mh_brier",
+                score_cache=score_cache,
+            )
+
+        self.assertEqual(scorer.call_count, 4)
 
 
 if __name__ == "__main__":

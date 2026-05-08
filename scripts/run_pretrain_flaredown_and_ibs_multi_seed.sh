@@ -24,7 +24,8 @@ PRETRAIN_OUTPUT_DIR="${PRETRAIN_OUTPUT_DIR:-$ROOT_DATA_DIR/gbdt_ai4fooddb_tempor
 PRETRAIN_MODEL_PATH="${PRETRAIN_MODEL_PATH:-$PRETRAIN_OUTPUT_DIR/best_model.json}"
 
 FLAREDOWN_ROOT="${FLAREDOWN_ROOT:-$ROOT_DATA_DIR/FlareDown.csv}"
-FLAREDOWN_OUTPUT_ROOT="${FLAREDOWN_OUTPUT_ROOT:-$ROOT_DATA_DIR/flaredown/finetuned_from_ai4fooddb_multi_seed_${EXPERIMENT_SUFFIX}}"
+OUTPUT_DIR="${OUTPUT_DIR:-}"
+FLAREDOWN_OUTPUT_ROOT="${FLAREDOWN_OUTPUT_ROOT:-${OUTPUT_DIR:-$ROOT_DATA_DIR/flaredown/finetuned_from_ai4fooddb_multi_seed_${EXPERIMENT_SUFFIX}}}"
 
 IBS_ROOT="${IBS_ROOT:-$ROOT_DATA_DIR/IBS_multi_omics}"
 IBS_OUTPUT_ROOT="${IBS_OUTPUT_ROOT:-$ROOT_DATA_DIR/ibs_multi_omics/finetuned_from_ai4fooddb_multi_seed_${EXPERIMENT_SUFFIX}}"
@@ -45,7 +46,7 @@ IBS_SPLIT_SEEDS="${IBS_SPLIT_SEEDS:-0,1,2}"
 IBS_TRAIN_RATIO="${IBS_TRAIN_RATIO:-0.7}"
 IBS_VALIDATION_RATIO="${IBS_VALIDATION_RATIO:-0.15}"
 START_STEP="${START_STEP:-1}"
-END_STEP="${END_STEP:-5}"
+END_STEP="${END_STEP:-6}"
 FLAREDOWN_COMPARE_ADAPT_PATIENTS="${FLAREDOWN_COMPARE_ADAPT_PATIENTS:-1}"
 ADAPT_PATIENTS="${ADAPT_PATIENTS:-1}"
 DISABLE_COHORT_OFFSETS="${DISABLE_COHORT_OFFSETS:-0}"
@@ -276,7 +277,25 @@ for variant in "${coupling_variant_array[@]}"; do
   fi
 done
 
-echo "[6/6] Complete"
+if run_step 6; then
+  echo "[6/6] Writing rerunnable main results reports"
+  python -m gbdt.transfer_eval main-results-report \
+    --dataset flaredown \
+    --suite-root "$FLAREDOWN_OUTPUT_ROOT" \
+    --output-json "$FLAREDOWN_OUTPUT_ROOT/main_results_report.json" \
+    --output-markdown "$FLAREDOWN_OUTPUT_ROOT/main_results_report.md" \
+    --output-csv "$FLAREDOWN_OUTPUT_ROOT/main_results_baseline_table.csv"
+  python -m gbdt.transfer_eval main-results-report \
+    --dataset ibs \
+    --suite-root "$IBS_OUTPUT_ROOT" \
+    --output-json "$IBS_OUTPUT_ROOT/main_results_report.json" \
+    --output-markdown "$IBS_OUTPUT_ROOT/main_results_report.md" \
+    --output-csv "$IBS_OUTPUT_ROOT/main_results_baseline_table.csv"
+else
+  echo "[6/6] Skipping rerunnable main results reports"
+fi
+
+echo "Complete"
 echo "Pretrained model: $PRETRAIN_MODEL_PATH"
 echo "Flaredown output root: $FLAREDOWN_OUTPUT_ROOT"
 echo "IBS output root: $IBS_OUTPUT_ROOT"

@@ -1,0 +1,6 @@
+name: gbdt
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+prefix: /home/ubuntu/miniforge3/envs/gbdt

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import pickle
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from statistics import mean
@@ -259,6 +262,88 @@ def load_ibs_transfer_split(
     return train, validation, test, manifest, trajectories
 
 
+_FLAREDOWN_SPLIT_CACHE_VERSION = 1
+
+
+def _flaredown_split_cache_path(
+    *,
+    flaredown_root: str | Path,
+    max_patients: int | None,
+    min_observations: int,
+    train_ratio: float,
+    validation_ratio: float,
+    split_seed: int,
+) -> Path | None:
+    csv_path = Path(flaredown_root).expanduser()
+    try:
+        stat = csv_path.stat()
+    except OSError:
+        return None
+    payload = {
+        "version": _FLAREDOWN_SPLIT_CACHE_VERSION,
+        "path": str(csv_path.resolve()),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "max_patients": max_patients,
+        "min_observations": min_observations,
+        "train_ratio": train_ratio,
+        "validation_ratio": validation_ratio,
+        "split_seed": split_seed,
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    return csv_path.parent / ".gbdt_cache" / f"flaredown_transfer_split_{digest}.pkl"
+
+
+def _load_flaredown_split_cache(path: Path) -> tuple[list, list, list, dict[str, object], list] | None:
+    try:
+        with path.open("rb") as handle:
+            payload = pickle.load(handle)
+    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError):
+        return None
+    if not isinstance(payload, dict) or payload.get("version") != _FLAREDOWN_SPLIT_CACHE_VERSION:
+        return None
+    try:
+        return (
+            payload["train"],
+            payload["validation"],
+            payload["test"],
+            payload["manifest"],
+            payload["trajectories"],
+        )
+    except KeyError:
+        return None
+
+
+def _write_flaredown_split_cache(
+    path: Path,
+    *,
+    train: list,
+    validation: list,
+    test: list,
+    manifest: dict[str, object],
+    trajectories: list,
+) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
+        with temp_path.open("wb") as handle:
+            pickle.dump(
+                {
+                    "version": _FLAREDOWN_SPLIT_CACHE_VERSION,
+                    "train": train,
+                    "validation": validation,
+                    "test": test,
+                    "manifest": manifest,
+                    "trajectories": trajectories,
+                },
+                handle,
+                protocol=pickle.HIGHEST_PROTOCOL,
+            )
+        temp_path.replace(path)
+    except OSError:
+        return
+
+
 def load_flaredown_transfer_split(
     *,
     flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
@@ -268,6 +353,21 @@ def load_flaredown_transfer_split(
     validation_ratio: float = 0.15,
     split_seed: int = 0,
 ) -> tuple[list, list, list, dict[str, object], list]:
+    cache_path = None
+    if os.environ.get("GBDT_FLAREDOWN_SPLIT_CACHE", "1") != "0":
+        cache_path = _flaredown_split_cache_path(
+            flaredown_root=flaredown_root,
+            max_patients=max_patients,
+            min_observations=min_observations,
+            train_ratio=train_ratio,
+            validation_ratio=validation_ratio,
+            split_seed=split_seed,
+        )
+        if cache_path is not None:
+            cached = _load_flaredown_split_cache(cache_path)
+            if cached is not None:
+                return cached
+
     trajectories = load_flaredown_population_dataset(
         flaredown_root,
         max_patients=max_patients,
@@ -285,6 +385,15 @@ def load_flaredown_transfer_split(
         "test_ratio": max(0.0, 1.0 - train_ratio - validation_ratio),
         "split_seed": split_seed,
     }
+    if cache_path is not None:
+        _write_flaredown_split_cache(
+            cache_path,
+            train=split.train,
+            validation=split.validation,
+            test=split.test,
+            manifest=manifest,
+            trajectories=trajectories,
+        )
     return split.train, split.validation, split.test, manifest, trajectories
 
 
@@ -483,6 +592,17 @@ def _train_transfer_model(
             best_validation = current_validation_loss
             best_loss_epoch = epoch
             best_loss_parameters = model.parameters.clone()
+        progress_curve = TransferCurve(
+            epochs=epochs_axis,
+            train_loss=train_loss,
+            validation_loss=validation_loss,
+            best_epoch=best_loss_epoch,
+            stopped_early=False,
+            lr_attempt_log=lr_attempt_log,
+            stop_reason=None,
+        )
+        _write_epoch_loss_log(progress_curve, output)
+        _write_lr_attempt_log(progress_curve, output)
         return improved
 
     for epoch in tqdm(range(1, epochs + 1), desc="transfer", unit="epoch"):
@@ -1033,9 +1153,10 @@ def fine_tune_flaredown_suite(
     output.mkdir(parents=True, exist_ok=True)
     runs: list[dict[str, object]] = []
     for model_seed in model_seeds:
+        seed_output = output / f"model_seed_{model_seed}"
         artifacts = fine_tune_flaredown_model(
             pretrained_model_path=pretrained_model_path,
-            output_dir=output / f"model_seed_{model_seed}",
+            output_dir=seed_output,
             flaredown_root=flaredown_root,
             max_flaredown_patients=max_flaredown_patients,
             min_observations=min_observations,

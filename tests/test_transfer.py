@@ -194,6 +194,25 @@ class TransferTest(unittest.TestCase):
             {trajectory.patient_id.split("::", 1)[-1] for trajectory in trajectories},
         )
 
+    def test_load_flaredown_transfer_split_uses_csv_metadata_cache(self) -> None:
+        trajectories = _flaredown_trajectories()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flaredown_root = Path(tmpdir) / "FlareDown.csv"
+            flaredown_root.write_text("user_id,checkin_date,trackable_type,trackable_name,trackable_value\n", encoding="utf-8")
+            with patch("gbdt.transfer.load_flaredown_population_dataset", return_value=trajectories) as load_flaredown:
+                first = load_flaredown_transfer_split(
+                    flaredown_root=flaredown_root,
+                    split_seed=7,
+                )
+                second = load_flaredown_transfer_split(
+                    flaredown_root=flaredown_root,
+                    split_seed=7,
+                )
+
+        self.assertEqual(load_flaredown.call_count, 1)
+        self.assertEqual(first[3], second[3])
+        self.assertEqual([trajectory.patient_id for trajectory in first[4]], [trajectory.patient_id for trajectory in second[4]])
+
     def test_fine_tune_flaredown_suite_writes_multi_seed_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

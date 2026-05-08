@@ -1,4 +1,5 @@
 import json
+import io
 import sys
 import tempfile
 import unittest
@@ -12,15 +13,17 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.evaluation import EvaluationSummary
+from gbdt.evaluation import EvaluationSummary, PairedTestResult
 from gbdt.transfer import TransferArtifacts, TransferCurve, _evaluation_method_prefix
 from gbdt.transfer_eval import (
     _coupling_delta_report,
     aggregate_compare_runs,
+    compare_flaredown_model,
     compare_flaredown_trained_models,
     compare_flaredown_suite,
     main,
     run_transfer_suite,
+    write_main_results_report,
 )
 
 
@@ -216,6 +219,105 @@ class TransferEvalTest(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             self.assertTrue(output.exists())
 
+    def test_write_main_results_report_summarizes_flaredown_variants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            suite_root = root / "flaredown_suite"
+            baseline = asdict(_summary("baseline"))
+            variants = ("none", "gi_to_mh", "mh_to_gi", "both")
+            for index, variant in enumerate(variants):
+                variant_dir = suite_root / variant
+                variant_dir.mkdir(parents=True, exist_ok=True)
+                proposed = asdict(_summary(variant))
+                proposed["gi_auc"] = 0.70 + 0.01 * index
+                proposed["mh_auc"] = 0.60 + 0.01 * index
+                proposed["gi_brier"] = 0.20 - 0.01 * index
+                proposed["mh_brier"] = 0.30 - 0.01 * index
+                proposed["combined_explicit_gi_to_mh_coupling_spearman"] = 0.10 * index
+                proposed["direct_gi_to_mh_coupling_spearman"] = 0.05 * index
+                proposed["mediated_gi_to_mh_coupling_spearman"] = 0.03 * index
+                proposed["cross_domain_dependence_spearman"] = 0.20 + 0.01 * index
+                proposed["reverse_explicit_coupling_spearman"] = -0.10 * index
+                proposed["reverse_cross_domain_dependence_spearman"] = -0.05 * index
+                payload = {
+                    "aggregate": {"n_runs": 2},
+                    "runs": [
+                        {
+                            "model_seed": 0,
+                            "proposed_test": proposed,
+                            "no_warmup_or_engineered_coupling": baseline,
+                        },
+                        {
+                            "model_seed": 1,
+                            "proposed_test": proposed,
+                            "no_warmup_or_engineered_coupling": baseline,
+                        },
+                    ],
+                }
+                (variant_dir / "compare_no_coupling_suite_summary.json").write_text(
+                    json.dumps(payload) + "\n",
+                    encoding="utf-8",
+                )
+
+            output_json = root / "report.json"
+            output_md = root / "report.md"
+            output_csv = root / "report.csv"
+            path = write_main_results_report(
+                dataset="flaredown",
+                suite_root=suite_root,
+                output_json=output_json,
+                output_markdown=output_md,
+                output_csv=output_csv,
+            )
+
+            self.assertEqual(path, output_json)
+            payload = json.loads(output_json.read_text(encoding="utf-8"))
+            self.assertEqual(payload["dataset"], "flaredown")
+            self.assertEqual([row["model"] for row in payload["tables"]["baseline"]], list(variants))
+            both_row = next(row for row in payload["tables"]["coupling"] if row["model"] == "both")
+            self.assertAlmostEqual(both_row["combined_explicit_gi_to_mh_coupling_spearman"]["mean"], 0.3)
+            self.assertTrue(output_md.exists())
+            self.assertIn("| Model | GI AUC | MH AUC | GI Brier | MH Brier | Coupling metric |", output_md.read_text(encoding="utf-8"))
+            self.assertTrue(output_csv.exists())
+
+    def test_main_results_report_cli_accepts_ibs_suite_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            suite_root = root / "ibs_suite"
+            variants = ("none", "gi_to_mh", "mh_to_gi", "both")
+            for index, variant in enumerate(variants):
+                variant_dir = suite_root / variant
+                variant_dir.mkdir(parents=True, exist_ok=True)
+                proposed = asdict(_summary(variant))
+                proposed["gi_auc"] = 0.65 + 0.01 * index
+                proposed["mh_auc"] = 0.55 + 0.01 * index
+                proposed["combined_explicit_gi_to_mh_coupling_spearman"] = 0.02 * index
+                payload = {
+                    "aggregate": {"n_runs": 2},
+                    "runs": [
+                        {"run_index": 0, "proposed_test": proposed},
+                        {"run_index": 1, "proposed_test": proposed},
+                    ],
+                }
+                (variant_dir / "aggregate_compare.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+            output = root / "ibs_report.json"
+            exit_code = main(
+                [
+                    "main-results-report",
+                    "--dataset",
+                    "ibs",
+                    "--suite-root",
+                    str(suite_root),
+                    "--output-json",
+                    str(output),
+                ]
+            )
+
+            self.assertEqual(exit_code, 0)
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(payload["dataset"], "ibs")
+
     def test_coupling_delta_report_flags_overall_pass(self) -> None:
         report = _coupling_delta_report(
             {"coupling_spearman": 0.3, "coupling_slope": 1.1, "gi_auc": 0.8, "mh_auc": 0.7, "gi_brier": 0.1, "mh_brier": 0.2},
@@ -323,6 +425,63 @@ class TransferEvalTest(unittest.TestCase):
 
             with patch("gbdt.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
                 compare_flaredown_suite(suite_dir=suite_dir, adapt_patients=False)
+
+    def test_compare_flaredown_model_reports_stage_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output = root / "compare.json"
+            summary = root / "summary.json"
+            summary.write_text(
+                json.dumps(
+                    {
+                        "split_manifest": {
+                            "train_patients": ["train"],
+                            "validation_patients": ["validation"],
+                            "test_patients": ["test"],
+                        }
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            fake_trajectory = object()
+            fake_model = object()
+            stdout = io.StringIO()
+
+            with (
+                patch("gbdt.transfer_eval.load_flaredown_population_dataset", return_value=[fake_trajectory]),
+                patch(
+                    "gbdt.transfer_eval._split_trajectories_by_patient_lists",
+                    return_value=([fake_trajectory], [fake_trajectory], [fake_trajectory]),
+                ),
+                patch("gbdt.transfer_eval.JointSymptomRiskModel.load", return_value=fake_model),
+                patch("gbdt.transfer_eval._transition_applicability_diagnostics", return_value={"transition_count": 1}),
+                patch(
+                    "gbdt.transfer_eval.compare_models",
+                    side_effect=lambda trajectories, models, adapt_patients=True: {
+                        name: _summary(name) for name in models
+                    },
+                ),
+                patch("gbdt.transfer_eval.ablate_joint_model", side_effect=lambda model, **kwargs: f"ablated-{next(iter(kwargs))}"),
+                patch(
+                    "gbdt.transfer_eval.benchmark_significance",
+                    return_value=PairedTestResult(statistic=0.0, p_value=1.0, n_pairs=1),
+                ),
+                patch("sys.stdout", new=stdout),
+            ):
+                compare_flaredown_model(
+                    model_path=root / "best_model.json",
+                    output_path=output,
+                    flaredown_root=root / "FlareDown.csv",
+                    summary_path=summary,
+                    adapt_patients=False,
+                )
+
+            logs = stdout.getvalue()
+            self.assertIn("evaluating proposed model", logs)
+            self.assertIn("evaluating 10 ablations", logs)
+            self.assertIn("significance no_warmup_or_engineered_coupling", logs)
 
     def test_main_compare_flaredown_accepts_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

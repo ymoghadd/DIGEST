@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -65,6 +66,9 @@ def _coupling_delta_report(proposed: dict[str, float], baseline: dict[str, float
     delta = {
         "coupling_spearman": float(proposed.get("coupling_spearman", 0.0)) - float(baseline.get("coupling_spearman", 0.0)),
         "coupling_slope": float(proposed.get("coupling_slope", 0.0)) - float(baseline.get("coupling_slope", 0.0)),
+        "direct_gi_to_mh_coupling_spearman": float(proposed.get("direct_gi_to_mh_coupling_spearman", 0.0)) - float(baseline.get("direct_gi_to_mh_coupling_spearman", 0.0)),
+        "mediated_gi_to_mh_coupling_spearman": float(proposed.get("mediated_gi_to_mh_coupling_spearman", 0.0)) - float(baseline.get("mediated_gi_to_mh_coupling_spearman", 0.0)),
+        "combined_explicit_gi_to_mh_coupling_spearman": float(proposed.get("combined_explicit_gi_to_mh_coupling_spearman", 0.0)) - float(baseline.get("combined_explicit_gi_to_mh_coupling_spearman", 0.0)),
         "gi_auc": float(proposed.get("gi_auc", 0.0)) - float(baseline.get("gi_auc", 0.0)),
         "mh_auc": float(proposed.get("mh_auc", 0.0)) - float(baseline.get("mh_auc", 0.0)),
         "gi_brier": float(proposed.get("gi_brier", 0.0)) - float(baseline.get("gi_brier", 0.0)),
@@ -254,6 +258,7 @@ def compare_transfer_models(
 ) -> Path:
     train, validation, test, manifest, _trajectories = load_ibs_transfer_split(split_manifest_path, ibs_root=ibs_root)
     proposed_model = JointSymptomRiskModel.load(model_path)
+    significance_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
 
     payload: dict[str, object] = {
         "model_path": str(model_path),
@@ -282,7 +287,14 @@ def compare_transfer_models(
         comparisons["scratch"] = asdict(scratch_summary)
         significance["scratch_vs_proposed"] = {
             metric: asdict(
-                benchmark_significance(test, proposed_model, scratch_model, metric=metric, adapt_patients=adapt_patients)
+                benchmark_significance(
+                    test,
+                    proposed_model,
+                    scratch_model,
+                    metric=metric,
+                    adapt_patients=adapt_patients,
+                    score_cache=significance_cache,
+                )
             )
             for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
         }
@@ -311,6 +323,7 @@ def compare_transfer_models(
                         ablated_model,
                         metric=metric,
                         adapt_patients=adapt_patients,
+                        score_cache=significance_cache,
                     )
                 )
                 for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
@@ -331,6 +344,7 @@ def compare_transfer_models(
                         baseline_model,
                         metric=metric,
                         adapt_patients=adapt_patients,
+                        score_cache=significance_cache,
                     )
                 )
                 for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
@@ -381,6 +395,8 @@ def compare_flaredown_model(
         f"(patient adaptation: {'on' if adapt_patients else 'off'})"
     )
     proposed_model = JointSymptomRiskModel.load(model_path)
+    significance_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
+    print("  evaluating proposed model")
     proposed_summary = asdict(compare_models(test, {"proposed": proposed_model}, adapt_patients=adapt_patients)["proposed"])
     ablation_models = {
         "no_gba_coupling": ablate_joint_model(proposed_model, no_gba_coupling=True),
@@ -394,12 +410,33 @@ def compare_flaredown_model(
         "gi_only": ablate_joint_model(proposed_model, gi_only=True),
         "mh_only": ablate_joint_model(proposed_model, mh_only=True),
     }
-    ablation_summaries = {
-        name: asdict(summary)
-        for name, summary in compare_models(test, ablation_models, adapt_patients=adapt_patients).items()
-    }
+    print(f"  evaluating {len(ablation_models)} ablations")
+    ablation_summaries: dict[str, dict[str, object]] = {}
+    for name, model in ablation_models.items():
+        print(f"    ablation {name}")
+        ablation_summaries[name] = asdict(
+            compare_models(test, {name: model}, adapt_patients=adapt_patients)[name]
+        )
     no_coupling_summary = ablation_summaries["no_warmup_or_engineered_coupling"]
     no_cohort_offsets_summary = ablation_summaries["no_cohort_offsets"]
+
+    print("  computing significance against proposed model")
+    ablation_significance: dict[str, dict[str, object]] = {}
+    for name, ablated_model in ablation_models.items():
+        print(f"    significance {name}")
+        ablation_significance[name] = {
+            metric: asdict(
+                benchmark_significance(
+                    test,
+                    proposed_model,
+                    ablated_model,
+                    metric=metric,
+                    adapt_patients=adapt_patients,
+                    score_cache=significance_cache,
+                )
+            )
+            for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
+        }
 
     payload: dict[str, object] = {
         "model_path": str(model_path),
@@ -425,21 +462,7 @@ def compare_flaredown_model(
             "ablations": ablation_summaries,
         },
         "significance": {
-            "ablations_vs_proposed": {
-                name: {
-                    metric: asdict(
-                        benchmark_significance(
-                            test,
-                            proposed_model,
-                            ablated_model,
-                            metric=metric,
-                            adapt_patients=adapt_patients,
-                        )
-                    )
-                    for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
-                }
-                for name, ablated_model in ablation_models.items()
-            },
+            "ablations_vs_proposed": ablation_significance,
         },
     }
     payload["significance"]["no_coupling_vs_proposed"] = payload["significance"]["ablations_vs_proposed"][
@@ -497,6 +520,7 @@ def compare_flaredown_trained_models(
 
     coupled_model = JointSymptomRiskModel.load(coupled_model_path)
     no_coupling_model = JointSymptomRiskModel.load(no_coupling_model_path)
+    significance_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
     coupled_summary = asdict(compare_models(test, {"coupled": coupled_model})["coupled"])
     no_coupling_summary = asdict(compare_models(test, {"no_coupling": no_coupling_model})["no_coupling"])
 
@@ -516,7 +540,15 @@ def compare_flaredown_trained_models(
         "no_coupling_test": no_coupling_summary,
         "significance": {
             "no_coupling_vs_coupled": {
-                metric: asdict(benchmark_significance(test, coupled_model, no_coupling_model, metric=metric))
+                metric: asdict(
+                    benchmark_significance(
+                        test,
+                        coupled_model,
+                        no_coupling_model,
+                        metric=metric,
+                        score_cache=significance_cache,
+                    )
+                )
                 for metric in ("gi_brier", "mh_brier", "mh_short_horizon_burden_mae", "coupling_spearman")
             }
         },
@@ -578,6 +610,15 @@ def compare_flaredown_suite(
     aggregate = {
         "n_runs": len(runs),
         "mean_proposed_coupling_spearman": mean(run["proposed_test"]["coupling_spearman"] for run in runs),
+        "mean_proposed_direct_gi_to_mh_coupling_spearman": mean(
+            run["proposed_test"].get("direct_gi_to_mh_coupling_spearman", 0.0) for run in runs
+        ),
+        "mean_proposed_mediated_gi_to_mh_coupling_spearman": mean(
+            run["proposed_test"].get("mediated_gi_to_mh_coupling_spearman", 0.0) for run in runs
+        ),
+        "mean_proposed_combined_explicit_gi_to_mh_coupling_spearman": mean(
+            run["proposed_test"].get("combined_explicit_gi_to_mh_coupling_spearman", 0.0) for run in runs
+        ),
         "mean_proposed_reverse_coupling_spearman": mean(
             run["proposed_test"].get("reverse_coupling_spearman", 0.0) for run in runs
         ),
@@ -665,6 +706,18 @@ def compare_transfer_suite(
                 "mean_proposed_mh_auc": mean(item["payload"]["proposed_test"]["mh_auc"] for item in seed_payloads),
                 "mean_proposed_coupling_spearman": mean(
                     item["payload"]["proposed_test"]["coupling_spearman"] for item in seed_payloads
+                ),
+                "mean_proposed_direct_gi_to_mh_coupling_spearman": mean(
+                    item["payload"]["proposed_test"].get("direct_gi_to_mh_coupling_spearman", 0.0)
+                    for item in seed_payloads
+                ),
+                "mean_proposed_mediated_gi_to_mh_coupling_spearman": mean(
+                    item["payload"]["proposed_test"].get("mediated_gi_to_mh_coupling_spearman", 0.0)
+                    for item in seed_payloads
+                ),
+                "mean_proposed_combined_explicit_gi_to_mh_coupling_spearman": mean(
+                    item["payload"]["proposed_test"].get("combined_explicit_gi_to_mh_coupling_spearman", 0.0)
+                    for item in seed_payloads
                 ),
                 "mean_proposed_reverse_coupling_spearman": mean(
                     item["payload"]["proposed_test"].get("reverse_coupling_spearman", 0.0) for item in seed_payloads
@@ -775,6 +828,9 @@ def aggregate_compare_runs(
         "proposed_test_mh_auc": aggregate_metric(("proposed_test", "mh_auc")),
         "proposed_test_gi_auc": aggregate_metric(("proposed_test", "gi_auc")),
         "proposed_test_coupling_spearman": aggregate_metric(("proposed_test", "coupling_spearman")),
+        "proposed_test_direct_gi_to_mh_coupling_spearman": aggregate_metric(("proposed_test", "direct_gi_to_mh_coupling_spearman")),
+        "proposed_test_mediated_gi_to_mh_coupling_spearman": aggregate_metric(("proposed_test", "mediated_gi_to_mh_coupling_spearman")),
+        "proposed_test_combined_explicit_gi_to_mh_coupling_spearman": aggregate_metric(("proposed_test", "combined_explicit_gi_to_mh_coupling_spearman")),
         "proposed_test_coupling_slope": aggregate_metric(("proposed_test", "coupling_slope")),
         "proposed_test_reverse_coupling_spearman": aggregate_metric(("proposed_test", "reverse_coupling_spearman")),
         "proposed_test_reverse_coupling_slope": aggregate_metric(("proposed_test", "reverse_coupling_slope")),
@@ -790,6 +846,187 @@ def aggregate_compare_runs(
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return output
+
+
+def _metric_stats(rows: list[dict[str, Any]], metric: str) -> dict[str, float] | None:
+    values: list[float] = []
+    for row in rows:
+        if metric not in row:
+            continue
+        value = row.get(metric)
+        if value is None:
+            continue
+        values.append(float(value))
+    if not values:
+        return None
+    mean_value = mean(values)
+    variance = sum((value - mean_value) ** 2 for value in values) / len(values)
+    return {
+        "mean": mean_value,
+        "std": variance ** 0.5,
+        "min": min(values),
+        "max": max(values),
+        "n": float(len(values)),
+    }
+
+
+def _format_stats(stats: dict[str, float] | None, *, digits: int = 3) -> str:
+    if stats is None:
+        return "NA"
+    return f"{stats['mean']:.{digits}f} +/- {stats['std']:.{digits}f}"
+
+
+def _load_variant_runs(dataset: str, suite_root: Path, variant: str) -> list[dict[str, Any]]:
+    if dataset == "flaredown":
+        summary_path = suite_root / variant / "compare_no_coupling_suite_summary.json"
+    else:
+        summary_path = suite_root / variant / "aggregate_compare.json"
+    payload = json.loads(summary_path.read_text(encoding="utf-8"))
+    return [dict(run.get("proposed_test", {})) for run in payload.get("runs", [])]
+
+
+def write_main_results_report(
+    *,
+    dataset: str,
+    suite_root: str | Path,
+    output_json: str | Path,
+    output_markdown: str | Path | None = None,
+    output_csv: str | Path | None = None,
+) -> Path:
+    root = Path(suite_root)
+    variants = ("none", "gi_to_mh", "mh_to_gi", "both")
+    variant_rows = {variant: _load_variant_runs(dataset, root, variant) for variant in variants}
+
+    baseline_rows: list[dict[str, Any]] = []
+    predictive_rows: list[dict[str, Any]] = []
+    coupling_rows: list[dict[str, Any]] = []
+    for variant in variants:
+        rows = variant_rows[variant]
+        if variant == "mh_to_gi":
+            primary_coupling_stats = _metric_stats(rows, "reverse_explicit_coupling_spearman")
+        else:
+            primary_coupling_stats = _metric_stats(rows, "combined_explicit_gi_to_mh_coupling_spearman")
+        baseline_rows.append(
+            {
+                "model": variant,
+                "gi_auc": _metric_stats(rows, "gi_auc"),
+                "mh_auc": _metric_stats(rows, "mh_auc"),
+                "gi_brier": _metric_stats(rows, "gi_brier"),
+                "mh_brier": _metric_stats(rows, "mh_brier"),
+                "coupling_metric": primary_coupling_stats,
+            }
+        )
+        predictive_rows.append(
+            {
+                "model": variant,
+                "gi_auc": _metric_stats(rows, "gi_auc"),
+                "mh_auc": _metric_stats(rows, "mh_auc"),
+                "gi_pr": _metric_stats(rows, "gi_pr"),
+                "mh_pr": _metric_stats(rows, "mh_pr"),
+                "gi_brier": _metric_stats(rows, "gi_brier"),
+                "mh_brier": _metric_stats(rows, "mh_brier"),
+                "gi_ece": _metric_stats(rows, "gi_ece"),
+                "mh_ece": _metric_stats(rows, "mh_ece"),
+            }
+        )
+        coupling_rows.append(
+            {
+                "model": variant,
+                "direct_gi_to_mh_coupling_spearman": _metric_stats(rows, "direct_gi_to_mh_coupling_spearman"),
+                "mediated_gi_to_mh_coupling_spearman": _metric_stats(rows, "mediated_gi_to_mh_coupling_spearman"),
+                "combined_explicit_gi_to_mh_coupling_spearman": _metric_stats(rows, "combined_explicit_gi_to_mh_coupling_spearman"),
+                "cross_domain_dependence_spearman": _metric_stats(rows, "cross_domain_dependence_spearman"),
+                "reverse_explicit_coupling_spearman": _metric_stats(rows, "reverse_explicit_coupling_spearman"),
+                "reverse_cross_domain_dependence_spearman": _metric_stats(rows, "reverse_cross_domain_dependence_spearman"),
+            }
+        )
+
+    payload = {
+        "dataset": dataset,
+        "suite_root": str(root),
+        "variants": list(variants),
+        "tables": {
+            "baseline": baseline_rows,
+            "predictive": predictive_rows,
+            "coupling": coupling_rows,
+        },
+    }
+    json_path = Path(output_json)
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    if output_csv is not None:
+        csv_path = Path(output_csv)
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        with csv_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["Model", "GI AUC", "MH AUC", "GI Brier", "MH Brier", "Coupling metric"])
+            for row in baseline_rows:
+                writer.writerow(
+                    [
+                        row["model"],
+                        _format_stats(row["gi_auc"]),
+                        _format_stats(row["mh_auc"]),
+                        _format_stats(row["gi_brier"]),
+                        _format_stats(row["mh_brier"]),
+                        _format_stats(row["coupling_metric"]),
+                    ]
+                )
+
+    if output_markdown is not None:
+        markdown_path = Path(output_markdown)
+        markdown_path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            f"# {dataset} main results",
+            "",
+            "## Baseline table",
+            "",
+            "| Model | GI AUC | MH AUC | GI Brier | MH Brier | Coupling metric |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for row in baseline_rows:
+            lines.append(
+                f"| {row['model']} | {_format_stats(row['gi_auc'])} | {_format_stats(row['mh_auc'])} | "
+                f"{_format_stats(row['gi_brier'])} | {_format_stats(row['mh_brier'])} | "
+                f"{_format_stats(row['coupling_metric'])} |"
+            )
+        lines.extend(
+            [
+                "",
+                "## Predictive performance",
+                "",
+                "| Model | GI AUC | MH AUC | GI PR-AUC | MH PR-AUC | GI Brier | MH Brier | GI ECE | MH ECE |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in predictive_rows:
+            lines.append(
+                f"| {row['model']} | {_format_stats(row['gi_auc'])} | {_format_stats(row['mh_auc'])} | "
+                f"{_format_stats(row['gi_pr'])} | {_format_stats(row['mh_pr'])} | "
+                f"{_format_stats(row['gi_brier'])} | {_format_stats(row['mh_brier'])} | "
+                f"{_format_stats(row['gi_ece'])} | {_format_stats(row['mh_ece'])} |"
+            )
+        lines.extend(
+            [
+                "",
+                "## Coupling behavior",
+                "",
+                "| Model | Direct GI->MH | Mediated GI->MH | Combined explicit GI->MH | Cross-domain dependence | Explicit MH->GI | Reverse dependence |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in coupling_rows:
+            lines.append(
+                f"| {row['model']} | {_format_stats(row['direct_gi_to_mh_coupling_spearman'])} | "
+                f"{_format_stats(row['mediated_gi_to_mh_coupling_spearman'])} | "
+                f"{_format_stats(row['combined_explicit_gi_to_mh_coupling_spearman'])} | "
+                f"{_format_stats(row['cross_domain_dependence_spearman'])} | "
+                f"{_format_stats(row['reverse_explicit_coupling_spearman'])} | "
+                f"{_format_stats(row['reverse_cross_domain_dependence_spearman'])} |"
+            )
+        markdown_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    return json_path
 
 
 def audit_transfer_artifacts(
@@ -961,6 +1198,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to a compare.json file. Repeat for multiple runs.",
     )
 
+    report_parser = subparsers.add_parser(
+        "main-results-report",
+        help="Build rerunnable baseline, predictive, and coupling tables from a directional suite root.",
+    )
+    report_parser.add_argument("--dataset", choices=("flaredown", "ibs"), required=True)
+    report_parser.add_argument("--suite-root", required=True)
+    report_parser.add_argument("--output-json", required=True)
+    report_parser.add_argument("--output-markdown", default=None)
+    report_parser.add_argument("--output-csv", default=None)
+
     suite_parser = subparsers.add_parser("suite", help="Run multi-seed fine-tuned vs scratch IBS transfer evaluation.")
     suite_parser.add_argument("--pretrained-model", required=True)
     suite_parser.add_argument("--output-dir", required=True)
@@ -1063,6 +1310,14 @@ def main(argv: list[str] | None = None) -> int:
         path = aggregate_compare_runs(
             compare_paths=args.compare_paths,
             output_path=args.output,
+        )
+    elif args.command == "main-results-report":
+        path = write_main_results_report(
+            dataset=args.dataset,
+            suite_root=args.suite_root,
+            output_json=args.output_json,
+            output_markdown=args.output_markdown,
+            output_csv=args.output_csv,
         )
     else:
         seeds = [int(value) for value in str(args.seeds).split(",") if value.strip()]

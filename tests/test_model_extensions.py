@@ -18,7 +18,9 @@ from gbdt.model import (
     MH_TO_GI_COUPLING_FLOOR,
     ModelComponentConfig,
     PatientParameters,
+    _compose_model_context,
     _coupling_transition_weight,
+    _cross_domain_mechanism_state,
     _lagged_coupling_targets,
     _compute_positive_class_weights,
     _history_feature_values,
@@ -32,7 +34,7 @@ from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientT
 
 
 class ModelExtensionTest(unittest.TestCase):
-    def test_history_feature_values_include_rolling_windows(self) -> None:
+    def test_target_domain_context_excludes_other_domain_history_and_pathway_support(self) -> None:
         history = [
             PatientObservation(
                 time_index=1,
@@ -54,12 +56,17 @@ class ModelExtensionTest(unittest.TestCase):
             ),
         ]
 
-        features = _history_feature_values(history)
+        mh_context = _compose_model_context(
+            base_context_values={"stress": 0.4},
+            history=history,
+            pathway_support={"gi": 0.7, "mh": 0.2},
+            target_domain="mh",
+        )
 
-        self.assertIn("hist_gi_mean_3", features)
-        self.assertIn("hist_mh_mean_7", features)
-        self.assertIn("hist_joint_window_delta_1_3", features)
-        self.assertGreater(features["hist_gi_mean_1"], features["hist_gi_mean_3"])
+        self.assertIn("hist_mh_mean_3", mh_context)
+        self.assertNotIn("hist_gi_mean_3", mh_context)
+        self.assertNotIn("pathway_support_gi", mh_context)
+        self.assertNotIn("pathway_support_mh", mh_context)
 
     def test_transition_context_uses_decision_time_context_only(self) -> None:
         previous = PatientObservation(
@@ -128,29 +135,15 @@ class ModelExtensionTest(unittest.TestCase):
         self.assertEqual(targets["mh_future_direction_weight"], 0.0)
         self.assertEqual(targets["mh_future_direction_label"], 1.0)
 
-    def test_lagged_cross_domain_features_capture_gi_t_to_mh_t_plus_1_signal(self) -> None:
-        history = [
-            PatientObservation(
-                time_index=1,
-                food=FoodItem("f1", "meal1", {}),
-                symptoms=SymptomState(gi={"bloating": 0.2}, mh={"anxiety": 0.0}),
-                context=ContextFeatures(),
-            ),
-            PatientObservation(
-                time_index=2,
-                food=FoodItem("f2", "meal2", {}),
-                symptoms=SymptomState(gi={"bloating": 0.5}, mh={"anxiety": 0.1}),
-                context=ContextFeatures(),
-            ),
-        ]
+    def test_cross_domain_mechanism_state_is_separate_from_direct_burden_state(self) -> None:
+        features = _cross_domain_mechanism_state(
+            "gi",
+            {"bloating": 0.9},
+            {"gi": 0.3, "mh": 0.8},
+        )
 
-        features = _lagged_cross_domain_features({"bloating": 0.9}, history)
-
-        self.assertEqual(features["lag_gi::bloating"], 0.9)
-        self.assertGreater(features["lag_gi_burden_delta"], 0.0)
-        self.assertIn("lag_gi_burden_mean_3", features)
-        self.assertIn("lag_gi_burden_delta_3", features)
-        self.assertIn("lag_gi_flare_indicator", features)
+        self.assertEqual(features["gi_burden_x_pathway_support_gi"], 0.27)
+        self.assertAlmostEqual(features["gi_burden_x_pathway_support_mh"], 0.72)
 
     def _build_model(self) -> JointSymptomRiskModel:
         kg = MechanisticKnowledgeGraph(
@@ -174,6 +167,9 @@ class ModelExtensionTest(unittest.TestCase):
             lambda_mh={"anxiety": {"anxiety": 0.5}},
             rho={"anxiety": {"bloating": 0.4}},
             psi={"bloating": {"anxiety": 0.2}},
+            omega_mh={"anxiety": {"gi_burden_x_pathway_support_mh": 0.3}},
+            omega_gi={"bloating": {"mh_burden_x_pathway_support_gi": 0.1}},
+            omega_mh_burden={"gi_burden_x_pathway_support_mh": 0.2},
             delta_gi={"bloating": {"stress": 0.3}},
             delta_mh={"anxiety": {"stress": 0.5}},
             intercept_gi={"bloating": -0.8},

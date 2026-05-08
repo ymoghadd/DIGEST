@@ -2,784 +2,923 @@
 
 ## Executive Summary
 
-This repository implements a mechanism-aware, patient-specific dietary modeling pipeline for joint gastrointestinal (GI) and mental-health (MH) symptom forecasting and recommendation. Its central idea is that foods should not be treated as isolated categorical tokens. Instead, foods are represented as biochemical exposures that propagate through a structured hierarchy:
+This repository implements a one-step joint GI/MH risk model with mechanistic food features, engineered temporal history, explicit cross-domain coupling, and a separate observational treatment model for offline recommendation analysis.
+
+The implemented feature hierarchy is
 
 \[
-\text{Food} \rightarrow \text{Compounds} \rightarrow \text{Compound Families} \rightarrow \text{Gut-Brain Pathways} \rightarrow \text{Joint GI/MH Risk}.
+\text{food compounds}
+\;\rightarrow\;
+\text{compound families}
+\;\rightarrow\;
+\text{pathways}
+\;\rightarrow\;
+\text{GI/MH risk heads}.
 \]
 
-The repository operationalizes that hierarchy inside a temporal predictive system with three tightly connected objectives:
+The code is not a generic latent-variable architecture. It is a mostly linear logistic structural model with:
 
-1. learn structured food representations from composition and ontology resources,
-2. learn patient-level symptom dynamics from longitudinal cohorts,
-3. use the resulting model for counterfactual recommendation, transfer learning, and causal-style intervention analysis.
+1. optional compound features,
+2. optional family features,
+3. pathway features enabled by default,
+4. same-domain temporal recurrence,
+5. cross-domain coupling through scalar burden states,
+6. mediated cross-domain coupling through pathway-support interactions,
+7. cohort-specific offsets,
+8. a separate food-assignment model trained with logistic negative sampling.
 
-At a high level, the repository is not merely a recommender. It is a sequential statistical model with a mechanistic prior, multi-cohort harmonization, transfer learning across observed-label and proxy-label regimes, and evaluation procedures designed to test discrimination, calibration, coupling fidelity, and robustness.
+The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:48) is important:
+
+- `use_pathway_features=True`
+- `use_symptom_history=True`
+- `use_context_variables=True`
+- `use_temporal_recurrence=True`
+- `use_cross_domain_coupling=True`
+- `cross_domain_direction="both"`
+- `use_cohort_offsets=True`
+- `use_compound_features=False`
+- `use_family_features=False`
+
+So the default scientific claim should be phrased as: the repository mainly trains pathway-aware logistic heads with engineered temporal history and explicit GI/MH coupling, while compound and family terms exist as configurable ablations rather than the default active representation.
 
 ## Current Execution Methodology
 
-The current repository workflow separates dataset roles so that claims are not overstated:
+The repository’s default reporting path is:
 
-1. temporal AI4FoodDB is used for weakly supervised pretraining of food and context representations,
-2. Flaredown is the primary observed-label cohort for trigger-to-symptom fine-tuning and held-out evaluation,
-3. IBS multi-omics is used as a secondary external transfer check rather than as the main food-supervision source.
+1. pretrain on temporal AI4FoodDB,
+2. fine-tune and select checkpoints on Flaredown,
+3. evaluate externally on IBS multi-omics,
+4. run coupling and cohort-offset ablations,
+5. optionally add bootstrap and permutation uncertainty analysis.
 
-The most direct command for that methodology is:
+Primary scripts:
 
 ```bash
 ./scripts/run_primary_flaredown_secondary_ibs_pipeline.sh
-```
-
-That script performs temporal AI4FoodDB pretraining, Flaredown fine-tuning, primary Flaredown held-out evaluation, and optional IBS external comparison with an IBS scratch baseline. The broader multi-seed implementation is:
-
-```bash
 ./scripts/run_coupling_v2_pipeline.sh
+./scripts/run_flaredown_coupled_vs_no_coupling.sh
+bash scripts/run_flaredown_cohort_offsets_vs_no_offsets.sh
+./scripts/run_pretrain_flaredown_and_ibs_multi_seed.sh
+python scripts/eval_flaredown_coupling_uncertainty.py --suite-dir <suite>
 ```
 
-The multi-seed pipeline repeats Flaredown fine-tuning across model seeds, evaluates each seed on the same IBS split, and aggregates the external comparison. This is the preferred path when reporting stability rather than a single point estimate.
+The implementation in [src/gbdt/transfer.py](/home/ubuntu/GBDT/src/gbdt/transfer.py:364) also makes the reporting policy explicit:
 
-The repository also includes ablation scripts for the main methodological risks:
+- Flaredown transfer is treated as `observed_label_evaluation`.
+- IBS transfer is treated as `proxy_task_recovery` unless replaced by direct clinical outcomes.
+- interpretability outputs are reported separately from predictive validation.
 
-- `./scripts/run_flaredown_coupled_vs_no_coupling.sh` tests whether explicit GI/MH coupling improves coupling fidelity without materially degrading prediction.
-- `bash scripts/run_flaredown_cohort_offsets_vs_no_offsets.sh` tests whether cohort-specific offsets are helping calibration or masking transportability problems.
-- `./scripts/run_pretrain_flaredown_and_ibs_multi_seed.sh` tests directional coupling variants (`both`, `gi_to_mh`, `mh_to_gi`, `none`) across multiple seeds and IBS splits.
-- `python scripts/eval_flaredown_coupling_uncertainty.py --suite-dir <suite>` adds patient-level bootstrap intervals and transition-level permutation tests for coupling metrics.
+## Implemented Problem Formulation
 
-This command structure mirrors the scientific claim hierarchy: first establish observed-label performance on Flaredown, then test whether the learned structure transfers to IBS, then use ablations and uncertainty estimates to judge whether coupling and cohort calibration are carrying meaningful signal.
-
-## Problem Formulation
-
-Let patient \(i\) be observed over times \(t = 1, \dots, T_i\). At each time step:
-
-- \(F_{it}\) denotes the food or daily dietary exposure,
-- \(C_{it}\) denotes a vector of compound-level exposures,
-- \(G_{it}\) denotes compound-family exposures,
-- \(P_{it}\) denotes pathway activations,
-- \(X_{it}\) denotes contextual covariates,
-- \(Y^{GI}_{it}\) denotes GI symptom severities,
-- \(Y^{MH}_{it}\) denotes MH symptom severities.
-
-The modeling target is the one-step conditional distribution
+For a transition from time \(t\) to \(t+1\), the model predicts
 
 \[
-p\!\left(Y^{GI}_{it}, Y^{MH}_{it} \mid F_{it}, Y^{GI}_{i,t-1}, Y^{MH}_{i,t-1}, X_{it}, H_{i,t-1}\right),
+p(Y^{GI}_{i,t+1}, Y^{MH}_{i,t+1}, B^{MH}_{i,t+1} \mid F_{i,t+1}, S_{it}, X_{it}, H_{it}),
 \]
 
-where \(H_{i,t-1}\) is the observed patient history up to time \(t-1\).
+where:
 
-The repository treats this as a structured sequential prediction problem with causal interpretation at the level of explicit food interventions:
+- \(F_{i,t+1}\) is the candidate next food,
+- \(S_{it} = (Y^{GI}_{it}, Y^{MH}_{it})\) is the previous symptom state,
+- \(X_{it}\) is decision-time context,
+- \(H_{it}\) is observed history up to time \(t\),
+- \(B^{MH}_{i,t+1}\) is a short-horizon MH burden target.
 
-\[
-p\!\left(Y_{it} \mid do(F_{it}=f), Y_{i,t-1}, X_{it}, H_{i,t-1}\right).
-\]
-
-## Data Assets and Their Roles
-
-### 1. FooDB
-
-FooDB serves as the primary food composition layer. It provides food-level compound and nutrient information, enabling the construction of
+In the code, decision-time context is deliberately restricted to information available before the next observation. The transition context in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:714) is
 
 \[
-C_{it} = (c_{it1}, \dots, c_{itM}),
-\]
-
-where each coordinate corresponds to a compound or nutrient exposure associated with the selected food.
-
-In the methodology, FooDB is the principal source for quantitative food composition and the main bridge from food identity into biochemically meaningful exposure vectors.
-
-### 2. FoodAtlas
-
-FoodAtlas is used as the biochemical and graph-enrichment layer. Its role is to strengthen mappings between food entities, chemicals, chemical groups, and disease-relevant relations. In methodological terms, it sharpens the prior map
-
-\[
-W_{CF}: \text{compound} \rightarrow \text{family},
-\]
-
-especially when a direct nutrient-only mapping would be too coarse.
-
-FoodAtlas therefore enriches the mechanistic layer rather than serving as a primary supervised cohort.
-
-### 3. NHANES Dietary Recall + Bowel Health
-
-NHANES contributes a population-scale epidemiologic cohort with dietary recall, bowel-health questionnaires, depression-related items, and demographic/lifestyle covariates. It is used to create harmonized patient trajectories with:
-
-- short-horizon diet exposure,
-- GI symptom labels,
-- MH symptom labels,
-- contextual covariates.
-
-Methodologically, NHANES supplies broad population variation and serves as one source of pooled cohort training, especially for learning population-level priors and baseline associations.
-
-### 4. AI4FoodDB
-
-AI4FoodDB appears in two distinct roles.
-
-#### Coarse longitudinal mode
-
-In its coarse mode, AI4FoodDB is used as a low-resolution longitudinal cohort with proxy dietary exposures derived from lifestyle and intervention fields. This mode supports pooled cohort modeling but is weaker as a direct food-supervision source.
-
-#### Temporal daily mode with FoodNExtDB meal labels
-
-The temporal mode is the most important pretraining regime in the repository. Daily food labels from FoodNExtDB are aligned with day-level streams such as:
-
-- activity,
-- sleep,
-- stress,
-- heart-rate variability,
-- glucose traces.
-
-This produces day-level sequences
-
-\[
-\{(F_{it}, X_{it}, Y_{it})\}_{t=1}^{T_i},
-\]
-
-where food exposure is temporally explicit, GI outcomes are partially inferred proxy targets, and mental-health supervision is primarily observed daily stress. The repository uses this temporal dataset mainly for representation learning and proxy-task pretraining, not as the final observed-label benchmark.
-
-### 5. Flaredown
-
-Flaredown is the principal observed-label fine-tuning cohort. It contains self-tracked check-ins linking foods, food-like triggers, context tags, treatments, weather markers, and symptom reports. Within the repository’s methodology, Flaredown is used to learn:
-
-- trigger-to-symptom associations,
-- joint GI/MH longitudinal dynamics,
-- patient-specific adaptation on observed symptom labels.
-
-This is the most clinically direct source of observed trigger-to-outcome supervision in the repository.
-
-### 6. IBS Multi-Omics
-
-The IBS multi-omics dataset is used primarily for external transfer evaluation rather than primary dietary supervision. It contributes longitudinal metabolomic, bile-acid, cytokine, and related omics features. Because explicit per-meal dietary logs are limited, the repository treats this cohort as an external validation regime for transportability of the learned GI-MH coupling structure.
-
-Its methodological role is therefore:
-
-- out-of-domain testing,
-- proxy-label transfer evaluation,
-- assessment of whether learned coupling patterns survive under a different clinical observation process.
-
-### 7. Additional Cataloged Resources
-
-The repository also catalogs resources such as FoodOn, Open Food Facts, Reactome, and UK Biobank. These function as prospective expansion assets for ontology normalization, product metadata, pathway hierarchy, and large-scale external training or validation. They are part of the repository’s methodological horizon, even when not always central to the default training path.
-
-## Cohort Harmonization
-
-All supervised datasets are converted into a common trajectory schema. Formally, each patient becomes
-
-\[
-\mathcal{T}_i = \left\{(F_{it}, X_{it}, Y^{GI}_{it}, Y^{MH}_{it})\right\}_{t=1}^{T_i}.
-\]
-
-The key methodological choice is not patient-level linkage across datasets, but schema-level harmonization. That is, cohorts are pooled after mapping them into a shared state space:
-
-\[
-\mathcal{D} = \bigcup_{k=1}^{K} \mathcal{D}^{(k)},
-\]
-
-where each cohort \(k\) contributes trajectories expressed in the same abstract variables, even when the underlying measurements were originally heterogeneous.
-
-This is statistically important because it converts cross-study heterogeneity into structured missingness and cohort effects rather than into incompatible data silos.
-
-## Mechanistic Representation Layer
-
-The core representation pipeline factorizes dietary exposure into intermediate biological structure.
-
-### Compound-to-family aggregation
-
-For food \(F\), let \(c_m(F)\) denote the amount of compound \(m\). Let \(w_{m \to g}\) denote the mapping weight from compound \(m\) to family \(g\). Then family exposure is
-
-\[
-G_g(F) = \sum_{m=1}^{M} c_m(F)\, w_{m \to g}.
-\]
-
-This creates interpretable latent exposures such as fiber-related, FODMAP-like, omega-3-like, polyphenol-like, stimulant-like, or inflammation-relevant families.
-
-### Family-to-pathway aggregation
-
-Let \(u_{g \to p}\) denote the influence of family \(g\) on pathway \(p\). Then pathway activation is
-
-\[
-P_p(F) = \sum_{g=1}^{G} G_g(F)\, u_{g \to p}.
-\]
-
-These pathways are abstractions of gut-brain mechanisms, including examples such as osmotic load, fermentation pressure, anti-inflammatory signaling, serotonin-related synthesis, HPA-axis regulation, or broader gut-brain signaling.
-
-### Pathway-to-domain support
-
-Let \(v_{p \to d}\) measure how pathway \(p\) contributes to domain \(d \in \{\text{GI}, \text{MH}\}\). Then domain support is
-
-\[
-S_d(F) = \sum_{p=1}^{P} P_p(F)\, v_{p \to d}.
-\]
-
-This does not replace prediction. Rather, it acts as a structured prior and feature block that constrains the predictive model toward biologically meaningful directions.
-
-## Structural Symptom Model
-
-The repository’s main predictive object is a joint one-step structural model for GI and MH symptoms.
-
-For GI symptom \(j\), the latent score is of the form
-
-\[
-\eta^{GI}_{itj}
-=
-\beta^{GI}_{0j}
-+ {\alpha^{GI}_j}^{\top} C_{it}
-+ {\beta^{GI}_j}^{\top} G_{it}
-+ {\gamma_j}^{\top} Y^{GI}_{i,t-1}
-+ {\psi_j}^{\top} Y^{MH}_{i,t-1}
-+ {\delta^{GI}_j}^{\top} X_{it}
-+ {\zeta^{GI}_j}^{\top} P_{it}
-+ b^{GI}_{j,\mathrm{cohort}(i)}.
-\]
-
-For MH symptom \(k\), the latent score is
-
-\[
-\eta^{MH}_{itk}
-=
-\beta^{MH}_{0k}
-+ {\alpha^{MH}_k}^{\top} C_{it}
-+ {\beta^{MH}_k}^{\top} G_{it}
-+ {\lambda_k}^{\top} Y^{MH}_{i,t-1}
-+ {\rho_k}^{\top} Y^{GI}_{i,t-1}
-+ {\delta^{MH}_k}^{\top} X_{it}
-+ {\zeta^{MH}_k}^{\top} P_{it}
-+ b^{MH}_{k,\mathrm{cohort}(i)}.
-\]
-
-The corresponding probabilities are logistic:
-
-\[
-\Pr(Y^{GI}_{itj}=1 \mid \cdot) = \sigma(\eta^{GI}_{itj}),
-\qquad
-\Pr(Y^{MH}_{itk}=1 \mid \cdot) = \sigma(\eta^{MH}_{itk}),
+X_{it}^{\text{trans}} =
+\bigl[
+X_{it}^{\text{prev}},
+\operatorname{prev\_ctx}(X_{it}^{\text{prev}}),
+\text{time\_gap}_{t \to t+1}
+\bigr],
 \]
 
 with
 
 \[
+\text{time\_gap}_{t \to t+1} = \max(\tau_{i,t+1} - \tau_{it}, 0).
+\]
+
+This prevents leakage of target-time context into training or evaluation.
+
+## Data Roles Actually Reflected in the Code
+
+The repository code currently supports and names the following cohort heads:
+
+\[
+\{\text{nhanes},\ \text{ai4fooddb},\ \text{ai4fooddb\_temporal},\ \text{ibs\_multi\_omics},\ \text{flaredown}\}.
+\]
+
+That set is hard-coded as `COHORT_HEADS` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:25).
+
+Methodologically, the implemented workflow emphasizes:
+
+- temporal AI4FoodDB for proxy-rich pretraining,
+- Flaredown for observed-label fine-tuning and checkpoint selection,
+- IBS multi-omics for external transfer and proxy-task recovery,
+- cohort offsets to absorb systematic dataset-specific calibration shifts.
+
+Resources such as FooDB and FoodAtlas are used through the mechanistic graph construction layer, not as supervised outcome cohorts.
+
+## Mechanistic Representation Layer
+
+### Compound to family map
+
+For a food with compound vector \(c\), family exposure is
+
+\[
+G_g = \sum_m c_m w_{m \to g}.
+\]
+
+This is implemented in:
+
+- [src/gbdt/knowledge_graph.py](/home/ubuntu/GBDT/src/gbdt/knowledge_graph.py:145) for prior graph exposures,
+- [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:1097) for learnable patient parameters.
+
+The prior \(w_{m \to g}\) comes from:
+
+1. direct `compound_to_family` weights,
+2. fallback nutrient-family mappings in `NUTRIENT_FAMILY_MAP`,
+3. optional FoodAtlas enrichment that merges chemical alias matches into family assignments.
+
+The learned implementation uses a bounded update:
+
+\[
+w^{\text{new}}_{m \to g}
+
+=
+\Pi_{[L_{mg}, U_{mg}]}
+\left(
+w_{m \to g} - \eta \, \partial_{w_{m \to g}} \mathcal{L}
+\right),
+\]
+
+where the projection interval is centered on the prior weight with limited deviation, as implemented by `_bounded_prior_update` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:294).
+
+### Family to pathway map
+
+Pathway activations are
+
+\[
+P_p = \sum_g G_g u_{g \to p}.
+\]
+
+This is implemented in [src/gbdt/knowledge_graph.py](/home/ubuntu/GBDT/src/gbdt/knowledge_graph.py:168).
+
+The default pathway prior is deterministic and fixed by `DEFAULT_FAMILY_TO_PATHWAY`, for example:
+
+- `fodmap -> osmotic_load, fermentation_pressure, gut_brain_signal`
+- `omega3 -> anti_inflammatory, hpa_axis_regulation, gut_brain_signal`
+- `polyphenol -> anti_inflammatory, gut_brain_signal`
+
+### Pathway to domain support
+
+Domain support is
+
+\[
+S_d = \sum_p P_p v_{p \to d},
+\qquad d \in \{\text{gi}, \text{mh}\}.
+\]
+
+This is implemented in [src/gbdt/knowledge_graph.py](/home/ubuntu/GBDT/src/gbdt/knowledge_graph.py:176).
+
+The sign of \(v_{p \to d}\) matters. For example, the defaults encode protective effects for anti-inflammatory or serotonin-related pathways:
+
+- \(v_{\text{anti\_inflammatory} \to gi} = -0.4\)
+- \(v_{\text{anti\_inflammatory} \to mh} = -0.4\)
+- \(v_{\text{serotonin\_synthesis} \to mh} = -0.6\)
+
+So pathway activations can lower risk, not only increase it.
+
+## Temporal State and Engineered Features
+
+The model is one-step rather than recurrent-neural, but it does carry history through deterministic summaries.
+
+### Same-domain recurrence
+
+GI heads use previous GI symptom values:
+
+\[
+R^{GI}_{it} = Y^{GI}_{it}.
+\]
+
+MH heads use previous MH symptom values:
+
+\[
+R^{MH}_{it} = Y^{MH}_{it}.
+\]
+
+These are disabled only if `use_temporal_recurrence=False`.
+
+### Cross-domain coupling states
+
+The direct cross-domain state is not the full opposite-domain symptom vector. The implementation compresses it to a scalar burden:
+
+\[
+Z^{GI \to MH}_{it} = \operatorname{mean}(Y^{GI}_{it}),
+\qquad
+Z^{MH \to GI}_{it} = \operatorname{mean}(Y^{MH}_{it}).
+\]
+
+This is implemented by `_gi_coupling_state` and `_mh_coupling_state` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:610).
+
+So the active cross-domain coefficients are:
+
+- \( \rho_k \) on `gi_burden` for MH heads,
+- \( \psi_j \) on `mh_burden` for GI heads,
+
+not dense symptom-to-symptom cross-domain matrices.
+
+### Mediated cross-domain coupling
+
+The model also includes a pathway-mediated coupling feature:
+
+\[
+M^{GI \to MH}_{it,d}
+=
+\operatorname{burden}(Y^{GI}_{it}) \cdot S_d,
+\]
+
+\[
+M^{MH \to GI}_{it,d}
+=
+\operatorname{burden}(Y^{MH}_{it}) \cdot S_d.
+\]
+
+In code, the active keys are:
+
+- `gi_burden_x_pathway_support_mh` for MH heads,
+- `mh_burden_x_pathway_support_gi` for GI heads,
+
+with auxiliary blocks `omega_mh`, `omega_gi`, and `omega_mh_burden`.
+
+### History summaries
+
+If `use_symptom_history=True`, the model also adds deterministic history features such as:
+
+- overall history length,
+- recent GI, MH, and joint means,
+- recent trends,
+- 1/3/7-step rolling means,
+- 1-vs-3 and 3-vs-7 window deltas,
+- time-gap summaries,
+- family-exposure rolling means and deltas.
+
+Formally, this is a hand-engineered map
+
+\[
+H_{it} \mapsto \phi_{\text{hist}}(H_{it}),
+\]
+
+implemented by `_history_feature_values` and `_history_family_feature_values` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:446).
+
+## Structural Risk Heads
+
+### GI symptom head
+
+For GI symptom \(j\), the implemented linear predictor is
+
+\[
+\eta^{GI}_{j}
+=
+b^{GI}_{j}
++ \mathbf{1}_{\text{cmp}} \, {\alpha^{GI}_{j}}^\top C
++ \mathbf{1}_{\text{fam}} \, {\beta^{GI}_{j}}^\top G
++ {\gamma_j}^\top R^{GI}
++ {\psi_j}^\top Z^{MH \to GI}
++ {\omega^{GI}_j}^\top M^{MH \to GI}
++ {\delta^{GI}_j}^\top \phi^{GI}_{ctx}
++ {\eta^{GI}_j}^\top P
++ u^{GI}_{j,\text{cohort}}.
+\]
+
+Then
+
+\[
+\hat p^{GI}_{j} = \sigma(\eta^{GI}_{j}),
+\qquad
 \sigma(z)=\frac{1}{1+e^{-z}}.
 \]
 
-In addition, the repository models an MH burden summary:
+### MH symptom head
+
+For MH symptom \(k\),
 
 \[
-\eta^{B}_{it}
+\eta^{MH}_{k}
 =
-\beta^B_0
-+ {\alpha^B}^{\top} C_{it}
-+ {\beta^B}^{\top} G_{it}
-+ {\lambda^B}^{\top} Y^{MH}_{i,t-1}
-+ {\rho^B}^{\top} Y^{GI}_{i,t-1}
-+ {\delta^B}^{\top} X_{it}
-+ {\zeta^B}^{\top} P_{it}
-+ b^{B}_{\mathrm{cohort}(i)},
+b^{MH}_{k}
++ \mathbf{1}_{\text{cmp}} \, {\alpha^{MH}_{k}}^\top C
++ \mathbf{1}_{\text{fam}} \, {\beta^{MH}_{k}}^\top G
++ {\lambda_k}^\top R^{MH}
++ {\rho_k}^\top Z^{GI \to MH}
++ {\omega^{MH}_k}^\top M^{GI \to MH}
++ {\delta^{MH}_k}^\top \phi^{MH}_{ctx}
++ {\eta^{MH}_k}^\top P
++ u^{MH}_{k,\text{cohort}}.
 \]
 
-and
+Then
 
 \[
-\Pr(B^{MH}_{it}=1 \mid \cdot)=\sigma(\eta^B_{it}).
+\hat p^{MH}_{k} = \sigma(\eta^{MH}_{k}).
 \]
 
-### Interpretation of the latent score
+### MH burden head
 
-The latent score is the unbounded linear predictor before it is converted into a probability. It is the model's internal risk signal for a given symptom at a given time step. The sigmoid then maps that score into the unit interval:
-
-\[
-\hat p = \sigma(\eta).
-\]
-
-This means:
-
-- if \(\eta = 0\), then \(\hat p = 0.5\),
-- if \(\eta > 0\), then \(\hat p > 0.5\),
-- if \(\eta < 0\), then \(\hat p < 0.5\).
-
-Each additive term shifts the score upward or downward. The latent score is therefore best interpreted as a decomposition of risk into baseline risk, food chemistry, mechanistic pathway activity, symptom persistence, cross-domain gut-brain coupling, context, and cohort-specific calibration.
-
-### Variable definitions
-
-The variables in the latent-score equations are:
-
-- \(i\): patient index.
-- \(t\): time index.
-- \(j\): GI symptom index.
-- \(k\): MH symptom index.
-- \(\eta^{GI}_{itj}\): latent GI risk score for patient \(i\), time \(t\), symptom \(j\).
-- \(\eta^{MH}_{itk}\): latent MH risk score for patient \(i\), time \(t\), symptom \(k\).
-- \(\eta^B_{it}\): latent MH burden score for patient \(i\) at time \(t\).
-- \(C_{it}\): compound-exposure vector derived from the current food or dietary exposure.
-- \(G_{it}\): compound-family exposure vector formed by aggregating compounds into interpretable families.
-- \(P_{it}\): pathway-activation vector formed by projecting family exposures into gut-brain pathway space.
-- \(X_{it}\): context vector including demographics, cohort indicators, behavioral variables, and engineered history summaries.
-- \(Y^{GI}_{i,t-1}\): previous GI symptom vector.
-- \(Y^{MH}_{i,t-1}\): previous MH symptom vector.
-- \(\beta^{GI}_{0j}\), \(\beta^{MH}_{0k}\), \(\beta^B_0\): intercepts.
-- \(\alpha^{GI}_j\), \(\alpha^{MH}_k\), \(\alpha^B\): compound-level coefficient vectors.
-- \(\beta^{GI}_j\), \(\beta^{MH}_k\), \(\beta^B\): family-level coefficient vectors.
-- \(\gamma_j\): GI autoregressive coefficients linking prior GI state to current GI risk.
-- \(\lambda_k\): MH autoregressive coefficients linking prior MH state to current MH risk.
-- \(\lambda^B\): coefficients linking prior MH state to current MH burden.
-- \(\psi_j\): MH-to-GI cross-domain coupling coefficients.
-- \(\rho_k\): GI-to-MH cross-domain coupling coefficients.
-- \(\rho^B\): GI-to-MH burden coupling coefficients.
-- \(\delta^{GI}_j\), \(\delta^{MH}_k\), \(\delta^B\): context-effect coefficients.
-- \(\zeta^{GI}_j\), \(\zeta^{MH}_k\), \(\zeta^B\): pathway-effect coefficients.
-- \(b^{GI}_{j,\mathrm{cohort}(i)}\), \(b^{MH}_{k,\mathrm{cohort}(i)}\), \(b^B_{\mathrm{cohort}(i)}\): cohort-specific offsets.
-
-### Block-by-block meaning
-
-Each latent score can be read schematically as
+The repository also trains a separate burden head:
 
 \[
-\eta
+\eta^{B}
 =
-\text{baseline}
-+
-\text{compound effects}
-+
-\text{family effects}
-+
-\text{pathway effects}
-+
-\text{same-domain history}
-+
-\text{cross-domain coupling}
-+
-\text{context effects}
-+
-\text{cohort offset}.
+b^{B}
++ {\alpha^{B}}^\top C
++ {\beta^{B}}^\top G
++ {\lambda^{B}}^\top R^{MH}
++ {\rho^{B}}^\top Z^{GI \to MH}
++ {\omega^{B}}^\top M^{GI \to MH}
++ {\delta^{B}}^\top \phi^{MH}_{ctx}
++ {\eta^{B}}^\top P
++ u^{B}_{\text{cohort}}.
 \]
-
-That is the main interpretive advantage of the formulation: the score is not an opaque embedding, but an additive mechanism-aware decomposition of predicted symptom risk.
-
-## Why the Model Is Joint Rather Than Separate
-
-The mathematically distinctive feature is the bidirectional cross-domain coupling:
-
-- \(\psi_j^{\top} Y^{MH}_{i,t-1}\) allows prior MH burden to affect GI risk,
-- \(\rho_k^{\top} Y^{GI}_{i,t-1}\) allows prior GI burden to affect MH risk.
-
-This matters because the repository is explicitly trying to model the gut-brain axis, not simply to solve two unrelated binary classification tasks. The coupling terms encode the claim that recent GI state changes can influence MH state transitions and vice versa.
-
-The model therefore implements a coupled dynamical system rather than independent marginals:
 
 \[
-Y_{it} = f(F_{it}, X_{it}, Y_{i,t-1}) + \varepsilon_{it},
+\hat p^{B} = \sigma(\eta^{B}).
 \]
 
-with cross-domain recurrence inside \(f\).
+Important implementation detail: the burden target is not a binary diagnosis. It is a soft target in \([0,1]\) computed as the mean of a short-horizon subset of MH items, defaulting to:
 
-## Temporal and History Features
+- `sleep_disturbance`
+- `fatigue`
+- `appetite_change`
+- `concentration_difficulty`
 
-The repository extends \(X_{it}\) beyond static covariates. The context vector includes engineered summaries of recent trajectory history, including:
+If those are absent, the code falls back to the mean over all MH items. See `_select_short_horizon_mh` and `_mh_burden` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:341).
 
-- recent GI and MH means,
-- short-window and long-window trends,
-- inter-observation time gaps,
-- historical family exposure averages,
-- lagged GI burden deltas.
+## Temporal Proxy for AI4FoodDB Temporal
 
-Thus \(X_{it}\) can be viewed as
+When `use_temporal_proxy=True` and the cohort indicator is temporal AI4FoodDB, the structural predictions are blended with a hand-built proxy model in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:2250).
+
+That proxy computes GI and stress-like outcomes from activity, water, fiber, sugar, fat, alcohol, caffeine, sleep, stress, and glucose variability. The final risk is a convex combination:
 
 \[
-X_{it} = X^{\text{raw}}_{it} \oplus X^{\text{hist}}_{it},
+\hat p_{\text{final}} = 0.25 \, \hat p_{\text{structural}} + 0.75 \, \hat p_{\text{proxy}}.
 \]
 
-where \(X^{\text{hist}}_{it}\) is a deterministic functional of \(H_{i,t-1}\). This is important because it lets a largely linear-logistic model express nontrivial temporal memory without requiring a deep recurrent network.
-
-## Treatment Assignment Model
-
-The repository does not only model outcomes; it also models food assignment. For candidate food \(f\), a utility score is defined:
-
-\[
-U_{it}(f)
-=
-\theta^\top \phi(f, Y_{i,t-1}, X_{it}, H_{i,t-1}),
-\]
-
-where \(\phi\) includes food-family exposures, pathway activations, symptom burden, context interactions, and food-history similarity terms.
-
-Observed food choice is then modeled via softmax:
-
-\[
-\Pr(F_{it}=f \mid Y_{i,t-1}, X_{it}, H_{i,t-1})
-
-=
-\frac{\exp(U_{it}(f))}
-{\sum_{f' \in \mathcal{A}_{it}} \exp(U_{it}(f'))}.
-\]
-
-This component is methodologically important for two reasons:
-
-1. it approximates the observational policy generating the dietary data,
-2. it supports off-policy evaluation and causal-style reweighting.
+This is a hard-coded implementation choice and should be described as proxy blending, not as learned latent fusion.
 
 ## Initialization Strategy
 
-The parameter initialization is not arbitrary. The repository builds initial food-family weights from biochemical priors and initializes symptom coefficients using centered exposure-outcome covariances. In simplified form, for family \(g\) and symptom \(j\),
+Population initialization is implemented in `PatientParameters.from_population` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:1191).
+
+### Intercepts
+
+For each head, the intercept is initialized from empirical prevalence:
+
+\[
+b = \operatorname{logit}(\bar y),
+\qquad
+\operatorname{logit}(p)=\log\frac{p}{1-p}.
+\]
+
+### Food-effect coefficients
+
+Compound and family coefficients are initialized from centered exposure-outcome products:
+
+\[
+\alpha_{jm}^{(0)}
+=
+\frac{1}{n}\sum_{r=1}^n
+\bigl(c_{rm}-\bar c_m\bigr)
+\bigl(y_{rj}-\bar y_j\bigr),
+\]
 
 \[
 \beta_{jg}^{(0)}
-\approx
-\frac{1}{n}\sum_{r=1}^{n}
-\left(G_{rg}-\bar{G}_g\right)\left(Y_{rj}-\bar{Y}_j\right).
+=
+\frac{1}{n}\sum_{r=1}^n
+\bigl(G_{rg}-\bar G_g\bigr)
+\bigl(y_{rj}-\bar y_j\bigr).
 \]
 
-This gives the optimization a statistically informed starting point instead of random initialization. Recurrence and coupling parameters are then seeded with weak positive priors, especially along biologically plausible directions.
+This is covariance-style initialization, not a full regression solve.
+
+### Recurrence and coupling priors
+
+The code seeds:
+
+- same-symptom temporal recurrence near \(0.4\),
+- off-diagonal same-domain recurrence near \(0.05\),
+- GI-to-MH burden coupling near \(0.15\),
+- MH-to-GI burden coupling near \(0.1\),
+- MH burden head GI coupling near \(0.05\).
+
+### Pathway priors
+
+Pathway coefficients are initialized from pathway-to-domain support:
+
+\[
+\eta_{jp}^{(0)} = 0.2 \, v_{p \to d}.
+\]
+
+So pathway signs inherit the mechanistic prior directly.
 
 ## Training Objective
 
-The main objective is a regularized multi-task loss over transition pairs \((t-1, t)\).
+Training is implemented by `PatientParameters.train_epoch` and `JointSymptomRiskModel.training_loss` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:1486) and [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:2464).
 
-### Symptom prediction loss
+### Main supervised loss
 
-For binary or soft binary symptom labels, the repository uses logistic loss:
+For any label \(y \in [0,1]\) and prediction \(\hat p\),
 
 \[
-\ell_{\text{log}}(y,\hat p)
+\ell_{\log}(y,\hat p)
 =
--y\log(\hat p) - (1-y)\log(1-\hat p).
+-y \log \hat p - (1-y)\log(1-\hat p).
 \]
 
-For GI and MH tasks, the aggregate supervised loss is of the form
+The total per-transition supervised part is approximately
 
 \[
 \mathcal{L}_{\text{sup}}
 =
-\sum_{(i,t)}
-\left[
-\sum_j w^{GI}_{itj}\,\ell_{\text{log}}(Y^{GI}_{itj}, \hat p^{GI}_{itj})
+\sum_j w^{GI}_j \, \ell_{\log}(Y^{GI}_j,\hat p^{GI}_j)
 +
-\sum_k w^{MH}_{itk}\,\ell_{\text{log}}(Y^{MH}_{itk}, \hat p^{MH}_{itk})
+\sum_k w^{MH}_k \, \ell_{\log}(Y^{MH}_k,\hat p^{MH}_k)
 +
-w^B_{it}\,\ell_{\text{log}}(B^{MH}_{it}, \hat p^{B}_{it})
-\right].
+w^B \, \ell_{\log}(B^{MH},\hat p^B).
 \]
 
-The weights are not uniform. They absorb:
+The effective weights include:
 
-- class imbalance corrections,
-- weaker trust in inferred proxy labels,
-- coupling emphasis for transitions with informative GI change.
+1. class-imbalance weights,
+2. lower trust for inferred labels,
+3. global MH and burden multipliers.
 
-### Prior regularization
+Implemented constants:
 
-The repository shrinks parameters toward proposal-aligned priors:
+- `MH_LOSS_WEIGHT = 1.0`
+- `MH_BURDEN_LOSS_WEIGHT = 1.5`
+- `INFERRED_GI_LABEL_WEIGHT = 0.5`
+- `INFERRED_MH_LABEL_WEIGHT = 0.6`
+
+### Class weighting
+
+Positive-class weights are computed as
 
 \[
-\mathcal{L}_{\text{prior}}
+w^+_s = \min\!\left(5,\max\!\left(1,\frac{n^-_s}{n^+_s}\right)\right).
+\]
+
+Only positive labels receive that extra factor; negative labels keep weight \(1\).
+
+### Prior shrinkage
+
+Each parameter update includes quadratic shrinkage toward its initialized prior:
+
+\[
+\lambda_{\text{prior}} (\theta - \theta^{\text{prior}}).
+\]
+
+This is applied directly inside SGD-style updates rather than through a separately accumulated penalty tensor.
+
+### Cross-domain sparsity
+
+After each epoch, cross-domain parameter blocks are soft-thresholded:
+
+\[
+\theta \leftarrow \operatorname{sign}(\theta)\max(|\theta|-\lambda,0).
+\]
+
+This is implemented by `l1_shrink_cross_domain`.
+
+### Coupling floors
+
+The model then clips some cross-domain parameters to nonnegative floors:
+
+\[
+\rho \ge 0.05,\qquad
+\rho^{B} \ge 0.02,\qquad
+\psi \ge 0.0.
+\]
+
+So the default implementation encodes a directional prior against negative GI-to-MH coupling.
+
+## Explicit Coupling Auxiliary Losses
+
+This is the most distinctive implemented math.
+
+### Direct burden-level GI to MH coupling
+
+Let
+
+\[
+\hat p^B_{\text{full}}
+\]
+
+be the MH burden prediction with GI coupling active, and let
+
+\[
+\hat p^B_{\text{abl}}
+\]
+
+be the same prediction with GI coupling removed from the previous state. The predicted direct cross-domain contribution is
+
+\[
+\Delta^{B}_{\text{pred}}
 =
-\lambda \sum_r (\theta_r - \theta^{\text{prior}}_r)^2.
+\hat p^B_{\text{full}} - \hat p^B_{\text{abl}}.
 \]
 
-This is especially important in small or noisy cohorts, because it stabilizes learning around mechanistically plausible directions.
-
-### Sparse cross-domain regularization
-
-Cross-domain edges are additionally shrunk:
+For the default `one_step_delta` target mode, the burden coupling target is
 
 \[
-\mathcal{L}_{\text{cross}}
+\Delta^{B}_{\text{obs}}
 =
-\lambda_{\text{cross}} \|\theta_{\text{cross}}\|_1.
+B^{MH}_{t+1} - B^{MH}_{t}.
 \]
 
-This is a sensible choice because gut-brain coupling should be present, but not so unconstrained that every prior symptom dimension affects every downstream outcome without penalty.
-
-### Coupling consistency objectives
-
-The repository does something more specific than ordinary multi-task learning: it explicitly trains GI-to-MH coupling to explain symptom deltas.
-
-If \(\hat p^{MH}_{itk}\) is the full MH prediction and \(\hat p^{MH,-GI}_{itk}\) is the ablated prediction with GI cross-domain terms removed, then the implied coupling contribution is
+The auxiliary penalty is
 
 \[
-\Delta^{\text{coup}}_{itk}
+\mathcal{L}_{\text{direct-coup}}
 =
-\hat p^{MH}_{itk} - \hat p^{MH,-GI}_{itk}.
+\lambda_{\text{direct}} \, \omega_t \,
+\bigl(\Delta^{B}_{\text{pred}} - \Delta^{B}_{\text{obs}}\bigr)^2.
 \]
 
-This is compared to an observed or proxy transition target such as
+### Conditional symptom-level GI to MH coupling
+
+For each MH symptom \(k\),
 
 \[
-\Delta^{MH}_{itk} = Y^{MH}_{itk} - Y^{MH}_{i,t-1,k}.
-\]
-
-The resulting penalty is approximately
-
-\[
-\mathcal{L}_{\text{coup}}
+\Delta^{MH}_{k,\text{pred}}
 =
-\lambda_{\text{coup}}
-\sum_{(i,t),k}
-\omega_{it}
-\left(\Delta^{\text{coup}}_{itk} - \Delta^{MH}_{itk}\right)^2.
+\hat p^{MH}_{k,\text{full}} - \hat p^{MH}_{k,\text{abl}},
 \]
 
-An analogous direct burden-level coupling penalty is used for the MH burden head. This is one of the mathematically distinctive aspects of the repository: the model is not merely allowed to use cross-domain information; it is trained so that the cross-domain channel carries interpretable transition signal.
-
-### Full objective
-
-The training objective can therefore be summarized as
-
 \[
-\mathcal{L}
+\Delta^{MH}_{k,\text{obs}}
 =
-\mathcal{L}_{\text{sup}}
-+
-\mathcal{L}_{\text{coup}}
-+
-\mathcal{L}_{\text{prior}}
-+
-\mathcal{L}_{\text{cross}}.
+Y^{MH}_{k,t+1} - Y^{MH}_{k,t}.
 \]
 
-## Temporal Proxy Pretraining
-
-For temporal AI4FoodDB, the repository includes a proxy-risk construction based on daily activity, hydration, sleep, stress, glucose variability, and meal regularity. Conceptually, this defines weak labels
+The corresponding penalty is
 
 \[
-\tilde Y_{it} = g(X_{it}, C_{it}, Y_{i,t-1}),
-\]
-
-where \(g\) is a hand-crafted physiological heuristic.
-
-This is not treated as final clinical truth. Instead, it supplies weak supervision for pretraining. In representation-learning terms, the repository uses temporal AI4FoodDB to estimate useful parameters in
-
-\[
-\theta_{\text{pre}} = \arg\min_\theta \mathcal{L}_{\text{proxy}}(\theta),
-\]
-
-then transfers those parameters into the observed-label fine-tuning stage.
-
-## Transfer Learning Strategy
-
-The default workflow is:
-
-1. pretrain on temporal AI4FoodDB,
-2. fine-tune on Flaredown,
-3. evaluate external transportability on IBS multi-omics.
-
-Mathematically, if \(\theta_0\) is the pretrained parameter state and \(\theta^\star\) is the fine-tuned model, then
-
-\[
-\theta^\star
+\mathcal{L}_{\text{cond-coup}}
 =
-\arg\min_\theta
-\left[
-\mathcal{L}_{\text{Flaredown}}(\theta)
-+
-\lambda \|\theta - \theta_0\|_2^2
-\right].
+\lambda_{\text{cond}} \, \omega_t
+\sum_k \bigl(\Delta^{MH}_{k,\text{pred}} - \Delta^{MH}_{k,\text{obs}}\bigr)^2.
 \]
 
-This makes the transfer stage an explicit regularized adaptation problem rather than a full restart from scratch.
+### Lagged-direction variant
 
-That design is defensible: AI4FoodDB supplies temporal dietary structure, Flaredown supplies observed symptom supervision, and IBS supplies external stress-testing of transportability.
-
-## Recommendation Layer
-
-Given a candidate food set \(\mathcal{A}_{it}\), each food \(f\) is scored through predicted symptom burden. A simple abstract form is
+If `coupling_target_mode="lagged_direction"`, the target changes from one-step delta regression to a directional classification problem over a future window of length `coupling_horizon`. The code builds:
 
 \[
-J_{it}(f)
+\Delta^{\text{future}}_{MH}
 =
-\alpha \cdot \overline{p}^{GI}_{it}(f)
-+
-(1-\alpha)\cdot \overline{p}^{MH}_{it}(f),
+\operatorname{mean}_{h=1}^{H} B^{MH}_{t+h} - B^{MH}_{t,\text{baseline}},
 \]
 
-where \(\overline{p}^{GI}_{it}(f)\) and \(\overline{p}^{MH}_{it}(f)\) are aggregate predicted GI and MH risks under intervention \(do(F_{it}=f)\).
-
-Recommendation amounts to
+with a deadzone-based indicator
 
 \[
-f^\star_{it} = \arg\min_{f \in \mathcal{A}_{it}} J_{it}(f).
+d_t = \mathbf{1}\{\Delta^{\text{future}}_{MH} > 0\},
 \]
 
-The repository then decomposes the recommendation mechanistically by ablation. For family \(g\), the contribution to the predicted outcome is estimated as
+and weight
 
 \[
-\mathrm{Contrib}_g(f)
+w_t^{\text{dir}} = \mathbf{1}\{|\Delta^{\text{future}}_{MH}| \ge \text{deadzone}\}.
+\]
+
+The predicted coupling contribution is scaled into a probability by
+
+\[
+\pi_t = \sigma(\kappa \, \Delta_{\text{pred}}),
+\]
+
+where \(\kappa =\) `coupling_direction_scale`.
+
+## Transition Weighting for Coupling
+
+Coupling losses are downweighted on uninformative transitions. The code sets
+
+\[
+\omega_t=
+\begin{cases}
+1, & |\Delta^{GI}_t| \ge 0.1 \\
+1, & \max(B^{GI}_{t}, B^{GI}_{t+1}) \ge 0.1 \\
+0.25, & \text{otherwise.}
+\end{cases}
+\]
+
+This is implemented by `_coupling_transition_weight` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:402).
+
+## Treatment Assignment Model
+
+The proposal should reflect the actual implementation rather than a full multinomial policy fit.
+
+### Pairwise utility
+
+For candidate food \(f\),
+
+\[
+U(f; S_t, X_t, H_t) = \theta^\top \phi(f, S_t, X_t, H_t),
+\]
+
+where \(\phi\) includes:
+
+- family exposures,
+- pathway activations,
+- previous GI burden,
+- previous MH burden,
+- previous joint burden,
+- family-burden interactions,
+- pathway-joint-burden interactions,
+- context features,
+- family-context interactions,
+- similarity to the previous food in family space.
+
+See `TreatmentAssignmentModel._pair_features` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:104).
+
+### How it is trained
+
+The model is fit on positive observed actions and sampled negatives with logistic loss:
+
+\[
+\ell_{\text{treat}} =
+-a \log \sigma(U) - (1-a)\log(1-\sigma(U)),
+\qquad a \in \{0,1\}.
+\]
+
+This is not directly trained as a softmax over the full action space.
+
+### How it is used at inference time
+
+At inference, candidate logits are converted into a softmax distribution:
+
+\[
+\pi_b(f \mid S_t,X_t,H_t)
 =
-J_{it}(f) - J_{it}(f \setminus g),
+\frac{\exp(U(f)-c)}{\sum_{f'} \exp(U(f')-c)},
 \]
 
-where \(f \setminus g\) denotes the same food with family \(g\) removed from the structural pathway. This yields interpretable family-level explanations rather than opaque scores.
+with \(c = \max_{f'} U(f')\) for numerical stability.
 
-## Counterfactual and Causal Interpretation
+So the implementation is: logistic negative-sampling fit, softmax deployment.
 
-The repository frames the model as a structural causal model with endogenous variables
+## Counterfactual and Causal Semantics
+
+### One-step intervention estimate
+
+`estimate_do_risk` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:2379) computes the model-based response under an explicit food intervention:
 
 \[
-F_t,\; G_t,\; P_t,\; Y^{GI}_t,\; Y^{MH}_t,
+\widehat{P}(S_{t+1} \mid do(F_{t+1}=f), S_t, X_t, H_t).
 \]
 
-and exogenous disturbances \(\varepsilon\).
+This is a one-step g-formula style estimate inside the fitted structural model, not an externally identified causal effect from raw data alone.
 
-Given an observed transition, it supports an abduction-action-prediction style workflow:
+### Family contribution attribution
 
-1. abduction: infer exogenous noise consistent with the observed outcome,
-2. action: intervene on the food variable \(F_t\),
-3. prediction: propagate the intervention through the structural equations.
-
-This produces intervention estimates of the form
+For family \(g\), the repository reports leave-one-family-out counterfactual contrasts:
 
 \[
-\mathbb{E}[Y_t \mid do(F_t=f), H_{t-1}].
-\]
-
-The repository also includes symbolic backdoor-style identification checks and Rosenbaum-type sensitivity analysis. In abstract terms, if \(\Gamma \ge 1\) bounds hidden-bias odds distortion, sensitivity analysis asks how large \(\Gamma\) must be before the intervention conclusion becomes unstable.
-
-This is methodologically valuable because it acknowledges that observational food data may violate perfect ignorability.
-
-## Evaluation Framework
-
-The evaluation stack is notably broader than raw accuracy.
-
-### Predictive discrimination
-
-For GI and MH prediction, the repository computes metrics such as:
-
-- area under the ROC curve,
-- average precision,
-- symptom-level macro-aggregation.
-
-For AUC,
-
-\[
-\mathrm{AUC}
+\Delta_g^{GI}
 =
-\Pr\!\left(\hat s(X^+) > \hat s(X^-)\right),
+\operatorname{AggGI}\bigl(\hat S^{\text{full}}\bigr)
+-
+\operatorname{AggGI}\bigl(\hat S^{-g}\bigr),
 \]
 
-estimated by pairwise ranking over positive and negative examples.
-
-### Calibration
-
-Calibration is assessed with Brier score and expected calibration error.
-
 \[
-\mathrm{Brier}
+\Delta_g^{MH}
 =
-\frac{1}{n}\sum_{r=1}^{n}(\hat p_r - y_r)^2.
+\operatorname{AggMH}\bigl(\hat S^{\text{full}}\bigr)
+-
+\operatorname{AggMH}\bigl(\hat S^{-g}\bigr).
 \]
 
-Expected calibration error is estimated by binning probabilities and comparing mean confidence to empirical accuracy:
+This is implemented in `estimate_family_contributions`.
+
+### Abduction-action-prediction support
+
+The repository also supports an abduction step in `abduce_exogenous_noise`, followed by intervention with fixed exogenous noise. That gives a standard SCM-style twin-network workflow:
+
+1. abduce noise from the observed transition,
+2. intervene on food,
+3. predict the counterfactual next state under the same latent noise draw.
+
+This is a model-based SCM capability, not a proof of identification from the observational cohort.
+
+## Evaluation Metrics
+
+Evaluation is implemented in [src/gbdt/evaluation.py](/home/ubuntu/GBDT/src/gbdt/evaluation.py:1325).
+
+### Discrimination and calibration
+
+The repository computes:
+
+- pooled GI AUC,
+- pooled MH AUC,
+- pooled GI average precision,
+- pooled MH average precision,
+- patient-averaged GI and MH Brier scores,
+- patient-averaged GI and MH expected calibration error.
+
+The ECE is the standard binned version:
 
 \[
-\mathrm{ECE}
+\operatorname{ECE}
 =
-\sum_{b=1}^{B}
-\frac{|I_b|}{n}
+\sum_{b=1}^B \frac{n_b}{n}
 \left|
-\mathrm{acc}(I_b)-\mathrm{conf}(I_b)
+\operatorname{conf}(b)-\operatorname{acc}(b)
 \right|.
 \]
 
-### Coupling fidelity
+### MH short-horizon burden and delta recovery
 
-The repository measures whether predicted MH changes align with GI-driven dynamics using slope and Spearman correlation between predicted coupling effects and realized transitions. This is important because a model can have acceptable AUC while still failing the repository’s real scientific target: credible gut-brain interaction modeling.
-
-### Robustness
-
-Bootstrap confidence intervals, paired comparisons, ablations, and robustness scenarios are used to check whether observed gains are stable under:
-
-- threshold changes,
-- label perturbation,
-- context dropout,
-- symptom noise.
-
-### Off-policy and recommendation evaluation
-
-Because the observational policy is explicitly modeled, the repository also supports direct-method, inverse-propensity, self-normalized inverse-propensity, and doubly robust estimators. Abstractly:
+The model also reports:
 
 \[
-\hat V_{\mathrm{IPS}}
-=
-\frac{1}{n}\sum_{i=1}^{n}
-\frac{\pi_e(a_i \mid x_i)}{\pi_b(a_i \mid x_i)} r_i,
+\operatorname{MAE}\bigl(\hat B^{MH}_{t+1}, B^{MH}_{t+1}\bigr),
+\qquad
+\operatorname{RMSE}\bigl(\hat B^{MH}_{t+1}, B^{MH}_{t+1}\bigr),
 \]
 
 and
 
 \[
-\hat V_{\mathrm{DR}}
-=
-\frac{1}{n}\sum_{i=1}^{n}
-\left[
-\hat q(x_i,\pi_e)
-+
-\frac{\pi_e(a_i \mid x_i)}{\pi_b(a_i \mid x_i)}
-\left(r_i-\hat q(x_i,a_i)\right)
-\right].
+\operatorname{MAE}\bigl(\hat B^{MH}_{t+1}-B^{MH}_{t},\ B^{MH}_{t+1}-B^{MH}_{t}\bigr),
 \]
 
-This elevates the repository from pure prediction to policy evaluation.
+with the corresponding RMSE.
 
-## Methodological Interpretation of What the Repository Is Doing
+### Coupling metrics actually used
 
-In professional terms, the repository is implementing a four-layer scientific workflow.
+The summary field `coupling_*` is not the generic dependence metric. It is the explicit ablation-based GI-to-MH coupling metric.
 
-### Layer 1: biochemical grounding
-
-Foods are converted into quantitative compound exposures and then compressed into interpretable compound-family and pathway representations.
-
-### Layer 2: temporal clinical modeling
-
-Those representations are inserted into a coupled sequential risk model that predicts both GI and MH symptom trajectories while accounting for history and context.
-
-### Layer 3: transfer learning across supervision quality
-
-The repository leverages weaker but temporally rich data for pretraining, then uses more clinically direct symptom data for fine-tuning.
-
-### Layer 4: intervention-oriented recommendation
-
-The trained model is used not only to forecast risk, but to estimate the effect of substituting one food exposure for another and to attribute that estimated effect to mechanistic families and pathways.
-
-## Strengths of the Current Methodology
-
-The repository’s methodology is strong in several ways.
-
-First, it avoids the common mistake of collapsing food into unstructured identifiers. The compound-family-pathway hierarchy introduces biologically meaningful inductive bias.
-
-Second, it handles the gut-brain problem as a coupled dynamical system rather than as two disconnected classifiers.
-
-Third, it distinguishes clearly between observed-label cohorts and proxy-label cohorts, using each for the statistical role it is best suited to perform.
-
-Fourth, it incorporates explicit causal-style machinery for intervention estimation and sensitivity analysis rather than presenting recommendations as purely correlational rankings.
-
-## Important Methodological Caveats
-
-The repository is also appropriately constrained.
-
-- Some labels, especially in temporal AI4FoodDB and IBS multi-omics, are proxy-derived rather than direct clinical outcomes.
-- Cohort pooling is harmonization, not record linkage.
-- The causal interpretation depends on sequential ignorability and on the adequacy of observed context variables.
-- The mechanistic graph is a structured prior, not proof of biochemical causation.
-
-These caveats do not weaken the repository conceptually; they clarify that the current implementation is best interpreted as a mechanism-guided observational modeling and transfer-learning platform.
-
-## Conclusion
-
-This repository is implementing a mathematically structured dietary decision system centered on joint GI and MH risk. Its essential methodological contribution is the combination of:
+For each usable transition,
 
 \[
-\text{mechanistic food representation}
-\;+\;
-\text{temporal joint symptom modeling}
-\;+\;
-\text{transfer learning across cohorts}
-\;+\;
-\text{counterfactual recommendation}.
+\Delta^{\text{exp}}_t
+=
+\hat B^{MH}_{t+1,\text{full}}
+-
+\hat B^{MH}_{t+1,\text{ablated coupling}},
 \]
 
-The data assets are used in complementary roles:
+\[
+\Delta^{\text{obs}}_t
+=
+B^{MH}_{t+1} - B^{MH}_{t}.
+\]
 
-- FooDB and FoodAtlas construct the biochemical prior,
-- NHANES provides pooled population supervision,
-- temporal AI4FoodDB provides proxy-task pretraining,
-- Flaredown provides observed trigger-to-symptom fine-tuning,
-- IBS multi-omics provides external transfer evaluation.
+Then the repository reports:
 
-Taken together, the repository is best understood as a professional prototype of a mechanism-aware, intervention-oriented gut-brain dietary modeling framework, with the mathematics built around structured exposure aggregation, coupled logistic state transitions, regularized transfer learning, and causal-style counterfactual evaluation.
+\[
+\text{coupling\_slope}
+=
+\frac{\sum_t (\Delta^{\text{exp}}_t-\bar\Delta^{\text{exp}})
+(\Delta^{\text{obs}}_t-\bar\Delta^{\text{obs}})}
+\sum_t (\Delta^{\text{exp}}_t-\bar\Delta^{\text{exp}})^2},
+\]
+
+and Spearman rank correlation between the same quantities.
+
+It also breaks this into:
+
+- combined explicit GI-to-MH coupling,
+- direct-only GI-to-MH coupling,
+- mediated-only GI-to-MH coupling,
+- reverse MH-to-GI coupling.
+
+Separate `cross_domain_dependence_*` metrics use history ablation rather than parameter-block ablation and should be interpreted differently.
+
+## Offline Recommendation Evaluation
+
+The repository includes two offline recommendation analyses.
+
+### Off-policy cost evaluation
+
+In `evaluate_recommendation_policy_offline`, the target policy is a softmax over negative recommendation objectives:
+
+\[
+\pi_{\text{target}}(f)
+=
+\frac{\exp(-Q(f)/T)}{\sum_{f'} \exp(-Q(f')/T)}.
+\]
+
+The behavior policy is the learned treatment model with uniform smoothing:
+
+\[
+\tilde \pi_b(f)
+=
+(1-\alpha)\pi_b(f) + \alpha \frac{1}{|\mathcal{A}|}.
+\]
+
+Importance weights are
+
+\[
+w_t = \frac{\pi_{\text{target}}(a_t)}{\tilde \pi_b(a_t)}.
+\]
+
+The code reports:
+
+- direct method,
+- IPS,
+- self-normalized IPS,
+- doubly robust,
+- effective sample size
+
+with
+
+\[
+\operatorname{ESS} = \frac{\left(\sum_t w_t\right)^2}{\sum_t w_t^2}.
+\]
+
+### Observed follow-vs-ignore outcome analysis
+
+In `evaluate_recommendation_outcomes`, the repository:
+
+1. scores whether the observed action followed the recommendation,
+2. fits a logistic propensity model for follow-vs-ignore,
+3. compares followed and ignored burdens,
+4. computes IPW-adjusted contrasts,
+5. runs Rosenbaum-style sensitivity analysis on nearest-propensity matched pairs.
+
+This is observational robustness analysis, not randomized validation.
+
+## Transfer Training and Checkpoint Selection
+
+Transfer fine-tuning in [src/gbdt/transfer.py](/home/ubuntu/GBDT/src/gbdt/transfer.py:364) uses:
+
+- train/validation/test splits by patient,
+- adaptive learning-rate backoff within epoch,
+- early stopping,
+- optional coupling-based checkpoint selection under guardrails.
+
+For Flaredown fine-tuning, defaults are intentionally coupling-oriented:
+
+- `coupling_weight_scale=2.0`
+- `coupling_warmup_epochs=8`
+- `select_best_by_coupling=True`
+
+The coupling weight schedule is linear warmup:
+
+\[
+\lambda_{\text{coup}}(e)
+=
+1 + (\lambda_{\text{final}}-1)\,
+\frac{e-1}{E_{\text{warm}}-1},
+\]
+
+clipped to \([1,\lambda_{\text{final}}]\).
+
+If `select_best_by_coupling=True`, the best checkpoint is chosen by improved coupling only when main predictive metrics stay within tolerances for AUC and Brier degradation.
+
+## Practical Interpretation
+
+The repository should therefore be described as implementing:
+
+1. a mechanistically regularized one-step logistic SCM,
+2. with pathway-first default features,
+3. with scalar burden-based GI/MH coupling,
+4. with explicit direct and mediated coupling auxiliaries,
+5. with cohort-specific calibration heads,
+6. with a separately learned observational food-policy model,
+7. with model-based intervention and attribution routines,
+8. and with offline policy evaluation methods layered on top.
+
+It should not be described as:
+
+- a deep recurrent network,
+- a dense symptom-to-symptom cross-domain graph,
+- a fully identified causal effect estimator from raw cohorts alone,
+- or a multinomial treatment policy trained directly by maximum likelihood over all foods.
+
+## Bottom-Line Mathematical Summary
+
+The repository’s default predictive core is:
+
+\[
+\hat S_{t+1}
+=
+\sigma\!\Big(
+\text{intercept}
++ \text{pathway effects}
++ \text{same-domain recurrence}
++ \text{cross-domain burden coupling}
++ \text{mediated pathway-support coupling}
++ \text{engineered history/context}
++ \text{cohort offset}
+\Big),
+\]
+
+with optional compound and family blocks, prior-centered SGD updates, L1 shrinkage on cross-domain terms, explicit coupling auxiliary losses, and one-step intervention semantics inside the fitted structural model.
