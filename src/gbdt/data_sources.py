@@ -1923,6 +1923,7 @@ def load_ai4fooddb_temporal_population_dataset(
 def load_nhanes_population_dataset(
     root_dir: str | Path = DEFAULT_NHANES_ROOT,
     max_patients: int | None = None,
+    foodb_root: str | Path = DEFAULT_FOODB_ROOT,
 ) -> list[PatientTrajectory]:
     root = Path(root_dir).expanduser()
     bhq = _rows_by_seqn(_load_xpt_as_rows(root / "BHQ_F.xpt"))
@@ -1941,7 +1942,7 @@ def load_nhanes_population_dataset(
     dr2_iff_rows = _load_optional_xpt_rows(root / "DR2IFF_F.xpt")
 
     codebook = _cached_nhanes_food_codebook(str(root))
-    foodb_items, foodb_exact, foodb_token_index, foodb_tokens_by_index = _cached_foodb_food_index(str(DEFAULT_FOODB_ROOT.expanduser()))
+    foodb_items, foodb_exact, foodb_token_index, foodb_tokens_by_index = _cached_foodb_food_index(str(Path(foodb_root).expanduser()))
 
     dr1_iff_by_seqn: dict[int, list[dict[str, float]]] = defaultdict(list)
     dr2_iff_by_seqn: dict[int, list[dict[str, float]]] = defaultdict(list)
@@ -2015,6 +2016,7 @@ def load_augmented_population_dataset(
     nhanes_root_dir: str | Path = DEFAULT_NHANES_ROOT,
     ai4fooddb_root_dir: str | Path = DEFAULT_AI4FOODDB_ROOT,
     foodnextdb_root_dir: str | Path = DEFAULT_FOODNEXTDB_ROOT,
+    foodb_root_dir: str | Path = DEFAULT_FOODB_ROOT,
     max_nhanes_patients: int | None = None,
     max_ai4fooddb_patients: int | None = None,
     temporal_ai4fooddb: bool = False,
@@ -2031,7 +2033,7 @@ def load_augmented_population_dataset(
             max_patients=max_ai4fooddb_patients,
         )
     return [
-        *load_nhanes_population_dataset(nhanes_root_dir, max_patients=max_nhanes_patients),
+        *load_nhanes_population_dataset(nhanes_root_dir, max_patients=max_nhanes_patients, foodb_root=foodb_root_dir),
         *ai4fooddb_trajectories,
     ]
 

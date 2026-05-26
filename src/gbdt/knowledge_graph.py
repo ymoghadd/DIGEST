@@ -8,41 +8,210 @@ from pathlib import Path
 
 from .schemas import FoodItem
 
-
 DEFAULT_FAMILY_TO_PATHWAY: dict[str, dict[str, float]] = {
-    "fodmap": {"osmotic_load": 1.0, "fermentation_pressure": 0.8, "gut_brain_signal": 0.2},
-    "prebiotic_fiber": {"scfa_production": 1.0, "anti_inflammatory": 0.4, "gut_brain_signal": 0.5},
-    "omega3": {"anti_inflammatory": 1.0, "hpa_axis_regulation": 0.5, "gut_brain_signal": 0.4},
-    "polyphenol": {"anti_inflammatory": 0.8, "gut_brain_signal": 0.5},
-    "tryptophan_related": {"serotonin_synthesis": 1.0, "gut_brain_signal": 0.7},
-    "capsaicinoid": {"visceral_stimulation": 1.0, "gut_brain_signal": 0.3},
-    "scfa": {"gut_brain_signal": 0.8, "anti_inflammatory": 0.5},
-    "high_fat_load": {"visceral_stimulation": 0.9, "gut_brain_signal": 0.2},
-    "refined_carbohydrate": {"osmotic_load": 0.5, "fermentation_pressure": 0.4, "gut_brain_signal": 0.1},
-    "starch_load": {"fermentation_pressure": 0.3, "gut_brain_signal": 0.1},
-    "animal_lipid": {"visceral_stimulation": 0.4},
-    "stimulant": {"visceral_stimulation": 0.5, "gut_brain_signal": 0.3},
-    "alcohol": {"visceral_stimulation": 0.7, "gut_brain_signal": 0.3},
-    "high_sodium": {"visceral_stimulation": 0.2},
-    "hydration": {"anti_inflammatory": 0.1},
-    "energy_density": {"visceral_stimulation": 0.3},
+    # Strong evidence: FODMAPs are poorly absorbed fermentable carbohydrates
+    # linked to osmotic effects, gas production, distension, and IBS symptoms.
+    "fodmap": {
+        "osmotic_load": 1.0,
+        "fermentation_pressure": 0.9,
+        "gut_brain_signal": 0.2,
+    },
+
+    # Prebiotic fibers are strongly linked to microbial fermentation and SCFA production.
+    # Anti-inflammatory and gut-brain effects are supported but more context-dependent.
+    "prebiotic_fiber": {
+        "scfa_production": 1.0,
+        "anti_inflammatory": 0.4,
+        "gut_brain_signal": 0.5,
+        "fermentation_pressure": 0.3,
+    },
+
+    # Omega-3 has strong anti-inflammatory support and moderate evidence for HPA/gut-brain modulation.
+    "omega3": {
+        "anti_inflammatory": 1.0,
+        "hpa_axis_regulation": 0.5,
+        "gut_brain_signal": 0.4,
+    },
+
+    # Polyphenols have antioxidant/anti-inflammatory and microbiota-mediated gut-brain effects,
+    # but compound-specific bioavailability varies.
+    "polyphenol": {
+        "anti_inflammatory": 0.7,
+        "gut_brain_signal": 0.4,
+    },
+
+    # Tryptophan is central to serotonin/kynurenine metabolism and microbiota-gut-brain signaling,
+    # but dietary tryptophan is not a direct deterministic serotonin input.
+    "tryptophan_related": {
+        "serotonin_synthesis": 0.8,
+        "gut_brain_signal": 0.5,
+    },
+
+    # Capsaicinoids directly activate TRPV1-related sensory pathways.
+    "capsaicinoid": {
+        "visceral_stimulation": 1.0,
+        "gut_brain_signal": 0.3,
+    },
+
+    # SCFAs are direct microbiota-derived signaling metabolites.
+    "scfa": {
+        "gut_brain_signal": 0.8,
+        "anti_inflammatory": 0.5,
+    },
+
+    # High-fat meals are commonly reported GI symptom triggers,
+    # especially in IBS/DGBI contexts.
+    "high_fat_load": {
+        "visceral_stimulation": 0.8,
+        "gut_brain_signal": 0.2,
+    },
+
+    # Refined carbohydrates are not equivalent to FODMAPs.
+    # Assign weaker osmotic/fermentation priors unless specific sugars/polyols are known.
+    "refined_carbohydrate": {
+        "osmotic_load": 0.3,
+        "fermentation_pressure": 0.2,
+        "gut_brain_signal": 0.1,
+    },
+
+    # Starch is only weakly fermentable unless resistant starch is known.
+    "starch_load": {
+        "fermentation_pressure": 0.2,
+        "gut_brain_signal": 0.1,
+    },
+
+    # Animal lipid is a coarse proxy, not a direct mechanism.
+    "animal_lipid": {
+        "visceral_stimulation": 0.2,
+    },
+
+    # Caffeine/coffee can stimulate colonic motor activity and is commonly reported as a trigger.
+    "stimulant": {
+        "visceral_stimulation": 0.6,
+        "gut_brain_signal": 0.3,
+    },
+
+    # Alcohol is commonly reported as a GI symptom trigger;
+    # gut-brain contribution is plausible but nonspecific.
+    "alcohol": {
+        "visceral_stimulation": 0.6,
+        "gut_brain_signal": 0.3,
+    },
+
+    # Sodium has weak direct support as a GI visceral-stimulation mechanism.
+    "high_sodium": {
+        "visceral_stimulation": 0.1,
+    },
+
+    # Hydration is better represented as its own pathway rather than anti-inflammatory.
+    "hydration": {
+        "hydration_status": 1.0,
+    },
+
+    # kcal/energy density is a weak proxy for meal/postprandial load.
+    "energy_density": {
+        "postprandial_load": 0.4,
+        "visceral_stimulation": 0.2,
+    },
 }
 
 NUTRIENT_FAMILY_MAP: dict[str, dict[str, float]] = {
-    "fiber": {"prebiotic_fiber": 1.0},
-    "polyunsaturated_fat": {"omega3": 0.6},
-    "monounsaturated_fat": {"high_fat_load": 0.2},
-    "total_fat": {"high_fat_load": 1.0},
-    "saturated_fat": {"high_fat_load": 1.0, "animal_lipid": 0.5},
-    "sugar": {"refined_carbohydrate": 1.0, "fodmap": 0.2},
-    "carbohydrate": {"starch_load": 0.5, "refined_carbohydrate": 0.2},
-    "protein": {"animal_lipid": 0.1},
-    "cholesterol": {"animal_lipid": 0.6},
-    "sodium": {"high_sodium": 1.0},
-    "caffeine": {"stimulant": 1.0},
-    "alcohol": {"alcohol": 1.0},
-    "water": {"hydration": 1.0},
-    "kcal": {"energy_density": 0.2},
+    # General fiber is not always prebiotic fiber, so do not assign 1.0 unless subtype is known.
+    "fiber": {
+        "prebiotic_fiber": 0.7,
+    },
+
+    # Explicit omega-3 variables deserve full omega-3 mapping.
+    "omega_3": {
+        "omega3": 1.0,
+    },
+    "epa": {
+        "omega3": 1.0,
+    },
+    "dha": {
+        "omega3": 1.0,
+    },
+    "ala": {
+        "omega3": 0.8,
+    },
+
+    # Generic PUFA includes omega-3 and omega-6, so it is only a weak omega-3 proxy.
+    "polyunsaturated_fat": {
+        "omega3": 0.25,
+    },
+
+    # MUFA contributes weakly to fat load but is not inherently a trigger.
+    "monounsaturated_fat": {
+        "high_fat_load": 0.15,
+    },
+
+    "total_fat": {
+        "high_fat_load": 1.0,
+    },
+
+    "saturated_fat": {
+        "high_fat_load": 0.9,
+        "animal_lipid": 0.4,
+    },
+
+    # Total sugar is not automatically FODMAP.
+    "sugar": {
+        "refined_carbohydrate": 1.0,
+        "fodmap": 0.15,
+    },
+
+    # Specific poorly absorbed sugars/polyols get stronger FODMAP priors.
+    "fructose": {
+        "fodmap": 0.8,
+        "refined_carbohydrate": 0.4,
+    },
+    "lactose": {
+        "fodmap": 0.8,
+    },
+    "sorbitol": {
+        "fodmap": 1.0,
+    },
+    "mannitol": {
+        "fodmap": 1.0,
+    },
+    "polyol": {
+        "fodmap": 1.0,
+    },
+
+    "carbohydrate": {
+        "starch_load": 0.5,
+        "refined_carbohydrate": 0.2,
+    },
+
+    # Protein is a weak proxy for animal-source intake unless source is known.
+    "protein": {
+        "animal_lipid": 0.05,
+    },
+
+    # Cholesterol is a better animal-source proxy than protein but still indirect.
+    "cholesterol": {
+        "animal_lipid": 0.5,
+    },
+
+    "sodium": {
+        "high_sodium": 1.0,
+    },
+
+    "caffeine": {
+        "stimulant": 1.0,
+    },
+
+    "alcohol": {
+        "alcohol": 1.0,
+    },
+
+    "water": {
+        "hydration": 1.0,
+    },
+
+    "kcal": {
+        "energy_density": 0.3,
+    },
 }
 
 

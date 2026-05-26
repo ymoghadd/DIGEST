@@ -26,6 +26,7 @@ from gbdt.transfer import (
     fine_tune_flaredown_suite,
     load_flaredown_transfer_split,
     main,
+    train_flaredown_model_from_scratch,
 )
 
 
@@ -236,6 +237,54 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(fine_tune.call_args.kwargs["coupling_warmup_epochs"], 8)
             self.assertTrue(fine_tune.call_args.kwargs["select_best_by_coupling"])
 
+    def test_fine_tune_flaredown_suite_can_run_scratch_init(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with patch(
+                "gbdt.transfer.train_flaredown_model_from_scratch",
+                side_effect=lambda **kwargs: _artifacts(root, f"model_seed_{kwargs['model_seed']}"),
+            ) as scratch:
+                summary_path = fine_tune_flaredown_suite(
+                    pretrained_model_path=root / "schema.json",
+                    output_dir=root / "suite",
+                    model_seeds=[0, 2],
+                    flaredown_root=root / "FlareDown.csv",
+                    scratch_init=True,
+                )
+
+            payload = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["training_mode"], "scratch")
+            self.assertEqual(scratch.call_count, 2)
+            self.assertEqual(scratch.call_args.kwargs["schema_model_path"], root / "schema.json")
+
+    def test_train_flaredown_model_from_scratch_initializes_from_flaredown_train(self) -> None:
+        trajectories = _flaredown_trajectories()
+        schema = JointSymptomRiskModel(
+            knowledge_graph=MechanisticKnowledgeGraph(compound_to_family={"caffeine": {"stimulant": 1.0}}),
+            parameters=PatientParameters(gi_symptoms=["legacy_gi"], mh_symptoms=["legacy_mh"]),
+            component_config=ModelComponentConfig(),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch("gbdt.transfer.JointSymptomRiskModel.load", return_value=schema),
+                patch("gbdt.transfer.load_flaredown_population_dataset", return_value=trajectories),
+                patch("gbdt.transfer._train_transfer_model", side_effect=lambda **kwargs: _artifacts(root, "scratch")) as train,
+            ):
+                train_flaredown_model_from_scratch(
+                    schema_model_path=root / "schema.json",
+                    output_dir=root / "scratch",
+                    flaredown_root=root / "FlareDown.csv",
+                    split_seed=7,
+                )
+
+            initial_model = train.call_args.kwargs["initial_model"]
+            self.assertIsNone(initial_model.treatment_model)
+            self.assertIn("diarrhea", initial_model.parameters.gi_symptoms)
+            self.assertNotIn("legacy_gi", initial_model.parameters.gi_symptoms)
+            self.assertEqual(train.call_args.kwargs["summary_payload"]["training_mode"], "scratch")
+            self.assertEqual(train.call_args.kwargs["summary_payload"]["split_seed"], 7)
+
     def test_coupling_scale_ramps_to_requested_target(self) -> None:
         self.assertEqual(_coupling_scale_for_epoch(1, final_scale=2.0, warmup_epochs=4), 1.0)
         self.assertAlmostEqual(_coupling_scale_for_epoch(2, final_scale=2.0, warmup_epochs=4), 4.0 / 3.0)
@@ -303,10 +352,35 @@ class TransferTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(suite.call_args.kwargs["model_seeds"], [1, 3])
+            self.assertFalse(suite.call_args.kwargs["scratch_init"])
             self.assertEqual(suite.call_args.kwargs["llm_client"], "stub-llm")
             self.assertEqual(suite.call_args.kwargs["coupling_weight_scale"], 2.0)
             self.assertEqual(suite.call_args.kwargs["coupling_warmup_epochs"], 8)
             self.assertTrue(suite.call_args.kwargs["select_best_by_coupling"])
+
+    def test_main_accepts_scratch_init_for_flaredown_suite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            suite_summary = root / "multi_seed_summary.json"
+            suite_summary.write_text("{}\n", encoding="utf-8")
+
+            with patch("gbdt.transfer.fine_tune_flaredown_suite", return_value=suite_summary) as suite:
+                exit_code = main(
+                    [
+                        "--pretrained-model",
+                        str(root / "schema.json"),
+                        "--target-cohort",
+                        "flaredown",
+                        "--output-dir",
+                        str(root / "suite"),
+                        "--model-seeds",
+                        "1,3",
+                        "--scratch-init",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            self.assertTrue(suite.call_args.kwargs["scratch_init"])
 
     def test_main_allows_no_coupling_component_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

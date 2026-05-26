@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DATA_DIR="${ROOT_DATA_DIR:-/home/ubuntu/data}"
+ROOT_DATA_DIR="${ROOT_DATA_DIR:-$HOME/data}"
 
 PRETRAIN_OUTPUT_DIR="${PRETRAIN_OUTPUT_DIR:-$ROOT_DATA_DIR/gbdt_ai4fooddb_temporal/pathway_only_pretrain}"
 PRETRAIN_MODEL_PATH="${PRETRAIN_MODEL_PATH:-$PRETRAIN_OUTPUT_DIR/best_model.json}"

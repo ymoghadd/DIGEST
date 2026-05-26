@@ -17,6 +17,7 @@ SHORT_HORIZON_MH_ITEMS = (
 )
 
 MH_LOSS_WEIGHT = 1.0
+GI_BURDEN_LOSS_WEIGHT = 1.5
 MH_BURDEN_LOSS_WEIGHT = 1.5
 INFERRED_GI_LABEL_WEIGHT = 0.5
 INFERRED_MH_LABEL_WEIGHT = 0.6
@@ -61,6 +62,7 @@ class ModelComponentConfig:
     use_cohort_offsets: bool = True
     use_temporal_proxy: bool = False
     use_patient_warmup: bool = True
+    use_meta_coupling_policy: bool = False
 
     def gi_to_mh_enabled(self) -> bool:
         return self.use_cross_domain_coupling and self.cross_domain_direction in ("both", "gi_to_mh")
@@ -81,6 +83,7 @@ class ModelComponentConfig:
             "use_cohort_offsets": self.use_cohort_offsets,
             "use_temporal_proxy": self.use_temporal_proxy,
             "use_patient_warmup": self.use_patient_warmup,
+            "use_meta_coupling_policy": self.use_meta_coupling_policy,
         }
 
     @classmethod
@@ -99,6 +102,7 @@ class ModelComponentConfig:
             use_cohort_offsets=bool(payload.get("use_cohort_offsets", True)),
             use_temporal_proxy=bool(payload.get("use_temporal_proxy", False)),
             use_patient_warmup=bool(payload.get("use_patient_warmup", True)),
+            use_meta_coupling_policy=bool(payload.get("use_meta_coupling_policy", False)),
         )
 
 
@@ -383,7 +387,7 @@ def _lagged_coupling_targets(
     deadzone: float = DEFAULT_COUPLING_DEADZONE,
     baseline_mode: str = "current",
 ) -> dict[str, float]:
-    horizon = max(int(horizon), 1)
+    horizon = max(int(horizon), 0)
     future_window = ordered[previous_index + 1 : previous_index + 1 + horizon]
     if not future_window:
         return {
@@ -890,6 +894,13 @@ class PatientParameters:
     delta_mh: dict[str, dict[str, float]] = field(default_factory=dict)
     eta_gi: dict[str, dict[str, float]] = field(default_factory=dict)
     eta_mh: dict[str, dict[str, float]] = field(default_factory=dict)
+    beta_gi_burden: dict[str, float] = field(default_factory=dict)
+    alpha_gi_burden: dict[str, float] = field(default_factory=dict)
+    gamma_gi_burden: dict[str, float] = field(default_factory=dict)
+    psi_gi_burden: dict[str, float] = field(default_factory=dict)
+    omega_gi_burden: dict[str, float] = field(default_factory=dict)
+    delta_gi_burden: dict[str, float] = field(default_factory=dict)
+    eta_gi_burden: dict[str, float] = field(default_factory=dict)
     beta_mh_burden: dict[str, float] = field(default_factory=dict)
     alpha_mh_burden: dict[str, float] = field(default_factory=dict)
     lambda_mh_burden: dict[str, float] = field(default_factory=dict)
@@ -899,11 +910,13 @@ class PatientParameters:
     eta_mh_burden: dict[str, float] = field(default_factory=dict)
     intercept_gi: dict[str, float] = field(default_factory=dict)
     intercept_mh: dict[str, float] = field(default_factory=dict)
+    intercept_gi_burden: float = 0.0
     intercept_mh_burden: float = 0.0
     gi_class_weight: dict[str, float] = field(default_factory=dict)
     mh_class_weight: dict[str, float] = field(default_factory=dict)
     cohort_head_gi: dict[str, dict[str, float]] = field(default_factory=dict)
     cohort_head_mh: dict[str, dict[str, float]] = field(default_factory=dict)
+    cohort_head_gi_burden: dict[str, float] = field(default_factory=dict)
     cohort_head_mh_burden: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -928,6 +941,13 @@ class PatientParameters:
             delta_mh=_copy_nested_dict(self.delta_mh),
             eta_gi=_copy_nested_dict(self.eta_gi),
             eta_mh=_copy_nested_dict(self.eta_mh),
+            beta_gi_burden=dict(self.beta_gi_burden),
+            alpha_gi_burden=dict(self.alpha_gi_burden),
+            gamma_gi_burden=dict(self.gamma_gi_burden),
+            psi_gi_burden=dict(self.psi_gi_burden),
+            omega_gi_burden=dict(self.omega_gi_burden),
+            delta_gi_burden=dict(self.delta_gi_burden),
+            eta_gi_burden=dict(self.eta_gi_burden),
             beta_mh_burden=dict(self.beta_mh_burden),
             alpha_mh_burden=dict(self.alpha_mh_burden),
             lambda_mh_burden=dict(self.lambda_mh_burden),
@@ -937,11 +957,13 @@ class PatientParameters:
             eta_mh_burden=dict(self.eta_mh_burden),
             intercept_gi=dict(self.intercept_gi),
             intercept_mh=dict(self.intercept_mh),
+            intercept_gi_burden=float(self.intercept_gi_burden),
             intercept_mh_burden=float(self.intercept_mh_burden),
             gi_class_weight=dict(self.gi_class_weight),
             mh_class_weight=dict(self.mh_class_weight),
             cohort_head_gi=_copy_nested_dict(self.cohort_head_gi),
             cohort_head_mh=_copy_nested_dict(self.cohort_head_mh),
+            cohort_head_gi_burden=dict(self.cohort_head_gi_burden),
             cohort_head_mh_burden=dict(self.cohort_head_mh_burden),
         )
 
@@ -964,6 +986,13 @@ class PatientParameters:
             "delta_mh": self.delta_mh,
             "eta_gi": self.eta_gi,
             "eta_mh": self.eta_mh,
+            "beta_gi_burden": self.beta_gi_burden,
+            "alpha_gi_burden": self.alpha_gi_burden,
+            "gamma_gi_burden": self.gamma_gi_burden,
+            "psi_gi_burden": self.psi_gi_burden,
+            "omega_gi_burden": self.omega_gi_burden,
+            "delta_gi_burden": self.delta_gi_burden,
+            "eta_gi_burden": self.eta_gi_burden,
             "beta_mh_burden": self.beta_mh_burden,
             "alpha_mh_burden": self.alpha_mh_burden,
             "lambda_mh_burden": self.lambda_mh_burden,
@@ -973,11 +1002,13 @@ class PatientParameters:
             "eta_mh_burden": self.eta_mh_burden,
             "intercept_gi": self.intercept_gi,
             "intercept_mh": self.intercept_mh,
+            "intercept_gi_burden": self.intercept_gi_burden,
             "intercept_mh_burden": self.intercept_mh_burden,
             "gi_class_weight": self.gi_class_weight,
             "mh_class_weight": self.mh_class_weight,
             "cohort_head_gi": self.cohort_head_gi,
             "cohort_head_mh": self.cohort_head_mh,
+            "cohort_head_gi_burden": self.cohort_head_gi_burden,
             "cohort_head_mh_burden": self.cohort_head_mh_burden,
         }
 
@@ -1003,6 +1034,13 @@ class PatientParameters:
             delta_mh={str(k): dict(v) for k, v in dict(payload.get("delta_mh", {})).items()},
             eta_gi={str(k): dict(v) for k, v in dict(payload.get("eta_gi", {})).items()},
             eta_mh={str(k): dict(v) for k, v in dict(payload.get("eta_mh", {})).items()},
+            beta_gi_burden={str(k): float(v) for k, v in dict(payload.get("beta_gi_burden", {})).items()},
+            alpha_gi_burden={str(k): float(v) for k, v in dict(payload.get("alpha_gi_burden", {})).items()},
+            gamma_gi_burden={str(k): float(v) for k, v in dict(payload.get("gamma_gi_burden", {})).items()},
+            psi_gi_burden={str(k): float(v) for k, v in dict(payload.get("psi_gi_burden", {})).items()},
+            omega_gi_burden={str(k): float(v) for k, v in dict(payload.get("omega_gi_burden", {})).items()},
+            delta_gi_burden={str(k): float(v) for k, v in dict(payload.get("delta_gi_burden", {})).items()},
+            eta_gi_burden={str(k): float(v) for k, v in dict(payload.get("eta_gi_burden", {})).items()},
             beta_mh_burden={str(k): float(v) for k, v in dict(payload.get("beta_mh_burden", {})).items()},
             alpha_mh_burden={str(k): float(v) for k, v in dict(payload.get("alpha_mh_burden", {})).items()},
             lambda_mh_burden={str(k): float(v) for k, v in dict(payload.get("lambda_mh_burden", {})).items()},
@@ -1012,11 +1050,13 @@ class PatientParameters:
             eta_mh_burden={str(k): float(v) for k, v in dict(payload.get("eta_mh_burden", {})).items()},
             intercept_gi={str(k): float(v) for k, v in dict(payload.get("intercept_gi", {})).items()},
             intercept_mh={str(k): float(v) for k, v in dict(payload.get("intercept_mh", {})).items()},
+            intercept_gi_burden=float(payload.get("intercept_gi_burden", 0.0)),
             intercept_mh_burden=float(payload.get("intercept_mh_burden", 0.0)),
             gi_class_weight={str(k): float(v) for k, v in dict(payload.get("gi_class_weight", {})).items()},
             mh_class_weight={str(k): float(v) for k, v in dict(payload.get("mh_class_weight", {})).items()},
             cohort_head_gi={str(k): dict(v) for k, v in dict(payload.get("cohort_head_gi", {})).items()},
             cohort_head_mh={str(k): dict(v) for k, v in dict(payload.get("cohort_head_mh", {})).items()},
+            cohort_head_gi_burden={str(k): float(v) for k, v in dict(payload.get("cohort_head_gi_burden", {})).items()},
             cohort_head_mh_burden={str(k): float(v) for k, v in dict(payload.get("cohort_head_mh_burden", {})).items()},
         )
         parameters.migrate_cross_domain_burden_states()
@@ -1038,6 +1078,8 @@ class PatientParameters:
             weights.setdefault("mh_burden_x_pathway_support_gi", 0.0)
         for weights in self.omega_mh.values():
             weights.setdefault("gi_burden_x_pathway_support_mh", 0.0)
+        self.psi_gi_burden.setdefault("mh_burden", 0.0)
+        self.omega_gi_burden.setdefault("mh_burden_x_pathway_support_gi", 0.0)
         self.omega_mh_burden.setdefault("gi_burden_x_pathway_support_mh", 0.0)
 
     def l1_shrink_cross_domain(self, amount: float) -> None:
@@ -1051,13 +1093,14 @@ class PatientParameters:
                     weights[key] = value + amount
                 else:
                     weights[key] = 0.0
-        for key, value in list(self.omega_mh_burden.items()):
-            if value > amount:
-                self.omega_mh_burden[key] = value - amount
-            elif value < -amount:
-                self.omega_mh_burden[key] = value + amount
-            else:
-                self.omega_mh_burden[key] = 0.0
+        for weights in (self.psi_gi_burden, self.omega_gi_burden, self.rho_mh_burden, self.omega_mh_burden):
+            for key, value in list(weights.items()):
+                if value > amount:
+                    weights[key] = value - amount
+                elif value < -amount:
+                    weights[key] = value + amount
+                else:
+                    weights[key] = 0.0
 
     def clip_cross_domain_coupling(self) -> None:
         for weights in self.psi.values():
@@ -1068,6 +1111,8 @@ class PatientParameters:
                 weights[key] = max(GI_TO_MH_COUPLING_FLOOR, value)
         for key, value in list(self.rho_mh_burden.items()):
             self.rho_mh_burden[key] = max(GI_TO_MH_BURDEN_COUPLING_FLOOR, value)
+        for key, value in list(self.psi_gi_burden.items()):
+            self.psi_gi_burden[key] = max(MH_TO_GI_COUPLING_FLOOR, value)
 
     def apply_seeded_noise(self, seed: int, scale: float = 1e-3) -> None:
         if scale <= 0:
@@ -1099,6 +1144,13 @@ class PatientParameters:
         jitter_nested(self.eta_mh)
         jitter_nested(self.cohort_head_gi)
         jitter_nested(self.cohort_head_mh)
+        jitter_flat(self.beta_gi_burden)
+        jitter_flat(self.alpha_gi_burden)
+        jitter_flat(self.gamma_gi_burden)
+        jitter_flat(self.psi_gi_burden)
+        jitter_flat(self.omega_gi_burden)
+        jitter_flat(self.delta_gi_burden)
+        jitter_flat(self.eta_gi_burden)
         jitter_flat(self.beta_mh_burden)
         jitter_flat(self.alpha_mh_burden)
         jitter_flat(self.lambda_mh_burden)
@@ -1108,7 +1160,9 @@ class PatientParameters:
         jitter_flat(self.eta_mh_burden)
         jitter_flat(self.intercept_gi)
         jitter_flat(self.intercept_mh)
+        jitter_flat(self.cohort_head_gi_burden)
         jitter_flat(self.cohort_head_mh_burden)
+        self.intercept_gi_burden += rng.uniform(-scale, scale)
         self.intercept_mh_burden += rng.uniform(-scale, scale)
         self.clip_cross_domain_coupling()
 
@@ -1260,6 +1314,22 @@ class PatientParameters:
             for cohort in COHORT_HEADS:
                 self.cohort_head_mh[symptom].setdefault(cohort, 0.0)
 
+        self.intercept_gi_burden = float(self.intercept_gi_burden)
+        for family in family_names:
+            self.beta_gi_burden.setdefault(family, 0.0)
+        for compound in compounds:
+            self.alpha_gi_burden.setdefault(compound, 0.0)
+        for previous_symptom in self.gi_symptoms:
+            self.gamma_gi_burden.setdefault(previous_symptom, 0.0)
+        self.psi_gi_burden.setdefault("mh_burden", 0.0)
+        self.omega_gi_burden.setdefault("mh_burden_x_pathway_support_gi", 0.0)
+        for context_name in context_names:
+            self.delta_gi_burden.setdefault(context_name, 0.0)
+        for pathway_name in pathway_names:
+            self.eta_gi_burden.setdefault(pathway_name, 0.0)
+        for cohort in COHORT_HEADS:
+            self.cohort_head_gi_burden.setdefault(cohort, 0.0)
+
         self.intercept_mh_burden = float(self.intercept_mh_burden)
         for family in family_names:
             self.beta_mh_burden.setdefault(family, 0.0)
@@ -1332,6 +1402,7 @@ class PatientParameters:
             symptom: [observation.symptoms.mh.get(symptom, 0.0) for observation in supervised_observations]
             for symptom in mh_symptoms
         }
+        gi_burden_values = [_symptom_burden(observation.symptoms.gi) for observation in supervised_observations]
         mh_burden_values = [_mh_burden(observation.symptoms.mh) for observation in supervised_observations]
         exposures_by_family = {
             family: [
@@ -1391,6 +1462,16 @@ class PatientParameters:
                     [a * b for a, b in zip(centered_exposure, centered_outcome, strict=False)]
                 )
 
+        gi_burden_mean = _mean(gi_burden_values)
+        centered_gi_burden = [value - gi_burden_mean for value in gi_burden_values]
+        alpha_gi_burden = {}
+        for compound in compounds:
+            exposure_mean = _mean(exposures_by_compound[compound])
+            centered_exposure = [value - exposure_mean for value in exposures_by_compound[compound]]
+            alpha_gi_burden[compound] = _mean(
+                [a * b for a, b in zip(centered_exposure, centered_gi_burden, strict=False)]
+            )
+
         mh_burden_mean = _mean(mh_burden_values)
         centered_mh_burden = [value - mh_burden_mean for value in mh_burden_values]
         alpha_mh_burden = {}
@@ -1423,6 +1504,13 @@ class PatientParameters:
                 symptom: {pathway: 0.2 * knowledge_graph.pathway_to_domain.get(pathway, {}).get("mh", 0.0) for pathway in pathway_names}
                 for symptom in mh_symptoms
             },
+            beta_gi_burden={family: 0.0 for family in family_names},
+            alpha_gi_burden=alpha_gi_burden,
+            gamma_gi_burden={symptom: 0.1 for symptom in gi_symptoms},
+            psi_gi_burden={"mh_burden": 0.03},
+            omega_gi_burden={"mh_burden_x_pathway_support_gi": 0.0},
+            delta_gi_burden={},
+            eta_gi_burden={pathway: 0.2 * knowledge_graph.pathway_to_domain.get(pathway, {}).get("gi", 0.0) for pathway in pathway_names},
             beta_mh_burden={family: 0.0 for family in family_names},
             alpha_mh_burden=alpha_mh_burden,
             lambda_mh_burden={symptom: 0.1 for symptom in mh_symptoms},
@@ -1432,6 +1520,7 @@ class PatientParameters:
             eta_mh_burden={pathway: 0.2 * knowledge_graph.pathway_to_domain.get(pathway, {}).get("mh", 0.0) for pathway in pathway_names},
             intercept_gi={symptom: _logit(_mean(gi_values[symptom])) for symptom in gi_symptoms},
             intercept_mh={symptom: _logit(_mean(mh_values[symptom])) for symptom in mh_symptoms},
+            intercept_gi_burden=_logit(_mean(gi_burden_values)),
             intercept_mh_burden=_logit(_mean(mh_burden_values)),
             gi_class_weight=_compute_positive_class_weights(trajectories, "gi"),
             mh_class_weight=_compute_positive_class_weights(trajectories, "mh"),
@@ -1652,6 +1741,83 @@ class PatientParameters:
                             error * derivative + prior_strength * (current_weight - prior_weight)
                         )
                         weights[family] = _bounded_prior_update(current_weight, prior_weight, step)
+
+            gi_burden_linear = self.intercept_gi_burden
+            gi_burden_linear += _dot(self.alpha_gi_burden, active_compounds)
+            gi_burden_linear += _dot(self.beta_gi_burden, active_families)
+            gi_burden_linear += _dot(self.gamma_gi_burden, same_domain_gi)
+            gi_burden_linear += _dot(self.psi_gi_burden, cross_domain_mh)
+            gi_burden_linear += _dot(self.omega_gi_burden, mediated_cross_domain_mh)
+            gi_burden_linear += _dot(self.delta_gi_burden, gi_context_values)
+            gi_burden_linear += _dot(self.eta_gi_burden, pathway_values)
+            if config.use_cohort_offsets:
+                gi_burden_linear += self.cohort_head_gi_burden.get(cohort, 0.0)
+            gi_burden_prediction = _sigmoid(gi_burden_linear)
+            gi_burden_label = labels.get("gi_burden", 0.0)
+            gi_burden_error = GI_BURDEN_LOSS_WEIGHT * (gi_burden_prediction - gi_burden_label) * gi_label_weight
+
+            self.intercept_gi_burden -= learning_rate * (
+                gi_burden_error + prior_strength * (self.intercept_gi_burden - priors.intercept_gi_burden)
+            )
+            if config.use_cohort_offsets:
+                self.cohort_head_gi_burden[cohort] -= learning_rate * (
+                    gi_burden_error + prior_strength * self.cohort_head_gi_burden[cohort]
+                )
+            for compound, value in active_compounds.items():
+                self.alpha_gi_burden[compound] -= learning_rate * (
+                    gi_burden_error * value + prior_strength * (self.alpha_gi_burden[compound] - priors.alpha_gi_burden[compound])
+                )
+            for family, value in active_families.items():
+                self.beta_gi_burden[family] -= learning_rate * (
+                    gi_burden_error * value + prior_strength * (self.beta_gi_burden[family] - priors.beta_gi_burden[family])
+                )
+            for name, value in same_domain_gi.items():
+                self.gamma_gi_burden[name] -= learning_rate * (
+                    gi_burden_error * value
+                    + prior_strength * (self.gamma_gi_burden[name] - priors.gamma_gi_burden[name])
+                )
+            for name, value in cross_domain_mh.items():
+                self.psi_gi_burden.setdefault(name, 0.0)
+                priors.psi_gi_burden.setdefault(name, 0.0)
+                self.psi_gi_burden[name] -= learning_rate * (
+                    gi_burden_error * value
+                    + prior_strength * (self.psi_gi_burden[name] - priors.psi_gi_burden[name])
+                )
+                for symptom in self.gi_symptoms:
+                    self.psi[symptom].setdefault(name, 0.0)
+                    priors.psi.setdefault(symptom, {}).setdefault(name, 0.0)
+                    self.psi[symptom][name] -= learning_rate * CROSS_DOMAIN_BURDEN_AUX_WEIGHT * (
+                        gi_burden_error * value
+                        + prior_strength * (self.psi[symptom][name] - priors.psi[symptom][name])
+                    )
+            for name, value in mediated_cross_domain_mh.items():
+                self.omega_gi_burden.setdefault(name, 0.0)
+                priors.omega_gi_burden.setdefault(name, 0.0)
+                self.omega_gi_burden[name] -= learning_rate * (
+                    gi_burden_error * value
+                    + prior_strength * (self.omega_gi_burden[name] - priors.omega_gi_burden[name])
+                )
+                for symptom in self.gi_symptoms:
+                    self.omega_gi[symptom].setdefault(name, 0.0)
+                    priors.omega_gi.setdefault(symptom, {}).setdefault(name, 0.0)
+                    self.omega_gi[symptom][name] -= learning_rate * CROSS_DOMAIN_BURDEN_AUX_WEIGHT * (
+                        gi_burden_error * value
+                        + prior_strength * (self.omega_gi[symptom][name] - priors.omega_gi[symptom][name])
+                    )
+            for name, value in gi_context_values.items():
+                self.delta_gi_burden.setdefault(name, 0.0)
+                priors.delta_gi_burden.setdefault(name, 0.0)
+                self.delta_gi_burden[name] -= learning_rate * (
+                    gi_burden_error * value
+                    + prior_strength * (self.delta_gi_burden[name] - priors.delta_gi_burden[name])
+                )
+            for name, value in pathway_values.items():
+                self.eta_gi_burden.setdefault(name, 0.0)
+                priors.eta_gi_burden.setdefault(name, 0.0)
+                self.eta_gi_burden[name] -= pathway_learning_rate * (
+                    gi_burden_error * value
+                    + pathway_prior_strength * (self.eta_gi_burden[name] - priors.eta_gi_burden[name])
+                )
 
             for symptom in self.mh_symptoms:
                 linear = self.intercept_mh.get(symptom, 0.0)
@@ -1887,6 +2053,89 @@ class JointSymptomRiskModel:
     parameters: PatientParameters
     treatment_model: TreatmentAssignmentModel | None = None
     component_config: ModelComponentConfig = field(default_factory=ModelComponentConfig)
+    meta_coupling_policy: dict[str, object] | None = None
+
+    @staticmethod
+    def _meta_coupling_features(
+        compounds: dict[str, float],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        history: list[PatientObservation] | None,
+    ) -> dict[str, float]:
+        history = list(history or [])
+        context_values = context.values if context is not None else {}
+        gi_burdens = [_symptom_burden(observation.symptoms.gi) for observation in history] or [
+            _symptom_burden(previous_symptoms.gi)
+        ]
+        mh_burdens = [_symptom_burden(observation.symptoms.mh) for observation in history] or [
+            _symptom_burden(previous_symptoms.mh)
+        ]
+        return {
+            "bias": 1.0,
+            "previous_gi_burden": _symptom_burden(previous_symptoms.gi),
+            "previous_mh_burden": _symptom_burden(previous_symptoms.mh),
+            "gi_burden_mean_3": _mean(gi_burdens[-3:]),
+            "mh_burden_mean_3": _mean(mh_burdens[-3:]),
+            "gi_burden_delta": gi_burdens[-1] - gi_burdens[-2] if len(gi_burdens) >= 2 else 0.0,
+            "mh_burden_delta": mh_burdens[-1] - mh_burdens[-2] if len(mh_burdens) >= 2 else 0.0,
+            "joint_burden": _symptom_burden(previous_symptoms.gi) + _symptom_burden(previous_symptoms.mh),
+            "time_gap_days": float(context_values.get("time_gap_days", 1.0)),
+            "compound_count": float(len(compounds)),
+            "compound_mass": sum(abs(value) for value in compounds.values()),
+        }
+
+    @staticmethod
+    def _standardize_meta_features(
+        features: dict[str, float],
+        means: dict[str, float],
+        scales: dict[str, float],
+    ) -> dict[str, float]:
+        return {
+            name: (features.get(name, 0.0) - means.get(name, 0.0)) / max(scales.get(name, 1.0), 1e-6)
+            for name in means
+        }
+
+    def _select_meta_coupling_direction(
+        self,
+        compounds: dict[str, float],
+        previous_symptoms: SymptomState,
+        context: ContextFeatures | None,
+        history: list[PatientObservation] | None,
+    ) -> str:
+        policy = self.meta_coupling_policy or {}
+        centroids = policy.get("centroids")
+        means = policy.get("feature_means")
+        scales = policy.get("feature_scales")
+        default_direction = str(policy.get("default_direction", self.component_config.cross_domain_direction))
+        if not isinstance(centroids, dict) or not isinstance(means, dict) or not isinstance(scales, dict):
+            return default_direction
+        features = self._standardize_meta_features(
+            self._meta_coupling_features(compounds, previous_symptoms, context, history),
+            {str(k): float(v) for k, v in means.items()},
+            {str(k): float(v) for k, v in scales.items()},
+        )
+        best_direction = default_direction
+        best_distance = float("inf")
+        for direction, centroid_payload in centroids.items():
+            if not isinstance(centroid_payload, dict):
+                continue
+            centroid = {str(k): float(v) for k, v in centroid_payload.items()}
+            distance = sum((features.get(name, 0.0) - centroid.get(name, 0.0)) ** 2 for name in features)
+            if distance < best_distance:
+                best_distance = distance
+                best_direction = str(direction)
+        return best_direction
+
+    def _with_coupling_direction(self, direction: str) -> "JointSymptomRiskModel":
+        return replace(
+            self,
+            component_config=replace(
+                self.component_config,
+                use_cross_domain_coupling=direction != "none",
+                cross_domain_direction=direction,
+                use_meta_coupling_policy=False,
+            ),
+        )
 
     def treatment_assignment_equation(self) -> StructuralEquation:
         treatment_feature_names = set(self.treatment_model.weights) if self.treatment_model is not None else set()
@@ -2083,6 +2332,17 @@ class JointSymptomRiskModel:
             if cohort_bias_enabled:
                 linear += self.parameters.cohort_head_mh.get(symptom, {}).get(cohort, 0.0)
             mh_linear[symptom] = linear
+        gi_burden_linear = self.parameters.intercept_gi_burden
+        gi_burden_linear += _dot(self.parameters.alpha_gi_burden, active_compounds)
+        gi_burden_linear += _dot(self.parameters.beta_gi_burden, active_families)
+        gi_burden_linear += _dot(self.parameters.gamma_gi_burden, same_domain_gi)
+        gi_burden_linear += _dot(self.parameters.psi_gi_burden, cross_domain_mh)
+        gi_burden_linear += _dot(self.parameters.omega_gi_burden, mediated_cross_domain_mh)
+        gi_burden_linear += _dot(self.parameters.delta_gi_burden, gi_context_values)
+        gi_burden_linear += _dot(self.parameters.eta_gi_burden, pathway_values)
+        if cohort_bias_enabled:
+            gi_burden_linear += self.parameters.cohort_head_gi_burden.get(cohort, 0.0)
+
         mh_burden_linear = self.parameters.intercept_mh_burden
         mh_burden_linear += _dot(self.parameters.alpha_mh_burden, active_compounds)
         mh_burden_linear += _dot(self.parameters.beta_mh_burden, active_families)
@@ -2093,7 +2353,7 @@ class JointSymptomRiskModel:
         mh_burden_linear += _dot(self.parameters.eta_mh_burden, pathway_values)
         if cohort_bias_enabled:
             mh_burden_linear += self.parameters.cohort_head_mh_burden.get(cohort, 0.0)
-        return gi_linear, mh_linear, mh_burden_linear
+        return gi_linear, mh_linear, gi_burden_linear, mh_burden_linear
 
     def solve_structural_equations(
         self,
@@ -2104,7 +2364,7 @@ class JointSymptomRiskModel:
         remove_families: set[str] | None = None,
         exogenous_noise: dict[str, float] | None = None,
     ) -> RiskVector:
-        gi_linear, mh_linear, mh_burden_linear = self._structural_logits(
+        gi_linear, mh_linear, gi_burden_linear, mh_burden_linear = self._structural_logits(
             compounds,
             previous_symptoms,
             context,
@@ -2113,7 +2373,23 @@ class JointSymptomRiskModel:
         )
         gi_prob = {symptom: _sigmoid(value) for symptom, value in gi_linear.items()}
         mh_prob = {symptom: _sigmoid(value) for symptom, value in mh_linear.items()}
+        gi_burden_prob = _sigmoid(gi_burden_linear)
         mh_burden_prob = _sigmoid(mh_burden_linear)
+        gi_burden_head_active = (
+            abs(self.parameters.intercept_gi_burden) > 1e-12
+            or any(abs(value) > 1e-12 for weights in (
+                self.parameters.alpha_gi_burden,
+                self.parameters.beta_gi_burden,
+                self.parameters.gamma_gi_burden,
+                self.parameters.psi_gi_burden,
+                self.parameters.omega_gi_burden,
+                self.parameters.delta_gi_burden,
+                self.parameters.eta_gi_burden,
+                self.parameters.cohort_head_gi_burden,
+            ) for value in weights.values())
+        )
+        if not gi_burden_head_active:
+            gi_burden_prob = _symptom_burden(gi_prob)
         temporal_proxy_risk = (
             self._temporal_proxy_risk(compounds, previous_symptoms, context)
             if self.component_config.use_temporal_proxy
@@ -2124,10 +2400,12 @@ class JointSymptomRiskModel:
                 gi_prob[symptom] = 0.25 * gi_prob.get(symptom, probability) + 0.75 * probability
             for symptom, probability in temporal_proxy_risk.mh.items():
                 mh_prob[symptom] = 0.25 * mh_prob.get(symptom, probability) + 0.75 * probability
+            if temporal_proxy_risk.gi_burden is not None:
+                gi_burden_prob = 0.25 * gi_burden_prob + 0.75 * temporal_proxy_risk.gi_burden
             if temporal_proxy_risk.mh_burden is not None:
                 mh_burden_prob = 0.25 * mh_burden_prob + 0.75 * temporal_proxy_risk.mh_burden
         if exogenous_noise is None:
-            return RiskVector(gi=gi_prob, mh=mh_prob, mh_burden=mh_burden_prob)
+            return RiskVector(gi=gi_prob, mh=mh_prob, gi_burden=gi_burden_prob, mh_burden=mh_burden_prob)
         gi_realized = {
             symptom: 1.0 if gi_prob[symptom] >= exogenous_noise.get(f"eps::GI::{symptom}_t", 0.5) else 0.0
             for symptom in gi_prob
@@ -2136,8 +2414,9 @@ class JointSymptomRiskModel:
             symptom: 1.0 if mh_prob[symptom] >= exogenous_noise.get(f"eps::MH::{symptom}_t", 0.5) else 0.0
             for symptom in mh_prob
         }
+        gi_burden_realized = 1.0 if gi_burden_prob >= exogenous_noise.get("eps::GI::burden_t", 0.5) else 0.0
         mh_burden_realized = 1.0 if mh_burden_prob >= exogenous_noise.get("eps::MH::burden_t", 0.5) else 0.0
-        return RiskVector(gi=gi_realized, mh=mh_realized, mh_burden=mh_burden_realized)
+        return RiskVector(gi=gi_realized, mh=mh_realized, gi_burden=gi_burden_realized, mh_burden=mh_burden_realized)
 
     def _predict_structural_response(
         self,
@@ -2148,6 +2427,16 @@ class JointSymptomRiskModel:
         remove_families: set[str] | None = None,
         exogenous_noise: dict[str, float] | None = None,
     ) -> RiskVector:
+        if self.component_config.use_meta_coupling_policy and self.meta_coupling_policy is not None:
+            direction = self._select_meta_coupling_direction(compounds, previous_symptoms, context, history)
+            return self._with_coupling_direction(direction).solve_structural_equations(
+                compounds,
+                previous_symptoms,
+                context,
+                history=history,
+                remove_families=remove_families,
+                exogenous_noise=exogenous_noise,
+            )
         return self.solve_structural_equations(
             compounds,
             previous_symptoms,
@@ -2247,6 +2536,7 @@ class JointSymptomRiskModel:
                 "bowel_frequency_irregular": irregularity,
             },
             mh={"stress_level": stress_level},
+            gi_burden=sum((bowel_urgency, constipation, diarrhea, abnormal_stool, irregularity)) / 5.0,
             mh_burden=stress_level,
         )
 
@@ -2489,6 +2779,11 @@ class JointSymptomRiskModel:
                 for symptom, label in current.symptoms.mh.items():
                     losses.append(MH_LOSS_WEIGHT * mh_weight * _log_loss(label, risk.mh.get(symptom, 0.5)))
                 losses.append(
+                    GI_BURDEN_LOSS_WEIGHT
+                    * gi_weight
+                    * _log_loss(_symptom_burden(current.symptoms.gi), risk.gi_burden if risk.gi_burden is not None else 0.5)
+                )
+                losses.append(
                     mh_weight * _log_loss(_mh_burden(current.symptoms.mh), risk.mh_burden if risk.mh_burden is not None else 0.5)
                 )
                 if _symptom_burden(previous.symptoms.gi) <= 1e-12:
@@ -2604,7 +2899,7 @@ class JointSymptomRiskModel:
             if self.component_config.mh_to_gi_enabled()
             else {"mh_burden_x_pathway_support_gi": 0.0, "mh_burden_x_pathway_support_mh": 0.0}
         )
-        gi_linear, mh_linear, _mh_burden_linear = self._structural_logits(
+        gi_linear, mh_linear, _gi_burden_linear, _mh_burden_linear = self._structural_logits(
             compounds,
             previous_symptoms,
             context,
@@ -2851,6 +3146,96 @@ class JointSymptomRiskModel:
                 losses.append(log(1.0 + exp(difference)))
         return _mean(losses)
 
+    def fit_meta_coupling_policy(
+        self,
+        validation: list[PatientTrajectory],
+        *,
+        directions: tuple[str, ...] = ("both", "gi_to_mh", "mh_to_gi", "none"),
+    ) -> "JointSymptomRiskModel":
+        rows: list[tuple[dict[str, float], str]] = []
+        label_counts: dict[str, int] = {direction: 0 for direction in directions}
+        for trajectory in validation:
+            ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+            for index, (previous, target) in enumerate(zip(ordered, ordered[1:], strict=False), start=1):
+                context = ContextFeatures(values=_transition_context(previous, target))
+                history = ordered[:index]
+                losses: dict[str, float] = {}
+                for direction in directions:
+                    risk = self._with_coupling_direction(direction).predict_next_risk(
+                        target.food,
+                        previous.symptoms,
+                        context,
+                        history=history,
+                    )
+                    gi_prediction = risk.gi_burden if risk.gi_burden is not None else _symptom_burden(risk.gi)
+                    mh_prediction = risk.mh_burden if risk.mh_burden is not None else _mh_burden(risk.mh)
+                    gi_label = _symptom_burden(target.symptoms.gi)
+                    mh_label = _mh_burden(target.symptoms.mh)
+                    symptom_loss = sum(
+                        _log_loss(label, risk.gi.get(symptom, 0.5))
+                        for symptom, label in target.symptoms.gi.items()
+                    )
+                    symptom_loss += sum(
+                        _log_loss(label, risk.mh.get(symptom, 0.5))
+                        for symptom, label in target.symptoms.mh.items()
+                    )
+                    losses[direction] = symptom_loss + abs(gi_prediction - gi_label) + abs(mh_prediction - mh_label)
+                best_direction = min(losses, key=losses.get)
+                label_counts[best_direction] = label_counts.get(best_direction, 0) + 1
+                rows.append(
+                    (
+                        self._meta_coupling_features(
+                            target.food.compounds,
+                            previous.symptoms,
+                            context,
+                            history,
+                        ),
+                        best_direction,
+                    )
+                )
+        if not rows:
+            return replace(
+                self,
+                component_config=replace(self.component_config, use_meta_coupling_policy=False),
+                meta_coupling_policy=None,
+            )
+        feature_names = sorted({name for features, _label in rows for name in features})
+        means = {
+            name: sum(features.get(name, 0.0) for features, _label in rows) / len(rows)
+            for name in feature_names
+        }
+        scales: dict[str, float] = {}
+        for name in feature_names:
+            variance = sum((features.get(name, 0.0) - means[name]) ** 2 for features, _label in rows) / len(rows)
+            scales[name] = max(variance ** 0.5, 1.0)
+        standardized = [
+            (self._standardize_meta_features(features, means, scales), label)
+            for features, label in rows
+        ]
+        centroids: dict[str, dict[str, float]] = {}
+        for direction in directions:
+            direction_rows = [features for features, label in standardized if label == direction]
+            if not direction_rows:
+                continue
+            centroids[direction] = {
+                name: sum(features.get(name, 0.0) for features in direction_rows) / len(direction_rows)
+                for name in feature_names
+            }
+        default_direction = max(label_counts.items(), key=lambda item: item[1])[0]
+        return replace(
+            self,
+            component_config=replace(self.component_config, use_meta_coupling_policy=True),
+            meta_coupling_policy={
+                "type": "nearest_centroid",
+                "directions": list(directions),
+                "feature_means": means,
+                "feature_scales": scales,
+                "centroids": centroids,
+                "label_counts": label_counts,
+                "default_direction": default_direction,
+            },
+        )
+
     def save(self, path: str | Path) -> Path:
         output_path = Path(path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2858,6 +3243,7 @@ class JointSymptomRiskModel:
             "parameters": self.parameters.to_dict(),
             "treatment_model": self.treatment_model.to_dict() if self.treatment_model is not None else None,
             "component_config": self.component_config.to_dict(),
+            "meta_coupling_policy": self.meta_coupling_policy,
             "knowledge_graph": {
                 "compound_to_family": self.knowledge_graph.compound_to_family,
                 "compound_aliases": self.knowledge_graph.compound_aliases,
@@ -2891,6 +3277,7 @@ class JointSymptomRiskModel:
             parameters=parameters,
             treatment_model=treatment_model,
             component_config=component_config,
+            meta_coupling_policy=payload.get("meta_coupling_policy") if isinstance(payload.get("meta_coupling_policy"), dict) else None,
         )
 
     def adapt_to_patient(

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DATA_DIR="${ROOT_DATA_DIR:-/home/ubuntu/data}"
+ROOT_DATA_DIR="${ROOT_DATA_DIR:-$HOME/data}"
+AI4FOODDB_ROOT="${AI4FOODDB_ROOT:-$ROOT_DATA_DIR/ai4fooddb}"
+FOODNEXTDB_ROOT="${FOODNEXTDB_ROOT:-$ROOT_DATA_DIR/foodnextdb/FoodNExtDB}"
+FOODB_ROOT="${FOODB_ROOT:-$ROOT_DATA_DIR/foodb_2020_04_07_json}"
+FOODATLAS_ROOT="${FOODATLAS_ROOT:-$ROOT_DATA_DIR/foodatlas}"
 
 PRETRAIN_OUTPUT_DIR="${PRETRAIN_OUTPUT_DIR:-$ROOT_DATA_DIR/gbdt_ai4fooddb_temporal/pretrain_for_flaredown_and_ibs}"
 PRETRAIN_MODEL_PATH="${PRETRAIN_MODEL_PATH:-$PRETRAIN_OUTPUT_DIR/best_model.json}"
@@ -37,6 +41,10 @@ python -m gbdt.analysis \
   --output-dir "$PRETRAIN_OUTPUT_DIR" \
   --ai4fooddb-only \
   --temporal-ai4fooddb \
+  --ai4fooddb-root "$AI4FOODDB_ROOT" \
+  --foodnextdb-root "$FOODNEXTDB_ROOT" \
+  --foodb-root "$FOODB_ROOT" \
+  --foodatlas-root "$FOODATLAS_ROOT" \
   --epochs "$PRETRAIN_EPOCHS"
 
 echo "[2/6] Fine-tuning on Flaredown with patient-level train/validation/test split"

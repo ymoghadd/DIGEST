@@ -78,6 +78,121 @@ Direct-download datasets are fetched automatically. Access-restricted datasets a
 given their own subdirectory under `~/data` with a `README.txt` containing the
 retrieval instructions.
 
+## Data Setup
+
+Most scripts default to `ROOT_DATA_DIR=$HOME/data`. Use that layout, or
+override `ROOT_DATA_DIR` when running a script. Individual dataset roots can
+also be overridden with `AI4FOODDB_ROOT`, `FOODNEXTDB_ROOT`, `FOODB_ROOT`,
+`FOODATLAS_ROOT`, `IBS_ROOT`, and `FLAREDOWN_ROOT`.
+
+Install the package first:
+
+```bash
+python -m pip install -e .
+```
+
+Stage the public datasets that the loaders can fetch directly:
+
+```bash
+gbdt-stage-datasets --root $HOME/data --slug foodb --slug ai4fooddb
+```
+
+This creates `$HOME/data/foodb_2020_04_07_json` and
+`$HOME/data/ai4fooddb` when the downloads are available. If you use a
+different data root, pass the same root to scripts with `ROOT_DATA_DIR`.
+For direct `python -m gbdt.analysis` calls, pass explicit roots with
+`--ai4fooddb-root`, `--foodnextdb-root`, `--foodb-root`, `--foodatlas-root`,
+`--nhanes-root`, and `--flaredown-root` as needed.
+
+### AI4FoodDB Proxy Labels
+
+Temporal AI4FoodDB training uses two local roots:
+
+- AI4FoodDB root: `$HOME/data/ai4fooddb`
+- FoodNExtDB root: `$HOME/data/foodnextdb/FoodNExtDB`
+
+Place the extracted FoodNExtDB participant folders under the FoodNExtDB root.
+Each participant folder should contain files named like:
+
+```text
+$HOME/data/foodnextdb/FoodNExtDB/<participant_id>/<participant_id>_timestamps.csv
+$HOME/data/foodnextdb/FoodNExtDB/<participant_id>/<participant_id>_labeled_data.csv
+```
+
+The temporal loader creates proxy labels at load time; there is no separate
+label-generation file to run. FoodNExtDB meal-image labels are collapsed to
+daily food items, then mapped to proxy compounds such as fiber, sugar, fat,
+water, alcohol, caffeine, sodium, protein, and carbohydrate. GI labels are
+derived from lifestyle priors plus daily food compounds, activity, sleep,
+stress, and glucose variability. The mental-health target is the daily stress
+stream thresholded into `stress_level`. Missing streams are represented with
+missingness indicators, so the loader can still build trajectories when some
+daily streams are absent.
+
+You can verify that the temporal proxy-label dataset loads by running a small
+AI4FoodDB-only analysis:
+
+```bash
+python -m gbdt.analysis \
+  --output-dir $HOME/data/gbdt_ai4fooddb_temporal/smoke_test \
+  --ai4fooddb-only \
+  --temporal-ai4fooddb \
+  --epochs 1 \
+  --max-ai4fooddb-patients 10 \
+  --skip-report \
+  --skip-plots
+```
+
+### IBS Multi-Omics Proxy Labels
+
+Place the IBS multi-omics Excel workbooks under:
+
+```text
+$HOME/data/IBS_multi_omics
+```
+
+The loader expects these workbook names:
+
+```text
+Supplementary data II source data NMR metabolomics.xlsx
+Supplementary data III source data GC-MS biopsy.xlsx
+Supplementary data IV source data Tryptophan metabolomics.xlsx
+Supplementary data V source data bile acid metabolomics.xlsx
+Supplementary data VI Cytokines.xlsx
+```
+
+IBS proxy labels are also created at load time. The loader merges metabolomics
+and cytokine features by patient/sample aliases, scales compound features, and
+uses cohort subtype, flare markers, inflammatory features, and
+tryptophan-related features to create GI proxy labels and a binary
+`stress_level` mental-health proxy. IBS has no explicit meal logs; each sample is
+represented as an omics-derived pseudo-food item for transfer and proxy-task
+recovery.
+
+Write a patient-level train/validation/test manifest before IBS training or
+evaluation:
+
+```bash
+python -m gbdt.data_sources \
+  --write-ibs-split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --ibs-train-ratio 0.7 \
+  --ibs-validation-ratio 0.15 \
+  --ibs-seed 0
+```
+
+### Flaredown Data
+
+Place the Flaredown export at:
+
+```text
+$HOME/data/FlareDown.csv
+```
+
+Flaredown uses observed self-tracked GI and mental-health symptom entries, not
+proxy labels. The Flaredown scripts split patients internally unless a transfer
+or comparison command says otherwise.
+
 `load_augmented_population_dataset()` performs cohort pooling, not patient-level
 record linkage. NHANES and AI4FoodDB are harmonized into the same
 `PatientTrajectory` schema using overlapping demographic, lifestyle, sleep,
@@ -100,7 +215,7 @@ To train, validate, and test on temporal AI4FoodDB only, with the built-in
 
 ```bash
 python -m gbdt.analysis \
-  --output-dir /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis \
+  --output-dir $HOME/data/gbdt_ai4fooddb_temporal/full_analysis \
   --ai4fooddb-only \
   --temporal-ai4fooddb \
   --epochs 40
@@ -126,7 +241,7 @@ Pretrain on temporal AI4FoodDB:
 
 ```bash
 python -m gbdt.analysis \
-  --output-dir /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned \
+  --output-dir $HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned \
   --ai4fooddb-only \
   --temporal-ai4fooddb \
   --epochs 40
@@ -137,12 +252,12 @@ Fine-tune the pretrained model on Flaredown with its built-in patient-level
 
 ```bash
 python -m gbdt.transfer \
-  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --pretrained-model $HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
   --target-cohort flaredown \
-  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --flaredown-root $HOME/data/FlareDown.csv \
   --split-seed 0 \
   --model-seed 0 \
-  --output-dir /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb \
+  --output-dir $HOME/data/flaredown/finetuned_from_ai4fooddb \
   --epochs 20 \
   --learning-rate 0.001 \
   --prior-strength 0.02
@@ -153,12 +268,12 @@ patient split fixed:
 
 ```bash
 python -m gbdt.transfer \
-  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --pretrained-model $HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
   --target-cohort flaredown \
-  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --flaredown-root $HOME/data/FlareDown.csv \
   --split-seed 0 \
   --model-seeds 0,1,2 \
-  --output-dir /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb_multi_seed \
+  --output-dir $HOME/data/flaredown/finetuned_from_ai4fooddb_multi_seed \
   --epochs 20 \
   --learning-rate 0.001 \
   --prior-strength 0.02
@@ -186,11 +301,21 @@ Run shell scripts from the repository root after installing the package:
 python -m pip install -e .
 ```
 
-All scripts default to `ROOT_DATA_DIR=/home/ubuntu/data`. Override it, and any
+All scripts default to `ROOT_DATA_DIR=$HOME/data`. Override it, and any
 other environment variable shown in a script header, by prefixing the command:
 
 ```bash
 ROOT_DATA_DIR=/path/to/data MODEL_SEEDS=0,1,2 ./scripts/run_coupling_v2_pipeline.sh
+```
+
+If one dataset lives outside the main data root, override only that root:
+
+```bash
+ROOT_DATA_DIR=/path/to/data \
+AI4FOODDB_ROOT=/mnt/ai4fooddb \
+FOODNEXTDB_ROOT=/mnt/foodnextdb/FoodNExtDB \
+FOODB_ROOT=/mnt/foodb_2020_04_07_json \
+./scripts/run_ai4fooddb_proxy_coupling_study.sh
 ```
 
 Available scripts:
@@ -203,7 +328,10 @@ Available scripts:
 | Multi-seed directional coupling study | `./scripts/run_pretrain_flaredown_and_ibs_multi_seed.sh` | Runs a larger study across coupling directions (`both`, `gi_to_mh`, `mh_to_gi`, `none` by default), Flaredown model seeds, and IBS split seeds. Supports step gating with `START_STEP` and `END_STEP`. |
 | Flaredown coupled vs no-coupling paired comparison | `./scripts/run_flaredown_coupled_vs_no_coupling.sh` | Trains coupled and no-coupling Flaredown multi-seed suites from the same pretrained model, compares matched seeds, and writes a paired aggregate JSON. |
 | Flaredown cohort offsets vs no offsets | `bash scripts/run_flaredown_cohort_offsets_vs_no_offsets.sh` | Reuses or trains with-cohort-offset and no-cohort-offset Flaredown models, evaluates both on Flaredown and optionally IBS, then writes a metric delta report. Requires an IBS split manifest if `RUN_IBS_EVAL=1`. |
-| Flaredown coupling uncertainty | `python scripts/eval_flaredown_coupling_uncertainty.py --suite-dir /path/to/flaredown_suite --flaredown-root /home/ubuntu/data/FlareDown.csv` | Runs eval-only patient bootstrap and transition permutation uncertainty estimates for explicit coupling and cross-domain dependence metrics from a Flaredown multi-seed suite. |
+| Flaredown coupling uncertainty | `python scripts/eval_flaredown_coupling_uncertainty.py --suite-dir /path/to/flaredown_suite --flaredown-root $HOME/data/FlareDown.csv` | Runs eval-only patient bootstrap and transition permutation uncertainty estimates for explicit coupling and cross-domain dependence metrics from a Flaredown multi-seed suite. |
+| AI4FoodDB proxy-label coupling study | `./scripts/run_ai4fooddb_proxy_coupling_study.sh` | Trains, validates, and tests temporal AI4FoodDB proxy-label models across `both`, `gi_to_mh`, `mh_to_gi`, and `none`, then writes result tables and visualizations from the best validation checkpoints. |
+| IBS proxy-label coupling study | `./scripts/run_ibs_proxy_coupling_study.sh` | Optionally pretrains on temporal AI4FoodDB, fine-tunes IBS multi-omics proxy-label models across coupling directions, evaluates held-out test patients from the selected best checkpoints, and writes aggregate visualizations. |
+| Flaredown separate coupling study | `./scripts/run_flaredown_coupling_study.sh` | Trains, validates, and tests Flaredown from scratch as a separate observed-label suite across the same coupling directions and optional meta-coupling policy. |
 
 Useful examples:
 
@@ -218,7 +346,7 @@ RUN_IBS_SCRATCH=0 ./scripts/run_primary_flaredown_secondary_ibs_pipeline.sh
 RUN_PRETRAIN=0 MODEL_SEEDS=0,1,2 ./scripts/run_coupling_v2_pipeline.sh
 
 # Coupled-vs-no-coupling paired Flaredown comparison.
-PRETRAIN_MODEL_PATH=/home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_v2/best_model.json \
+PRETRAIN_MODEL_PATH=$HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_v2/best_model.json \
   ./scripts/run_flaredown_coupled_vs_no_coupling.sh
 
 # Directional coupling ablation, Flaredown steps only.
@@ -227,20 +355,143 @@ START_STEP=2 END_STEP=3 COUPLING_VARIANTS=both,gi_to_mh,mh_to_gi,none \
 
 # Bootstrap/permutation uncertainty for a completed Flaredown suite.
 python scripts/eval_flaredown_coupling_uncertainty.py \
-  --suite-dir /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb_coupling_v2_multi_seed \
-  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --suite-dir $HOME/data/flaredown/finetuned_from_ai4fooddb_coupling_v2_multi_seed \
+  --flaredown-root $HOME/data/FlareDown.csv \
   --resamples 500 \
   --permutations 1000
+
+# Focused proxy-label studies without Flaredown.
+./scripts/run_ai4fooddb_proxy_coupling_study.sh
+./scripts/run_ibs_proxy_coupling_study.sh
+
+# Separate Flaredown train/validation/test suite.
+./scripts/run_flaredown_coupling_study.sh
+
+# Ablate learned per-transition coupling selection.
+USE_META_COUPLING_POLICY=1 ./scripts/run_ai4fooddb_proxy_coupling_study.sh
+USE_META_COUPLING_POLICY=1 ./scripts/run_ibs_proxy_coupling_study.sh
+USE_META_COUPLING_POLICY=1 ./scripts/run_flaredown_coupling_study.sh
 ```
+
+## Train, Validate, and Test by Dataset
+
+Each study script below performs a patient-level train/validation/test workflow.
+Training writes epoch loss logs and checkpoints, validation selects the best
+checkpoint, and test metrics are written from that selected checkpoint. The
+default split is 0.7 / 0.2 / 0.1 for `gbdt.analysis` runs and 0.7 / 0.15 /
+0.15 for IBS transfer runs.
+
+AI4FoodDB proxy-label study:
+
+```bash
+ROOT_DATA_DIR=$HOME/data \
+COUPLING_VARIANTS=both,gi_to_mh,mh_to_gi,none \
+COUPLING_HORIZONS=0,2,4,8 \
+EPOCHS=40 \
+./scripts/run_ai4fooddb_proxy_coupling_study.sh
+```
+
+Important outputs:
+
+- `$HOME/data/gbdt_ai4fooddb_temporal/proxy_coupling_study/horizon_<horizon>/<variant>/summary.json`
+- `$HOME/data/gbdt_ai4fooddb_temporal/proxy_coupling_study/horizon_<horizon>/<variant>/best_model.json`
+- `$HOME/data/gbdt_ai4fooddb_temporal/proxy_coupling_study/horizon_<horizon>/<variant>/test_recommendations.json`
+
+IBS multi-omics proxy-label study:
+
+```bash
+ROOT_DATA_DIR=$HOME/data \
+IBS_ROOT=$HOME/data/IBS_multi_omics \
+COUPLING_VARIANTS=both,gi_to_mh,mh_to_gi,none \
+COUPLING_HORIZONS=0,2,4,8 \
+IBS_SPLIT_SEEDS=0,1,2 \
+PRETRAIN_EPOCHS=40 \
+FINETUNE_EPOCHS=20 \
+./scripts/run_ibs_proxy_coupling_study.sh
+```
+
+This script first pretrains an AI4FoodDB temporal proxy model unless
+`RUN_PRETRAIN=0` is set. To reuse an existing pretrain:
+
+```bash
+RUN_PRETRAIN=0 \
+PRETRAIN_MODEL_PATH=$HOME/data/gbdt_ai4fooddb_temporal/proxy_coupling_study_pretrain/best_model.json \
+./scripts/run_ibs_proxy_coupling_study.sh
+```
+
+Important outputs:
+
+- `$HOME/data/ibs_multi_omics/proxy_coupling_study/horizon_<horizon>/<variant>/split_seed_<seed>/patient_split_manifest.json`
+- `$HOME/data/ibs_multi_omics/proxy_coupling_study/horizon_<horizon>/<variant>/split_seed_<seed>/summary.json`
+- `$HOME/data/ibs_multi_omics/proxy_coupling_study/horizon_<horizon>/<variant>/split_seed_<seed>/best_model.json`
+- `$HOME/data/ibs_multi_omics/proxy_coupling_study/horizon_<horizon>/<variant>/split_seed_<seed>/compare_ibs.json`
+- `$HOME/data/ibs_multi_omics/proxy_coupling_study/horizon_<horizon>/<variant>/aggregate_compare.json`
+
+Flaredown observed-label study:
+
+```bash
+ROOT_DATA_DIR=$HOME/data \
+FLAREDOWN_ROOT=$HOME/data/FlareDown.csv \
+COUPLING_VARIANTS=both,gi_to_mh,mh_to_gi,none \
+COUPLING_HORIZONS=0,2,4,8 \
+EPOCHS=40 \
+./scripts/run_flaredown_coupling_study.sh
+```
+
+Important outputs:
+
+- `$HOME/data/flaredown/separate_coupling_study/horizon_<horizon>/<variant>/summary.json`
+- `$HOME/data/flaredown/separate_coupling_study/horizon_<horizon>/<variant>/best_model.json`
+- `$HOME/data/flaredown/separate_coupling_study/horizon_<horizon>/<variant>/test_recommendations.json`
+
+## Focused Proxy-Label Studies
+
+For the current proxy-label setting, AI4FoodDB and IBS multi-omics are the
+cleaner targets than Flaredown. Temporal AI4FoodDB has meal-level FoodNExtDB
+labels and weak GI / stress proxy labels, so it directly matches the proxy
+pretraining task. IBS multi-omics lacks meal logs but supplies an independent
+longitudinal clinical proxy regime for checking whether learned GI / MH dynamics
+transfer. Flaredown is useful for observed self-tracked symptom dynamics, but it
+was not built for this specific proxy-label task: trigger entries are sparse and
+user-defined, food identity is not standardized like FoodNExtDB, timestamps and
+check-in cadence are irregular across users, and many records describe symptom
+tracking rather than controlled diet-to-outcome transitions. That makes
+Flaredown a noisier fit for the proxy-label coupling study than AI4FoodDB and
+IBS.
+
+In this repository, coupling means a learned cross-domain dependence between GI
+and mental-health symptom processes. `gi_to_mh` lets previous GI state and
+GI-derived history features influence MH risk; `mh_to_gi` lets previous MH state
+influence GI risk; `both` enables both directions; `none` disables explicit
+cross-domain terms. Coupling is currently used as model features plus auxiliary
+training losses that compare predictions with and without the cross-domain
+history signal. The dynamic setting uses `COUPLING_TARGET_MODE=lagged_direction`,
+which learns whether the cross-domain signal predicts future symptom-burden
+direction over `COUPLING_HORIZON` timestamps, and then uses that learned signal
+inside the GI / MH risk predictions.
+
+The optional meta-coupling policy is enabled with
+`--use-meta-coupling-policy` or `USE_META_COUPLING_POLICY=1` in the scripts.
+It uses validation transitions to label which fixed coupling mode
+(`both`, `gi_to_mh`, `mh_to_gi`, or `none`) has the lowest per-transition
+prediction loss, fits a lightweight nearest-centroid selector on pre-decision
+features, and then selects the coupling mode per future timestamp before making
+GI / MH predictions. Treat this as an ablation: it can improve performance if
+directionality varies by patient state, but it can also overfit small validation
+sets.
+
+The model now has symmetric burden heads for GI and MH. Reports include GI
+burden MAE/RMSE and GI burden-delta MAE/RMSE alongside the existing MH
+short-horizon burden and delta errors.
 
 Train and evaluate on Flaredown only from scratch if you want a non-transfer
 baseline with the same observed-label cohort:
 
 ```bash
 python -m gbdt.analysis \
-  --output-dir /home/ubuntu/data/flaredown/full_analysis \
+  --output-dir $HOME/data/flaredown/full_analysis \
   --flaredown-only \
-  --flaredown-root /home/ubuntu/data/FlareDown.csv \
+  --flaredown-root $HOME/data/FlareDown.csv \
   --epochs 40
 ```
 
@@ -255,8 +506,8 @@ Write the IBS patient-level split manifest:
 
 ```bash
 python -m gbdt.data_sources \
-  --write-ibs-split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
+  --write-ibs-split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
   --ibs-train-ratio 0.7 \
   --ibs-validation-ratio 0.15 \
   --ibs-seed 0
@@ -266,20 +517,20 @@ Evaluate the Flaredown-fine-tuned model on the held-out IBS test split:
 
 ```bash
 python -m gbdt.transfer_eval compare \
-  --model /home/ubuntu/data/flaredown/finetuned_from_ai4fooddb/best_model.json \
-  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
-  --output /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare.json
+  --model $HOME/data/flaredown/finetuned_from_ai4fooddb/best_model.json \
+  --split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --output $HOME/data/IBS_multi_omics/flaredown_external_compare.json
 ```
 
 Aggregate repeated compare outputs into one summary:
 
 ```bash
 python -m gbdt.transfer_eval aggregate-compare \
-  --compare /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_model_seed_0.json \
-  --compare /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_model_seed_1.json \
-  --compare /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_model_seed_2.json \
-  --output /home/ubuntu/data/IBS_multi_omics/flaredown_external_compare_aggregate.json
+  --compare $HOME/data/IBS_multi_omics/flaredown_external_compare_model_seed_0.json \
+  --compare $HOME/data/IBS_multi_omics/flaredown_external_compare_model_seed_1.json \
+  --compare $HOME/data/IBS_multi_omics/flaredown_external_compare_model_seed_2.json \
+  --output $HOME/data/IBS_multi_omics/flaredown_external_compare_aggregate.json
 ```
 
 If you still want the older direct AI4FoodDB -> IBS transfer path for
@@ -287,11 +538,11 @@ ablation purposes, it remains available:
 
 ```bash
 python -m gbdt.transfer \
-  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --pretrained-model $HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
   --target-cohort ibs_multi_omics \
-  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
-  --output-dir /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal \
+  --split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --output-dir $HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal \
   --epochs 20 \
   --learning-rate 0.001 \
   --prior-strength 0.02
@@ -301,10 +552,10 @@ Train the IBS-only scratch baseline on the same patient split:
 
 ```bash
 python -m gbdt.transfer_eval scratch \
-  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
-  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
-  --output-dir /home/ubuntu/data/IBS_multi_omics/scratch_on_ibs_split \
+  --pretrained-model $HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --output-dir $HOME/data/IBS_multi_omics/scratch_on_ibs_split \
   --epochs 20 \
   --learning-rate 0.001 \
   --prior-strength 0.02
@@ -315,19 +566,19 @@ not yield usable trajectories:
 
 ```bash
 python -m gbdt.transfer_eval audit \
-  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
-  --output /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json
+  --split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --output $HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json
 ```
 
 Bootstrap confidence intervals on the held-out IBS test set for a trained model:
 
 ```bash
 python -m gbdt.transfer_eval bootstrap \
-  --model /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/best_model.json \
-  --split-manifest /home/ubuntu/data/IBS_multi_omics/patient_split_manifest.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
-  --output /home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json \
+  --model $HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/best_model.json \
+  --split-manifest $HOME/data/IBS_multi_omics/patient_split_manifest.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --output $HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json \
   --resamples 200 \
   --seed 0
 ```
@@ -336,9 +587,9 @@ Run a multi-seed fine-tuned-vs-scratch suite:
 
 ```bash
 python -m gbdt.transfer_eval suite \
-  --pretrained-model /home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
-  --ibs-root /home/ubuntu/data/IBS_multi_omics \
-  --output-dir /home/ubuntu/data/IBS_multi_omics/multi_seed_suite \
+  --pretrained-model $HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/best_model.json \
+  --ibs-root $HOME/data/IBS_multi_omics \
+  --output-dir $HOME/data/IBS_multi_omics/multi_seed_suite \
   --seeds 0,1,2 \
   --use-llm \
   --epochs 20 \
@@ -348,17 +599,17 @@ python -m gbdt.transfer_eval suite \
 
 Key outputs:
 
-- AI4FoodDB pretraining summary: `/home/ubuntu/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/summary.json`
-- Flaredown fine-tuning summary: `/home/ubuntu/data/flaredown/finetuned_from_ai4fooddb/summary.json`
-- Flaredown from-scratch summary: `/home/ubuntu/data/flaredown/full_analysis/summary.json`
-- IBS external comparison: `/home/ubuntu/data/IBS_multi_omics/flaredown_external_compare.json`
-- IBS direct-transfer summary: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/summary.json`
-- IBS scratch summary: `/home/ubuntu/data/IBS_multi_omics/scratch_on_ibs_split/summary.json`
-- IBS dropped-patient audit: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json`
-- IBS bootstrap confidence intervals: `/home/ubuntu/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json`
-- Multi-seed suite summary: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/suite_summary.json`
-- Per-seed fine-tuned recommendation report: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/seed_0/finetuned/test_recommendations.json`
-- Per-seed scratch recommendation report: `/home/ubuntu/data/IBS_multi_omics/multi_seed_suite/seed_0/scratch/test_recommendations.json`
+- AI4FoodDB pretraining summary: `$HOME/data/gbdt_ai4fooddb_temporal/full_analysis_coupling_tuned/summary.json`
+- Flaredown fine-tuning summary: `$HOME/data/flaredown/finetuned_from_ai4fooddb/summary.json`
+- Flaredown from-scratch summary: `$HOME/data/flaredown/full_analysis/summary.json`
+- IBS external comparison: `$HOME/data/IBS_multi_omics/flaredown_external_compare.json`
+- IBS direct-transfer summary: `$HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/summary.json`
+- IBS scratch summary: `$HOME/data/IBS_multi_omics/scratch_on_ibs_split/summary.json`
+- IBS dropped-patient audit: `$HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/dropped_patient_audit.json`
+- IBS bootstrap confidence intervals: `$HOME/data/IBS_multi_omics/transfer_from_ai4fooddb_temporal/test_bootstrap_ci.json`
+- Multi-seed suite summary: `$HOME/data/IBS_multi_omics/multi_seed_suite/suite_summary.json`
+- Per-seed fine-tuned recommendation report: `$HOME/data/IBS_multi_omics/multi_seed_suite/seed_0/finetuned/test_recommendations.json`
+- Per-seed scratch recommendation report: `$HOME/data/IBS_multi_omics/multi_seed_suite/seed_0/scratch/test_recommendations.json`
 
 If you add `--use-llm`, the recommender will still score foods with the GBDT
 model first, then ask a local OpenAI-compatible endpoint to choose among the

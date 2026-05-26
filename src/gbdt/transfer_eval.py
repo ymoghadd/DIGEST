@@ -93,6 +93,16 @@ def _load_flaredown_manifest_from_summary(path: str | Path) -> dict[str, object]
     return manifest
 
 
+def _coupling_evaluation_kwargs_from_summary(summary_payload: dict[str, object]) -> dict[str, object]:
+    checkpoint_selection = dict(summary_payload.get("checkpoint_selection", {}))
+    return {
+        "coupling_target_mode": str(checkpoint_selection.get("coupling_target_mode", "one_step_delta")),
+        "coupling_horizon": int(checkpoint_selection.get("coupling_horizon", 2)),
+        "coupling_deadzone": float(checkpoint_selection.get("coupling_deadzone", 0.05)),
+        "coupling_baseline_mode": str(checkpoint_selection.get("coupling_baseline_mode", "current")),
+    }
+
+
 def audit_split(
     *,
     split_manifest_path: str | Path,
@@ -369,6 +379,7 @@ def compare_flaredown_model(
     summary_path: str | Path | None = None,
     adapt_patients: bool = True,
 ) -> Path:
+    summary_payload: dict[str, object] = {}
     if split_manifest_path is not None:
         manifest = json.loads(Path(split_manifest_path).read_text(encoding="utf-8"))
     elif summary_path is not None:
@@ -396,8 +407,16 @@ def compare_flaredown_model(
     )
     proposed_model = JointSymptomRiskModel.load(model_path)
     significance_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
+    coupling_evaluation_kwargs = _coupling_evaluation_kwargs_from_summary(summary_payload)
     print("  evaluating proposed model")
-    proposed_summary = asdict(compare_models(test, {"proposed": proposed_model}, adapt_patients=adapt_patients)["proposed"])
+    proposed_summary = asdict(
+        compare_models(
+            test,
+            {"proposed": proposed_model},
+            adapt_patients=adapt_patients,
+            **coupling_evaluation_kwargs,
+        )["proposed"]
+    )
     ablation_models = {
         "no_gba_coupling": ablate_joint_model(proposed_model, no_gba_coupling=True),
         "no_temporal_dependencies": ablate_joint_model(proposed_model, no_temporal_dependencies=True),
@@ -415,7 +434,12 @@ def compare_flaredown_model(
     for name, model in ablation_models.items():
         print(f"    ablation {name}")
         ablation_summaries[name] = asdict(
-            compare_models(test, {name: model}, adapt_patients=adapt_patients)[name]
+            compare_models(
+                test,
+                {name: model},
+                adapt_patients=adapt_patients,
+                **coupling_evaluation_kwargs,
+            )[name]
         )
     no_coupling_summary = ablation_summaries["no_warmup_or_engineered_coupling"]
     no_cohort_offsets_summary = ablation_summaries["no_cohort_offsets"]
@@ -927,6 +951,8 @@ def write_main_results_report(
                 "mh_brier": _metric_stats(rows, "mh_brier"),
                 "gi_ece": _metric_stats(rows, "gi_ece"),
                 "mh_ece": _metric_stats(rows, "mh_ece"),
+                "gi_burden_mae": _metric_stats(rows, "gi_burden_mae"),
+                "mh_burden_mae": _metric_stats(rows, "mh_short_horizon_burden_mae"),
             }
         )
         coupling_rows.append(
@@ -995,8 +1021,8 @@ def write_main_results_report(
                 "",
                 "## Predictive performance",
                 "",
-                "| Model | GI AUC | MH AUC | GI PR-AUC | MH PR-AUC | GI Brier | MH Brier | GI ECE | MH ECE |",
-                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                "| Model | GI AUC | MH AUC | GI PR-AUC | MH PR-AUC | GI Brier | MH Brier | GI ECE | MH ECE | GI burden MAE | MH burden MAE |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for row in predictive_rows:
@@ -1004,7 +1030,8 @@ def write_main_results_report(
                 f"| {row['model']} | {_format_stats(row['gi_auc'])} | {_format_stats(row['mh_auc'])} | "
                 f"{_format_stats(row['gi_pr'])} | {_format_stats(row['mh_pr'])} | "
                 f"{_format_stats(row['gi_brier'])} | {_format_stats(row['mh_brier'])} | "
-                f"{_format_stats(row['gi_ece'])} | {_format_stats(row['mh_ece'])} |"
+                f"{_format_stats(row['gi_ece'])} | {_format_stats(row['mh_ece'])} | "
+                f"{_format_stats(row['gi_burden_mae'])} | {_format_stats(row['mh_burden_mae'])} |"
             )
         lines.extend(
             [

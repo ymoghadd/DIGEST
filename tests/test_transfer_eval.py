@@ -459,7 +459,7 @@ class TransferEvalTest(unittest.TestCase):
                 patch("gbdt.transfer_eval._transition_applicability_diagnostics", return_value={"transition_count": 1}),
                 patch(
                     "gbdt.transfer_eval.compare_models",
-                    side_effect=lambda trajectories, models, adapt_patients=True: {
+                    side_effect=lambda trajectories, models, adapt_patients=True, **kwargs: {
                         name: _summary(name) for name in models
                     },
                 ),

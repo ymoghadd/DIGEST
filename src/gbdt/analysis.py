@@ -37,6 +37,9 @@ from .evaluation import (
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import (
+    DEFAULT_COUPLING_DEADZONE,
+    DEFAULT_COUPLING_DIRECTION_SCALE,
+    DEFAULT_COUPLING_HORIZON,
     JointSymptomRiskModel,
     ModelComponentConfig,
     PatientParameters,
@@ -208,6 +211,13 @@ def train_with_curves(
     early_stopping_patience: int = 5,
     min_improvement: float = 1e-4,
     component_config: ModelComponentConfig | None = None,
+    coupling_target_mode: str = "one_step_delta",
+    coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
+    coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
+    coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
+    coupling_aux_reg_weight: float = 0.0,
+    coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
 ) -> tuple[JointSymptomRiskModel, TrainingCurve]:
     config = component_config or ModelComponentConfig()
     parameters = PatientParameters.from_population(train, knowledge_graph)
@@ -215,7 +225,12 @@ def train_with_curves(
     priors = parameters.clone()
     priors.ensure_support(train, knowledge_graph)
     model = JointSymptomRiskModel(knowledge_graph=knowledge_graph, parameters=parameters, component_config=config)
-    train_transitions = _prepare_population_transitions(train)
+    train_transitions = _prepare_population_transitions(
+        train,
+        coupling_horizon=coupling_horizon,
+        coupling_deadzone=coupling_deadzone,
+        coupling_baseline_mode=coupling_baseline_mode,
+    )
 
     epochs_axis: list[int] = []
     train_loss: list[float] = []
@@ -256,6 +271,9 @@ def train_with_curves(
                 prior_strength=prior_strength,
                 l1_cross_domain=l1_cross_domain,
                 component_config=config,
+                coupling_target_mode=coupling_target_mode,
+                coupling_direction_scale=coupling_direction_scale,
+                coupling_aux_reg_weight=coupling_aux_reg_weight,
             )
             current_train_loss = model.training_loss(train)
             current_validation_loss = model.training_loss(validation) if validation else current_train_loss
@@ -303,6 +321,8 @@ def train_with_curves(
         train,
         candidate_foods=food_library,
     )
+    if use_meta_coupling_policy and validation:
+        best_model = best_model.fit_meta_coupling_policy(validation)
     return (
         best_model,
         TrainingCurve(
@@ -743,6 +763,15 @@ def run_full_analysis(
     skip_report: bool = False,
     skip_plots: bool = False,
     disable_cohort_offsets: bool = False,
+    cross_domain_direction: str = "both",
+    disable_cross_domain_coupling: bool = False,
+    coupling_target_mode: str = "one_step_delta",
+    coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
+    coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
+    coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
+    coupling_aux_reg_weight: float = 0.0,
+    coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
 ) -> AnalysisArtifacts:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -776,13 +805,14 @@ def run_full_analysis(
             nhanes_root_dir=nhanes_root,
             ai4fooddb_root_dir=ai4fooddb_root,
             foodnextdb_root_dir=foodnextdb_root,
+            foodb_root_dir=foodb_root,
             max_nhanes_patients=max_patients,
             max_ai4fooddb_patients=max_ai4fooddb_patients,
             temporal_ai4fooddb=temporal_ai4fooddb,
         )
     else:
         print("loading NHANES trajectories...")
-        trajectories = load_nhanes_population_dataset(nhanes_root, max_patients=max_patients)
+        trajectories = load_nhanes_population_dataset(nhanes_root, max_patients=max_patients, foodb_root=foodb_root)
     split = split_by_patient(trajectories, train_ratio=0.7, validation_ratio=0.2)
     print("building knowledge graph...")
     knowledge_graph = MechanisticKnowledgeGraph.from_foodb_compounds(
@@ -794,7 +824,11 @@ def run_full_analysis(
     food_library = load_foodb_food_items(foodb_root, limit_foods=candidate_food_limit)
 
     print("training model...")
-    component_config = ModelComponentConfig(use_cohort_offsets=not disable_cohort_offsets)
+    component_config = ModelComponentConfig(
+        use_cohort_offsets=not disable_cohort_offsets,
+        use_cross_domain_coupling=not disable_cross_domain_coupling and cross_domain_direction != "none",
+        cross_domain_direction="none" if disable_cross_domain_coupling else cross_domain_direction,
+    )
     model, curve = train_with_curves(
         split.train,
         split.validation,
@@ -803,13 +837,26 @@ def run_full_analysis(
         food_library=food_library,
         epochs=epochs,
         component_config=component_config,
+        coupling_target_mode=coupling_target_mode,
+        coupling_horizon=coupling_horizon,
+        coupling_deadzone=coupling_deadzone,
+        coupling_direction_scale=coupling_direction_scale,
+        coupling_aux_reg_weight=coupling_aux_reg_weight,
+        coupling_baseline_mode=coupling_baseline_mode,
+        use_meta_coupling_policy=use_meta_coupling_policy,
     )
 
     print("evaluating train/validation/test splits...")
+    evaluation_kwargs = {
+        "coupling_target_mode": coupling_target_mode,
+        "coupling_horizon": coupling_horizon,
+        "coupling_deadzone": coupling_deadzone,
+        "coupling_baseline_mode": coupling_baseline_mode,
+    }
     evaluation = {
-        "train": evaluate_model(split.train, model, method_name="train"),
-        "validation": evaluate_model(split.validation, model, method_name="validation"),
-        "test": evaluate_model(split.test, model, method_name="test"),
+        "train": evaluate_model(split.train, model, method_name="train", **evaluation_kwargs),
+        "validation": evaluate_model(split.validation, model, method_name="validation", **evaluation_kwargs),
+        "test": evaluate_model(split.test, model, method_name="test", **evaluation_kwargs),
     }
     cohort_evaluation: dict[str, dict[str, EvaluationSummary]] = {}
     for split_name, trajectories_for_split in {
@@ -825,6 +872,7 @@ def run_full_analysis(
                     subset,
                     model,
                     method_name=f"{split_name}_{cohort}",
+                    **evaluation_kwargs,
                 )
     prediction_diagnostics = {
         "train": _prediction_diagnostics(split.train, model),
@@ -903,6 +951,20 @@ def run_full_analysis(
         "stop_reason": curve.stop_reason,
         "methodology": {
             "component_config": model.component_config.to_dict(),
+            "coupling_definition": (
+                "Coupling is the learned cross-domain effect of prior GI burden on future MH risk "
+                "and/or prior MH burden on future GI risk, implemented through explicit lagged "
+                "cross-domain features and auxiliary coupling losses."
+            ),
+            "coupling_training": {
+                "target_mode": coupling_target_mode,
+                "horizon": coupling_horizon,
+                "deadzone": coupling_deadzone,
+                "direction_scale": coupling_direction_scale,
+                "aux_reg_weight": coupling_aux_reg_weight,
+                "baseline_mode": coupling_baseline_mode,
+                "meta_coupling_policy_enabled": use_meta_coupling_policy,
+            },
             "result_bucket_note": (
                 "Interpret AI4FoodDB and IBS multi-omics metrics as proxy-task recovery, "
                 "Flaredown/NHANES metrics as observed-label evaluation, and diagnostics/ablations as mechanistic interpretability analysis."
@@ -966,6 +1028,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--temporal-ai4fooddb", action="store_true", help="Use day-level AI4FoodDB trajectories with FoodNExtDB meal labels, inferred GI proxy targets, and observed daily stress labels from the wearable/stress streams.")
     parser.add_argument("--ai4fooddb-only", action="store_true", help="Train/evaluate on AI4FoodDB only instead of NHANES or pooled cohorts. Without --temporal-ai4fooddb this uses the coarse proxy-diet two-visit loader.")
     parser.add_argument("--flaredown-only", action="store_true", help="Train/evaluate on Flaredown only using observed self-tracked GI and MH symptoms with coarse trigger exposures.")
+    parser.add_argument("--nhanes-root", default=str(DEFAULT_NHANES_ROOT), help="Root directory for NHANES files.")
+    parser.add_argument("--ai4fooddb-root", default=str(DEFAULT_AI4FOODDB_ROOT), help="Root directory for AI4FoodDB files.")
+    parser.add_argument("--foodnextdb-root", default=str(DEFAULT_FOODNEXTDB_ROOT), help="Root directory for FoodNExtDB participant folders.")
+    parser.add_argument("--foodb-root", default=str(DEFAULT_FOODB_ROOT), help="Root directory for FooDB JSON files.")
+    parser.add_argument("--foodatlas-root", default=str(DEFAULT_FOODATLAS_ROOT), help="Root directory for FoodAtlas files.")
     parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT), help="Path to the Flaredown CSV export.")
     parser.add_argument("--max-ai4fooddb-patients", type=int, default=None, help="Optional cap on number of AI4FoodDB patients when pooled.")
     parser.add_argument("--max-flaredown-patients", type=int, default=None, help="Optional cap on number of Flaredown patients when using --flaredown-only.")
@@ -979,6 +1046,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-report", action="store_true", help="Skip test recommendation report generation.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip plot generation.")
     parser.add_argument("--disable-cohort-offsets", action="store_true", help="Disable cohort-specific offset terms during training and evaluation.")
+    parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Disable GI<->MH coupling during training and evaluation.")
+    parser.add_argument("--cross-domain-direction", choices=("none", "gi_to_mh", "mh_to_gi", "both"), default="both", help="Directional cross-domain coupling mode.")
+    parser.add_argument("--coupling-target-mode", choices=("one_step_delta", "lagged_direction"), default="one_step_delta", help="Coupling auxiliary target. lagged_direction predicts whether future MH burden rises after a GI signal.")
+    parser.add_argument("--coupling-horizon", type=int, default=DEFAULT_COUPLING_HORIZON, help="Future horizon used for lagged directional coupling.")
+    parser.add_argument("--coupling-deadzone", type=float, default=DEFAULT_COUPLING_DEADZONE, help="Future burden delta below this threshold is ignored by lagged directional coupling.")
+    parser.add_argument("--coupling-dir-scale", type=float, default=DEFAULT_COUPLING_DIRECTION_SCALE, help="Scale applied before the directional coupling sigmoid.")
+    parser.add_argument("--coupling-aux-reg-weight", type=float, default=0.0, help="Optional regression weight on future MH burden delta for lagged coupling.")
+    parser.add_argument("--coupling-baseline-mode", choices=("current", "past_window_mean"), default="current", help="Baseline burden for lagged coupling target construction.")
+    parser.add_argument("--use-meta-coupling-policy", action="store_true", help="Learn a validation-set meta-policy that selects both, gi_to_mh, mh_to_gi, or none per transition.")
     args = parser.parse_args(argv)
 
     llm_client = FrozenHuggingFaceRecommendationClient() if args.use_llm else None
@@ -997,7 +1073,12 @@ def main(argv: list[str] | None = None) -> int:
     artifacts = run_full_analysis(
         args.output_dir,
         max_patients=args.max_patients,
+        nhanes_root=args.nhanes_root,
+        ai4fooddb_root=args.ai4fooddb_root,
         flaredown_root=args.flaredown_root,
+        foodnextdb_root=args.foodnextdb_root,
+        foodb_root=args.foodb_root,
+        foodatlas_root=args.foodatlas_root,
         max_ai4fooddb_patients=args.max_ai4fooddb_patients,
         max_flaredown_patients=args.max_flaredown_patients,
         include_ai4fooddb=args.include_ai4fooddb,
@@ -1013,6 +1094,15 @@ def main(argv: list[str] | None = None) -> int:
         skip_report=args.skip_report,
         skip_plots=args.skip_plots,
         disable_cohort_offsets=args.disable_cohort_offsets,
+        disable_cross_domain_coupling=args.disable_cross_domain_coupling,
+        cross_domain_direction=args.cross_domain_direction,
+        coupling_target_mode=args.coupling_target_mode,
+        coupling_horizon=args.coupling_horizon,
+        coupling_deadzone=args.coupling_deadzone,
+        coupling_direction_scale=args.coupling_dir_scale,
+        coupling_aux_reg_weight=args.coupling_aux_reg_weight,
+        coupling_baseline_mode=args.coupling_baseline_mode,
+        use_meta_coupling_policy=args.use_meta_coupling_policy,
     )
     print(f"analysis complete: {artifacts.output_dir}")
     for path in artifacts.plot_paths:

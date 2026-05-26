@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DATA_DIR="${ROOT_DATA_DIR:-/home/ubuntu/data}"
+ROOT_DATA_DIR="${ROOT_DATA_DIR:-$HOME/data}"
 PRETRAIN_MODEL_PATH="${PRETRAIN_MODEL_PATH:-$ROOT_DATA_DIR/gbdt_ai4fooddb_temporal/full_analysis_coupling_v2/best_model.json}"
 FLAREDOWN_ROOT="${FLAREDOWN_ROOT:-$ROOT_DATA_DIR/FlareDown.csv}"
 MODEL_SEEDS="${MODEL_SEEDS:-0,1,2}"

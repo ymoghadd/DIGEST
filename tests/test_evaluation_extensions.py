@@ -244,6 +244,57 @@ class EvaluationExtensionsTest(unittest.TestCase):
         self.assertEqual(mediated_summary.direct_gi_to_mh_coupling_spearman, 0.0)
         self.assertGreater(mediated_summary.combined_explicit_gi_to_mh_coupling_spearman, 0.0)
 
+    def test_evaluate_model_lagged_direction_coupling_uses_future_window_target(self) -> None:
+        kg = MechanisticKnowledgeGraph()
+        food = FoodItem("meal", "meal", {})
+        trajectories = [
+            PatientTrajectory(
+                patient_id="worsens",
+                observations=[
+                    PatientObservation(1, food, SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 0.2})),
+                    PatientObservation(2, food, SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})),
+                    PatientObservation(3, food, SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0})),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="improves",
+                observations=[
+                    PatientObservation(1, food, SymptomState(gi={"bloating": 0.4}, mh={"anxiety": 0.8})),
+                    PatientObservation(2, food, SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.9})),
+                    PatientObservation(3, food, SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})),
+                ],
+            ),
+        ]
+        model = JointSymptomRiskModel(
+            knowledge_graph=kg,
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                intercept_gi={"bloating": 0.0},
+                intercept_mh={"anxiety": -2.0},
+                intercept_mh_burden=-2.0,
+                rho={"anxiety": {"gi_burden": 4.0}},
+                rho_mh_burden={"gi_burden": 4.0},
+            ),
+            component_config=ModelComponentConfig(use_cross_domain_coupling=True, cross_domain_direction="gi_to_mh"),
+        )
+
+        one_step_summary = evaluate_model(trajectories, model, adapt_patients=False)
+        lagged_summary = evaluate_model(
+            trajectories,
+            model,
+            adapt_patients=False,
+            coupling_target_mode="lagged_direction",
+            coupling_horizon=2,
+            coupling_deadzone=0.05,
+        )
+
+        self.assertNotEqual(lagged_summary.coupling_spearman, one_step_summary.explicit_coupling_spearman)
+        self.assertEqual(lagged_summary.coupling_spearman, lagged_summary.lagged_direction_coupling_spearman)
+        self.assertGreater(lagged_summary.lagged_direction_coupling_spearman, 0.0)
+        self.assertAlmostEqual(lagged_summary.lagged_direction_coupling_auc, 1.0)
+        self.assertEqual(lagged_summary.lagged_direction_coupling_usable_transition_count, 2)
+
     def test_evaluate_model_uses_all_transitions_in_longer_trajectories(self) -> None:
         class StubModel:
             def predict_next_risk(self, food, previous_symptoms, context):

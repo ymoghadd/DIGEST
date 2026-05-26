@@ -544,6 +544,7 @@ def _train_transfer_model(
     coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
     coupling_aux_reg_weight: float = 0.0,
     coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -708,6 +709,10 @@ def _train_transfer_model(
                     current_model,
                     method_name=f"{prefix}_validation",
                     adapt_patients=adapt_patients,
+                    coupling_target_mode=coupling_target_mode,
+                    coupling_horizon=coupling_horizon,
+                    coupling_deadzone=coupling_deadzone,
+                    coupling_baseline_mode=coupling_baseline_mode,
                 )
                 if select_best_by_coupling:
                     main_metric_anchor = _update_main_metric_anchor(main_metric_anchor, current_validation_metrics)
@@ -776,6 +781,8 @@ def _train_transfer_model(
         treatment_model=model.treatment_model,
         component_config=model.component_config,
     )
+    if use_meta_coupling_policy and validation:
+        best_model = best_model.fit_meta_coupling_policy(validation)
     curve = TransferCurve(
         epochs=epochs_axis,
         train_loss=train_loss,
@@ -785,15 +792,22 @@ def _train_transfer_model(
         lr_attempt_log=lr_attempt_log,
         stop_reason=stop_reason,
     )
+    evaluation_kwargs = {
+        "adapt_patients": adapt_patients,
+        "coupling_target_mode": coupling_target_mode,
+        "coupling_horizon": coupling_horizon,
+        "coupling_deadzone": coupling_deadzone,
+        "coupling_baseline_mode": coupling_baseline_mode,
+    }
     evaluation = {
-        "train": evaluate_model(train, best_model, method_name=f"{prefix}_train", adapt_patients=adapt_patients),
+        "train": evaluate_model(train, best_model, method_name=f"{prefix}_train", **evaluation_kwargs),
         "validation": evaluate_model(
             validation,
             best_model,
             method_name=f"{prefix}_validation",
-            adapt_patients=adapt_patients,
+            **evaluation_kwargs,
         ),
-        "test": evaluate_model(test, best_model, method_name=f"{prefix}_test", adapt_patients=adapt_patients),
+        "test": evaluate_model(test, best_model, method_name=f"{prefix}_test", **evaluation_kwargs),
     }
     recommendation_report = _build_test_recommendation_report(
         best_model,
@@ -853,6 +867,8 @@ def _train_transfer_model(
             "coupling_direction_scale": coupling_direction_scale,
             "coupling_aux_reg_weight": coupling_aux_reg_weight,
             "coupling_baseline_mode": coupling_baseline_mode,
+            "meta_coupling_policy_enabled": use_meta_coupling_policy,
+            "meta_coupling_policy": best_model.meta_coupling_policy,
             "gi_auc_drop_tolerance": gi_auc_drop_tolerance,
             "mh_auc_drop_tolerance": mh_auc_drop_tolerance,
             "gi_brier_increase_tolerance": gi_brier_increase_tolerance,
@@ -913,6 +929,7 @@ def fine_tune_transfer_model(
     coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
     coupling_aux_reg_weight: float = 0.0,
     coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -981,6 +998,7 @@ def fine_tune_transfer_model(
         coupling_direction_scale=coupling_direction_scale,
         coupling_aux_reg_weight=coupling_aux_reg_weight,
         coupling_baseline_mode=coupling_baseline_mode,
+        use_meta_coupling_policy=use_meta_coupling_policy,
         llm_preference_weight=llm_preference_weight,
         llm_top_k=llm_top_k,
         llm_preference_refresh_epochs=llm_preference_refresh_epochs,
@@ -1026,6 +1044,7 @@ def fine_tune_flaredown_model(
     coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
     coupling_aux_reg_weight: float = 0.0,
     coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -1097,6 +1116,125 @@ def fine_tune_flaredown_model(
         coupling_direction_scale=coupling_direction_scale,
         coupling_aux_reg_weight=coupling_aux_reg_weight,
         coupling_baseline_mode=coupling_baseline_mode,
+        use_meta_coupling_policy=use_meta_coupling_policy,
+        llm_preference_weight=llm_preference_weight,
+        llm_top_k=llm_top_k,
+        llm_preference_refresh_epochs=llm_preference_refresh_epochs,
+        llm_preference_lr_scale=llm_preference_lr_scale,
+        llm_max_preference_transitions=llm_max_preference_transitions,
+        adapt_patients=adapt_patients,
+    )
+
+
+def train_flaredown_model_from_scratch(
+    *,
+    schema_model_path: str | Path,
+    output_dir: str | Path,
+    flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
+    max_flaredown_patients: int | None = None,
+    min_observations: int = 2,
+    split_seed: int = 0,
+    model_seed: int = 0,
+    model_seed_scale: float = 1e-3,
+    epochs: int = 20,
+    learning_rate: float = 0.001,
+    prior_strength: float = 0.02,
+    l1_cross_domain: float = 0.0005,
+    llm_client: FrozenHuggingFaceRecommendationClient | None = None,
+    judge_client: FrozenHuggingFaceRecommendationClient | None = None,
+    max_report_patients: int = 50,
+    lr_decay: float = 0.5,
+    min_learning_rate_ratio: float = 1.0 / 512.0,
+    early_stopping_patience: int = 5,
+    min_improvement: float = 1e-4,
+    coupling_weight_scale: float = 2.0,
+    coupling_warmup_epochs: int = 8,
+    select_best_by_coupling: bool = True,
+    coupling_metric_min_improvement: float = 1e-3,
+    gi_auc_drop_tolerance: float = 0.005,
+    mh_auc_drop_tolerance: float = 0.005,
+    gi_brier_increase_tolerance: float = 0.002,
+    mh_brier_increase_tolerance: float = 0.002,
+    component_config: ModelComponentConfig | None = None,
+    coupling_target_mode: str = "one_step_delta",
+    coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
+    coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
+    coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
+    coupling_aux_reg_weight: float = 0.0,
+    coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
+    llm_preference_weight: float = 0.0,
+    llm_top_k: int = 5,
+    llm_preference_refresh_epochs: int = 5,
+    llm_preference_lr_scale: float = 1.0,
+    llm_max_preference_transitions: int | None = None,
+    adapt_patients: bool = True,
+) -> TransferArtifacts:
+    schema_model = JointSymptomRiskModel.load(schema_model_path)
+    train, validation, test, manifest, _trajectories = load_flaredown_transfer_split(
+        flaredown_root=flaredown_root,
+        max_patients=max_flaredown_patients,
+        min_observations=min_observations,
+        split_seed=split_seed,
+    )
+    if not train or not validation or not test:
+        raise ValueError("Flaredown split did not resolve to non-empty train/validation/test sets.")
+
+    parameters = PatientParameters.from_population(train, schema_model.knowledge_graph)
+    parameters.ensure_support(train, schema_model.knowledge_graph)
+    parameters.apply_seeded_noise(model_seed, scale=model_seed_scale)
+    priors = parameters.clone()
+    model = JointSymptomRiskModel(
+        knowledge_graph=schema_model.knowledge_graph,
+        parameters=parameters,
+        treatment_model=None,
+        component_config=component_config or schema_model.component_config,
+    )
+    summary_payload = {
+        "schema_model_path": str(schema_model_path),
+        "target_cohort": "flaredown",
+        "training_mode": "scratch",
+        "dataset_root": str(Path(flaredown_root).expanduser()),
+        "split_manifest": manifest,
+        "split_seed": split_seed,
+        "model_seed": model_seed,
+        "model_seed_scale": model_seed_scale,
+        "split_sizes": {"train": len(train), "validation": len(validation), "test": len(test)},
+    }
+    return _train_transfer_model(
+        initial_model=model,
+        priors=priors,
+        train=train,
+        validation=validation,
+        test=test,
+        output_dir=output_dir,
+        summary_payload=summary_payload,
+        llm_client=llm_client,
+        judge_client=judge_client,
+        max_report_patients=max_report_patients,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        prior_strength=prior_strength,
+        l1_cross_domain=l1_cross_domain,
+        lr_decay=lr_decay,
+        min_learning_rate_ratio=min_learning_rate_ratio,
+        early_stopping_patience=early_stopping_patience,
+        min_improvement=min_improvement,
+        coupling_weight_scale=coupling_weight_scale,
+        coupling_warmup_epochs=coupling_warmup_epochs,
+        select_best_by_coupling=select_best_by_coupling,
+        coupling_metric_min_improvement=coupling_metric_min_improvement,
+        gi_auc_drop_tolerance=gi_auc_drop_tolerance,
+        mh_auc_drop_tolerance=mh_auc_drop_tolerance,
+        gi_brier_increase_tolerance=gi_brier_increase_tolerance,
+        mh_brier_increase_tolerance=mh_brier_increase_tolerance,
+        coupling_target_mode=coupling_target_mode,
+        coupling_horizon=coupling_horizon,
+        coupling_deadzone=coupling_deadzone,
+        coupling_direction_scale=coupling_direction_scale,
+        coupling_aux_reg_weight=coupling_aux_reg_weight,
+        coupling_baseline_mode=coupling_baseline_mode,
+        use_meta_coupling_policy=use_meta_coupling_policy,
         llm_preference_weight=llm_preference_weight,
         llm_top_k=llm_top_k,
         llm_preference_refresh_epochs=llm_preference_refresh_epochs,
@@ -1111,6 +1249,7 @@ def fine_tune_flaredown_suite(
     pretrained_model_path: str | Path,
     output_dir: str | Path,
     model_seeds: list[int],
+    scratch_init: bool = False,
     flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
     max_flaredown_patients: int | None = None,
     min_observations: int = 2,
@@ -1142,6 +1281,7 @@ def fine_tune_flaredown_suite(
     coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
     coupling_aux_reg_weight: float = 0.0,
     coupling_baseline_mode: str = "current",
+    use_meta_coupling_policy: bool = False,
     llm_preference_weight: float = 0.0,
     llm_top_k: int = 5,
     llm_preference_refresh_epochs: int = 5,
@@ -1154,8 +1294,10 @@ def fine_tune_flaredown_suite(
     runs: list[dict[str, object]] = []
     for model_seed in model_seeds:
         seed_output = output / f"model_seed_{model_seed}"
-        artifacts = fine_tune_flaredown_model(
-            pretrained_model_path=pretrained_model_path,
+        train_one = train_flaredown_model_from_scratch if scratch_init else fine_tune_flaredown_model
+        model_path_kwarg = {"schema_model_path" if scratch_init else "pretrained_model_path": pretrained_model_path}
+        artifacts = train_one(
+            **model_path_kwarg,
             output_dir=seed_output,
             flaredown_root=flaredown_root,
             max_flaredown_patients=max_flaredown_patients,
@@ -1189,6 +1331,7 @@ def fine_tune_flaredown_suite(
             coupling_direction_scale=coupling_direction_scale,
             coupling_aux_reg_weight=coupling_aux_reg_weight,
             coupling_baseline_mode=coupling_baseline_mode,
+            use_meta_coupling_policy=use_meta_coupling_policy,
             llm_preference_weight=llm_preference_weight,
             llm_top_k=llm_top_k,
             llm_preference_refresh_epochs=llm_preference_refresh_epochs,
@@ -1221,6 +1364,7 @@ def fine_tune_flaredown_suite(
             {
                 "target_cohort": "flaredown",
                 "pretrained_model_path": str(pretrained_model_path),
+                "training_mode": "scratch" if scratch_init else "finetune",
                 "flaredown_root": str(Path(flaredown_root).expanduser()),
                 "split_seed": split_seed,
                 "model_seeds": model_seeds,
@@ -1321,6 +1465,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model-seed", type=int, default=0, help="Model initialization seed for Flaredown fine-tuning.")
     parser.add_argument("--model-seeds", default=None, help="Comma-separated Flaredown model seeds for multi-seed fine-tuning. When provided, one run is written per seed.")
     parser.add_argument("--model-seed-scale", type=float, default=1e-3, help="Magnitude of deterministic parameter noise used to realize different model seeds.")
+    parser.add_argument("--scratch-init", action="store_true", help="For Flaredown, initialize parameters from Flaredown train patients instead of pretrained weights. The supplied pretrained model is still used as the knowledge-graph/schema template.")
     parser.add_argument("--epochs", type=int, default=20, help="Fine-tuning epochs.")
     parser.add_argument("--learning-rate", type=float, default=0.001, help="Fine-tuning learning rate.")
     parser.add_argument("--prior-strength", type=float, default=0.02, help="L2-style pull toward pretrained parameters.")
@@ -1340,6 +1485,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coupling-dir-scale", type=float, default=DEFAULT_COUPLING_DIRECTION_SCALE, help="Scale factor applied before the directional coupling sigmoid.")
     parser.add_argument("--coupling-aux-reg-weight", type=float, default=0.0, help="Optional small regression weight on the lagged future MH burden delta target.")
     parser.add_argument("--coupling-baseline-mode", choices=("current", "past_window_mean"), default="current", help="Baseline burden used when constructing the lagged coupling target.")
+    parser.add_argument("--use-meta-coupling-policy", action="store_true", help="Learn a validation-set meta-policy that selects both, gi_to_mh, mh_to_gi, or none per transition.")
     parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Disable GI<->MH cross-domain coupling during fine-tuning and evaluation for a no-coupling baseline.")
     parser.add_argument("--cross-domain-direction", choices=("none", "gi_to_mh", "mh_to_gi", "both"), default="both", help="Directional cross-domain coupling mode for the model.")
     parser.add_argument("--disable-cohort-offsets", action="store_true", help="Disable cohort-specific offset terms during fine-tuning and evaluation.")
@@ -1374,13 +1520,20 @@ def main(argv: list[str] | None = None) -> int:
     coupling_warmup_epochs = args.coupling_warmup_epochs
     select_best_by_coupling = args.select_best_by_coupling
     component_config_override: ModelComponentConfig | None = None
-    if args.disable_cross_domain_coupling or args.cross_domain_direction != "both" or args.disable_cohort_offsets or args.disable_patient_warmup:
+    if (
+        args.disable_cross_domain_coupling
+        or args.cross_domain_direction != "both"
+        or args.disable_cohort_offsets
+        or args.disable_patient_warmup
+        or args.use_meta_coupling_policy
+    ):
         component_config_override = replace(
             ModelComponentConfig(),
             use_cross_domain_coupling=not args.disable_cross_domain_coupling and args.cross_domain_direction != "none",
             cross_domain_direction="none" if args.disable_cross_domain_coupling else args.cross_domain_direction,
             use_cohort_offsets=not args.disable_cohort_offsets,
             use_patient_warmup=not args.disable_patient_warmup,
+            use_meta_coupling_policy=args.use_meta_coupling_policy,
         )
     if args.target_cohort == "flaredown":
         if coupling_weight_scale is None:
@@ -1404,6 +1557,7 @@ def main(argv: list[str] | None = None) -> int:
             pretrained_model_path=args.pretrained_model,
             output_dir=args.output_dir,
             model_seeds=model_seeds,
+            scratch_init=args.scratch_init,
             flaredown_root=args.flaredown_root,
             max_flaredown_patients=args.max_flaredown_patients,
             min_observations=args.flaredown_min_observations,
@@ -1428,6 +1582,7 @@ def main(argv: list[str] | None = None) -> int:
             coupling_direction_scale=args.coupling_dir_scale,
             coupling_aux_reg_weight=args.coupling_aux_reg_weight,
             coupling_baseline_mode=args.coupling_baseline_mode,
+            use_meta_coupling_policy=args.use_meta_coupling_policy,
             llm_client=llm_client,
             judge_client=judge_client,
             llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
@@ -1468,6 +1623,7 @@ def main(argv: list[str] | None = None) -> int:
             coupling_direction_scale=args.coupling_dir_scale,
             coupling_aux_reg_weight=args.coupling_aux_reg_weight,
             coupling_baseline_mode=args.coupling_baseline_mode,
+            use_meta_coupling_policy=args.use_meta_coupling_policy,
             llm_client=llm_client,
             judge_client=judge_client,
             llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
@@ -1478,43 +1634,84 @@ def main(argv: list[str] | None = None) -> int:
             adapt_patients=not args.no_adapt_patients,
         )
     else:
-        artifacts = fine_tune_flaredown_model(
-            pretrained_model_path=args.pretrained_model,
-            output_dir=args.output_dir,
-            flaredown_root=args.flaredown_root,
-            max_flaredown_patients=args.max_flaredown_patients,
-            min_observations=args.flaredown_min_observations,
-            split_seed=args.split_seed,
-            model_seed=args.model_seed,
-            model_seed_scale=args.model_seed_scale,
-            epochs=args.epochs,
-            learning_rate=args.learning_rate,
-            prior_strength=args.prior_strength,
-            l1_cross_domain=args.l1_cross_domain,
-            coupling_weight_scale=coupling_weight_scale,
-            coupling_warmup_epochs=coupling_warmup_epochs,
-            select_best_by_coupling=select_best_by_coupling,
-            coupling_metric_min_improvement=args.coupling_metric_min_improvement,
-            gi_auc_drop_tolerance=args.gi_auc_drop_tolerance,
-            mh_auc_drop_tolerance=args.mh_auc_drop_tolerance,
-            gi_brier_increase_tolerance=args.gi_brier_increase_tolerance,
-            mh_brier_increase_tolerance=args.mh_brier_increase_tolerance,
-            component_config=component_config_override,
-            coupling_target_mode=args.coupling_target_mode,
-            coupling_horizon=args.coupling_horizon,
-            coupling_deadzone=args.coupling_deadzone,
-            coupling_direction_scale=args.coupling_dir_scale,
-            coupling_aux_reg_weight=args.coupling_aux_reg_weight,
-            coupling_baseline_mode=args.coupling_baseline_mode,
-            llm_client=llm_client,
-            judge_client=judge_client,
-            llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
-            llm_top_k=args.llm_top_k,
-            llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
-            llm_preference_lr_scale=args.llm_preference_lr_scale,
-            llm_max_preference_transitions=args.llm_max_preference_transitions,
-            adapt_patients=not args.no_adapt_patients,
-        )
+        if args.scratch_init:
+            artifacts = train_flaredown_model_from_scratch(
+                schema_model_path=args.pretrained_model,
+                output_dir=args.output_dir,
+                flaredown_root=args.flaredown_root,
+                max_flaredown_patients=args.max_flaredown_patients,
+                min_observations=args.flaredown_min_observations,
+                split_seed=args.split_seed,
+                model_seed=args.model_seed,
+                model_seed_scale=args.model_seed_scale,
+                epochs=args.epochs,
+                learning_rate=args.learning_rate,
+                prior_strength=args.prior_strength,
+                l1_cross_domain=args.l1_cross_domain,
+                coupling_weight_scale=coupling_weight_scale,
+                coupling_warmup_epochs=coupling_warmup_epochs,
+                select_best_by_coupling=select_best_by_coupling,
+                coupling_metric_min_improvement=args.coupling_metric_min_improvement,
+                gi_auc_drop_tolerance=args.gi_auc_drop_tolerance,
+                mh_auc_drop_tolerance=args.mh_auc_drop_tolerance,
+                gi_brier_increase_tolerance=args.gi_brier_increase_tolerance,
+                mh_brier_increase_tolerance=args.mh_brier_increase_tolerance,
+                component_config=component_config_override,
+                coupling_target_mode=args.coupling_target_mode,
+                coupling_horizon=args.coupling_horizon,
+                coupling_deadzone=args.coupling_deadzone,
+                coupling_direction_scale=args.coupling_dir_scale,
+                coupling_aux_reg_weight=args.coupling_aux_reg_weight,
+                coupling_baseline_mode=args.coupling_baseline_mode,
+                use_meta_coupling_policy=args.use_meta_coupling_policy,
+                llm_client=llm_client,
+                judge_client=judge_client,
+                llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+                llm_top_k=args.llm_top_k,
+                llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+                llm_preference_lr_scale=args.llm_preference_lr_scale,
+                llm_max_preference_transitions=args.llm_max_preference_transitions,
+                adapt_patients=not args.no_adapt_patients,
+            )
+        else:
+            artifacts = fine_tune_flaredown_model(
+                pretrained_model_path=args.pretrained_model,
+                output_dir=args.output_dir,
+                flaredown_root=args.flaredown_root,
+                max_flaredown_patients=args.max_flaredown_patients,
+                min_observations=args.flaredown_min_observations,
+                split_seed=args.split_seed,
+                model_seed=args.model_seed,
+                model_seed_scale=args.model_seed_scale,
+                epochs=args.epochs,
+                learning_rate=args.learning_rate,
+                prior_strength=args.prior_strength,
+                l1_cross_domain=args.l1_cross_domain,
+                coupling_weight_scale=coupling_weight_scale,
+                coupling_warmup_epochs=coupling_warmup_epochs,
+                select_best_by_coupling=select_best_by_coupling,
+                coupling_metric_min_improvement=args.coupling_metric_min_improvement,
+                gi_auc_drop_tolerance=args.gi_auc_drop_tolerance,
+                mh_auc_drop_tolerance=args.mh_auc_drop_tolerance,
+                gi_brier_increase_tolerance=args.gi_brier_increase_tolerance,
+                mh_brier_increase_tolerance=args.mh_brier_increase_tolerance,
+                component_config=component_config_override,
+                coupling_target_mode=args.coupling_target_mode,
+                coupling_horizon=args.coupling_horizon,
+                coupling_deadzone=args.coupling_deadzone,
+                coupling_direction_scale=args.coupling_dir_scale,
+                coupling_aux_reg_weight=args.coupling_aux_reg_weight,
+                coupling_baseline_mode=args.coupling_baseline_mode,
+                use_meta_coupling_policy=args.use_meta_coupling_policy,
+                llm_client=llm_client,
+                judge_client=judge_client,
+                llm_preference_weight=args.llm_preference_weight if args.llm_train else 0.0,
+                llm_top_k=args.llm_top_k,
+                llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
+                llm_preference_lr_scale=args.llm_preference_lr_scale,
+                llm_max_preference_transitions=args.llm_max_preference_transitions,
+                adapt_patients=not args.no_adapt_patients,
+            )
     print(f"transfer complete: {artifacts.output_dir}")
     print(artifacts.epoch_loss_log)
     print(artifacts.best_model_path)

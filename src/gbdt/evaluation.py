@@ -5,7 +5,14 @@ from math import exp, log, sqrt
 from random import Random
 
 from .causal import SensitivityResult, r_sensitivity_analysis
-from .model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters, _transition_context
+from .model import (
+    DEFAULT_COUPLING_DEADZONE,
+    DEFAULT_COUPLING_HORIZON,
+    JointSymptomRiskModel,
+    ModelComponentConfig,
+    PatientParameters,
+    _transition_context,
+)
 from .recommender import GBDTRecommender
 from .schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
@@ -397,6 +404,16 @@ class EvaluationSummary:
     reverse_cross_domain_dependence_spearman: float = 0.0
     reverse_cross_domain_dependence_transition_count: int = 0
     reverse_cross_domain_dependence_usable_transition_count: int = 0
+    lagged_direction_coupling_slope: float = 0.0
+    lagged_direction_coupling_spearman: float = 0.0
+    lagged_direction_coupling_auc: float = 0.5
+    lagged_direction_coupling_pr: float = 0.0
+    lagged_direction_coupling_transition_count: int = 0
+    lagged_direction_coupling_usable_transition_count: int = 0
+    gi_burden_mae: float = 0.0
+    gi_burden_rmse: float = 0.0
+    gi_burden_delta_mae: float = 0.0
+    gi_burden_delta_rmse: float = 0.0
 
 
 @dataclass(slots=True, frozen=True)
@@ -1044,6 +1061,11 @@ def _patient_level_scores(
         gi_labels = list(target.symptoms.gi.values())
         mh_predictions = [risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh]
         mh_labels = list(target.symptoms.mh.values())
+        predicted_gi_burden = risk.gi_burden if risk.gi_burden is not None else _burden(risk.gi)
+        observed_gi_burden = _burden(target.symptoms.gi)
+        previous_gi_burden = _burden(previous.symptoms.gi)
+        predicted_gi_delta = predicted_gi_burden - previous_gi_burden
+        observed_gi_delta = observed_gi_burden - previous_gi_burden
         target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
         previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
         predicted_short_horizon_mh = {
@@ -1074,6 +1096,10 @@ def _patient_level_scores(
                 "mh_brier": _brier(mh_predictions, mh_labels),
                 "gi_ece": _ece(gi_predictions, gi_labels),
                 "mh_ece": _ece(mh_predictions, mh_labels),
+                "gi_burden_mae": abs(predicted_gi_burden - observed_gi_burden),
+                "gi_burden_rmse": _rmse([predicted_gi_burden], [observed_gi_burden]),
+                "gi_burden_delta_mae": abs(predicted_gi_delta - observed_gi_delta),
+                "gi_burden_delta_rmse": _rmse([predicted_gi_delta], [observed_gi_delta]),
                 "mh_short_horizon_burden_mae": abs(predicted_mh_burden - observed_mh_burden),
                 "mh_short_horizon_burden_rmse": _rmse([predicted_mh_burden], [observed_mh_burden]),
                 "mh_short_horizon_delta_mae": abs(predicted_mh_delta - observed_mh_delta),
@@ -1351,12 +1377,132 @@ def _explicit_coupling_pair_metrics(
     )
 
 
+def _lagged_mh_burden(
+    ordered: list[PatientObservation],
+    start_index: int,
+    horizon: int,
+) -> float:
+    window = ordered[start_index : start_index + max(int(horizon), 1)]
+    if not window:
+        return 0.0
+    return sum(_burden(_select_short_horizon_mh(observation.symptoms.mh)) for observation in window) / len(window)
+
+
+def _lagged_mh_baseline_burden(
+    ordered: list[PatientObservation],
+    previous_index: int,
+    *,
+    horizon: int,
+    baseline_mode: str,
+) -> float:
+    if baseline_mode == "past_window_mean":
+        start = max(0, previous_index - max(int(horizon), 1) + 1)
+        return _lagged_mh_burden(ordered, start, previous_index - start + 1)
+    return _burden(_select_short_horizon_mh(ordered[previous_index].symptoms.mh))
+
+
+def _lagged_direction_explicit_coupling_metrics(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
+    horizon: int = DEFAULT_COUPLING_HORIZON,
+    deadzone: float = DEFAULT_COUPLING_DEADZONE,
+    baseline_mode: str = "current",
+    mode: str = "combined",
+) -> tuple[float, float, float, float, int, int]:
+    transition_predictions: list[float] = []
+    signed_future_deltas: list[float] = []
+    direction_labels: list[float] = []
+    transition_count = 0
+    horizon = max(int(horizon), 0)
+    for trajectory in trajectories:
+        ordered = sorted(trajectory.observations, key=lambda observation: observation.time_index)
+        if len(ordered) < 2:
+            continue
+        for previous_index, (previous, target) in enumerate(zip(ordered, ordered[1:], strict=False)):
+            transition_count += 1
+            if _burden(previous.symptoms.gi) <= 1e-12:
+                continue
+            future_window = ordered[previous_index + 1 : previous_index + 1 + horizon]
+            if not future_window:
+                continue
+            future_burden = _lagged_mh_burden(ordered, previous_index + 1, horizon)
+            baseline_burden = _lagged_mh_baseline_burden(
+                ordered,
+                previous_index,
+                horizon=horizon,
+                baseline_mode=baseline_mode,
+            )
+            future_delta = future_burden - baseline_burden
+            if abs(future_delta) < deadzone:
+                continue
+
+            history = ordered[: previous_index + 1]
+            working_model = model
+            if adapt_patients and hasattr(model, "adapt_to_patient"):
+                cache_key = (trajectory.patient_id, previous_index + 1)
+                if adaptation_cache is not None and cache_key in adaptation_cache:
+                    working_model = adaptation_cache[cache_key]
+                else:
+                    working_model = model.adapt_to_patient(
+                        PatientTrajectory(patient_id=trajectory.patient_id, observations=history)
+                    )
+                    if adaptation_cache is not None:
+                        adaptation_cache[cache_key] = working_model
+
+            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            ablated_model = _explicit_coupling_ablated_model(working_model, direction="gi_to_mh", mode=mode)
+            if ablated_model is None:
+                continue
+            ablated_risk = _predict_transition_risk(ablated_model, previous, target, history)
+            target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+            predicted_short_horizon_mh = {
+                symptom: base_risk.mh.get(symptom, 0.0)
+                for symptom in target_short_horizon_mh
+            }
+            ablated_short_horizon_mh = {
+                symptom: ablated_risk.mh.get(symptom, 0.0)
+                for symptom in target_short_horizon_mh
+            }
+            predicted_base_burden = (
+                base_risk.mh_burden
+                if base_risk.mh_burden is not None
+                else _burden(predicted_short_horizon_mh)
+            )
+            predicted_ablated_burden = (
+                ablated_risk.mh_burden
+                if ablated_risk.mh_burden is not None
+                else _burden(ablated_short_horizon_mh)
+            )
+            transition_predictions.append(predicted_base_burden - predicted_ablated_burden)
+            signed_future_deltas.append(future_delta)
+            direction_labels.append(1.0 if future_delta > 0.0 else 0.0)
+
+    usable_count = len(transition_predictions)
+    if usable_count < 2:
+        return 0.0, 0.0, 0.5, 0.0, transition_count, usable_count
+    return (
+        _regression_slope(transition_predictions, signed_future_deltas),
+        _spearman(transition_predictions, signed_future_deltas),
+        _auc(transition_predictions, direction_labels),
+        _average_precision(transition_predictions, direction_labels),
+        transition_count,
+        usable_count,
+    )
+
+
 def evaluate_model(
     trajectories: list[PatientTrajectory],
     model,
     method_name: str = "proposed",
     *,
     adapt_patients: bool = False,
+    coupling_target_mode: str = "one_step_delta",
+    coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
+    coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
+    coupling_baseline_mode: str = "current",
 ) -> EvaluationSummary:
     adaptation_cache: dict[tuple[str, int], object] | None = {} if adapt_patients else None
     patient_scores = [
@@ -1424,6 +1570,38 @@ def evaluate_model(
         direction="mh_to_gi",
         mode="combined",
     )
+    lagged_direction_coupling_slope = 0.0
+    lagged_direction_coupling_spearman = 0.0
+    lagged_direction_coupling_auc = 0.5
+    lagged_direction_coupling_pr = 0.0
+    lagged_direction_coupling_transition_count = 0
+    lagged_direction_coupling_usable_transition_count = 0
+    coupling_slope = explicit_coupling_slope
+    coupling_spearman = explicit_coupling_spearman
+    coupling_transition_count = explicit_coupling_transition_count
+    coupling_usable_transition_count = explicit_coupling_usable_transition_count
+    if coupling_target_mode == "lagged_direction":
+        (
+            lagged_direction_coupling_slope,
+            lagged_direction_coupling_spearman,
+            lagged_direction_coupling_auc,
+            lagged_direction_coupling_pr,
+            lagged_direction_coupling_transition_count,
+            lagged_direction_coupling_usable_transition_count,
+        ) = _lagged_direction_explicit_coupling_metrics(
+            trajectories,
+            model,
+            adapt_patients=adapt_patients,
+            adaptation_cache=adaptation_cache,
+            horizon=coupling_horizon,
+            deadzone=coupling_deadzone,
+            baseline_mode=coupling_baseline_mode,
+            mode="combined",
+        )
+        coupling_slope = lagged_direction_coupling_slope
+        coupling_spearman = lagged_direction_coupling_spearman
+        coupling_transition_count = lagged_direction_coupling_transition_count
+        coupling_usable_transition_count = lagged_direction_coupling_usable_transition_count
     if not patient_scores:
         return EvaluationSummary(
             method=method_name,
@@ -1435,14 +1613,18 @@ def evaluate_model(
             mh_brier=0.0,
             gi_ece=0.0,
             mh_ece=0.0,
+            gi_burden_mae=0.0,
+            gi_burden_rmse=0.0,
+            gi_burden_delta_mae=0.0,
+            gi_burden_delta_rmse=0.0,
             mh_short_horizon_burden_mae=0.0,
             mh_short_horizon_burden_rmse=0.0,
             mh_short_horizon_delta_mae=0.0,
             mh_short_horizon_delta_rmse=0.0,
-            coupling_slope=explicit_coupling_slope,
-            coupling_spearman=explicit_coupling_spearman,
-            coupling_transition_count=explicit_coupling_transition_count,
-            coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+            coupling_slope=coupling_slope,
+            coupling_spearman=coupling_spearman,
+            coupling_transition_count=coupling_transition_count,
+            coupling_usable_transition_count=coupling_usable_transition_count,
             reverse_coupling_slope=reverse_explicit_coupling_slope,
             reverse_coupling_spearman=reverse_explicit_coupling_spearman,
             reverse_coupling_transition_count=reverse_explicit_coupling_transition_count,
@@ -1476,6 +1658,12 @@ def evaluate_model(
             reverse_cross_domain_dependence_spearman=reverse_cross_domain_spearman,
             reverse_cross_domain_dependence_transition_count=reverse_cross_domain_transition_count,
             reverse_cross_domain_dependence_usable_transition_count=reverse_cross_domain_usable_transition_count,
+            lagged_direction_coupling_slope=lagged_direction_coupling_slope,
+            lagged_direction_coupling_spearman=lagged_direction_coupling_spearman,
+            lagged_direction_coupling_auc=lagged_direction_coupling_auc,
+            lagged_direction_coupling_pr=lagged_direction_coupling_pr,
+            lagged_direction_coupling_transition_count=lagged_direction_coupling_transition_count,
+            lagged_direction_coupling_usable_transition_count=lagged_direction_coupling_usable_transition_count,
         )
 
     return EvaluationSummary(
@@ -1488,14 +1676,18 @@ def evaluate_model(
         mh_brier=sum(score["mh_brier"] for score in patient_scores) / len(patient_scores),
         gi_ece=sum(score["gi_ece"] for score in patient_scores) / len(patient_scores),
         mh_ece=sum(score["mh_ece"] for score in patient_scores) / len(patient_scores),
+        gi_burden_mae=sum(score["gi_burden_mae"] for score in patient_scores) / len(patient_scores),
+        gi_burden_rmse=sum(score["gi_burden_rmse"] for score in patient_scores) / len(patient_scores),
+        gi_burden_delta_mae=sum(score["gi_burden_delta_mae"] for score in patient_scores) / len(patient_scores),
+        gi_burden_delta_rmse=sum(score["gi_burden_delta_rmse"] for score in patient_scores) / len(patient_scores),
         mh_short_horizon_burden_mae=sum(score["mh_short_horizon_burden_mae"] for score in patient_scores) / len(patient_scores),
         mh_short_horizon_burden_rmse=sum(score["mh_short_horizon_burden_rmse"] for score in patient_scores) / len(patient_scores),
         mh_short_horizon_delta_mae=sum(score["mh_short_horizon_delta_mae"] for score in patient_scores) / len(patient_scores),
         mh_short_horizon_delta_rmse=sum(score["mh_short_horizon_delta_rmse"] for score in patient_scores) / len(patient_scores),
-        coupling_slope=explicit_coupling_slope,
-        coupling_spearman=explicit_coupling_spearman,
-        coupling_transition_count=explicit_coupling_transition_count,
-        coupling_usable_transition_count=explicit_coupling_usable_transition_count,
+        coupling_slope=coupling_slope,
+        coupling_spearman=coupling_spearman,
+        coupling_transition_count=coupling_transition_count,
+        coupling_usable_transition_count=coupling_usable_transition_count,
         reverse_coupling_slope=reverse_explicit_coupling_slope,
         reverse_coupling_spearman=reverse_explicit_coupling_spearman,
         reverse_coupling_transition_count=reverse_explicit_coupling_transition_count,
@@ -1529,6 +1721,12 @@ def evaluate_model(
         reverse_cross_domain_dependence_spearman=reverse_cross_domain_spearman,
         reverse_cross_domain_dependence_transition_count=reverse_cross_domain_transition_count,
         reverse_cross_domain_dependence_usable_transition_count=reverse_cross_domain_usable_transition_count,
+        lagged_direction_coupling_slope=lagged_direction_coupling_slope,
+        lagged_direction_coupling_spearman=lagged_direction_coupling_spearman,
+        lagged_direction_coupling_auc=lagged_direction_coupling_auc,
+        lagged_direction_coupling_pr=lagged_direction_coupling_pr,
+        lagged_direction_coupling_transition_count=lagged_direction_coupling_transition_count,
+        lagged_direction_coupling_usable_transition_count=lagged_direction_coupling_usable_transition_count,
     )
 
 
@@ -1621,9 +1819,22 @@ def compare_models(
     models: dict[str, object],
     *,
     adapt_patients: bool = True,
+    coupling_target_mode: str = "one_step_delta",
+    coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
+    coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
+    coupling_baseline_mode: str = "current",
 ) -> dict[str, EvaluationSummary]:
     return {
-        name: evaluate_model(trajectories, model, method_name=name, adapt_patients=adapt_patients)
+        name: evaluate_model(
+            trajectories,
+            model,
+            method_name=name,
+            adapt_patients=adapt_patients,
+            coupling_target_mode=coupling_target_mode,
+            coupling_horizon=coupling_horizon,
+            coupling_deadzone=coupling_deadzone,
+            coupling_baseline_mode=coupling_baseline_mode,
+        )
         for name, model in models.items()
     }
 

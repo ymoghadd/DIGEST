@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DATA_DIR="${ROOT_DATA_DIR:-/home/ubuntu/data}"
+ROOT_DATA_DIR="${ROOT_DATA_DIR:-$HOME/data}"
+AI4FOODDB_ROOT="${AI4FOODDB_ROOT:-$ROOT_DATA_DIR/ai4fooddb}"
+FOODNEXTDB_ROOT="${FOODNEXTDB_ROOT:-$ROOT_DATA_DIR/foodnextdb/FoodNExtDB}"
+FOODB_ROOT="${FOODB_ROOT:-$ROOT_DATA_DIR/foodb_2020_04_07_json}"
+FOODATLAS_ROOT="${FOODATLAS_ROOT:-$ROOT_DATA_DIR/foodatlas}"
 PRETRAIN_OUTPUT_DIR="${PRETRAIN_OUTPUT_DIR:-$ROOT_DATA_DIR/gbdt_ai4fooddb_temporal/full_analysis_coupling_v2}"
 FLAREDOWN_OUTPUT_DIR="${FLAREDOWN_OUTPUT_DIR:-$ROOT_DATA_DIR/flaredown/finetuned_from_ai4fooddb_coupling_v2_multi_seed}"
 IBS_OUTPUT_DIR="${IBS_OUTPUT_DIR:-$ROOT_DATA_DIR/IBS_multi_omics}"
@@ -36,6 +40,10 @@ if [[ "$RUN_PRETRAIN" == "1" ]]; then
     --output-dir "$PRETRAIN_OUTPUT_DIR" \
     --ai4fooddb-only \
     --temporal-ai4fooddb \
+    --ai4fooddb-root "$AI4FOODDB_ROOT" \
+    --foodnextdb-root "$FOODNEXTDB_ROOT" \
+    --foodb-root "$FOODB_ROOT" \
+    --foodatlas-root "$FOODATLAS_ROOT" \
     --epochs "$PRETRAIN_EPOCHS"
 else
   echo "[1/5] Skipping pretraining and reusing $PRETRAIN_MODEL_PATH"
