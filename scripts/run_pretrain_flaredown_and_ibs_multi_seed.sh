@@ -12,6 +12,7 @@ COUPLING_HORIZON="${COUPLING_HORIZON:-2}"
 COUPLING_DEADZONE="${COUPLING_DEADZONE:-0.05}"
 COUPLING_DIR_SCALE="${COUPLING_DIR_SCALE:-8.0}"
 COUPLING_AUX_REG_WEIGHT="${COUPLING_AUX_REG_WEIGHT:-0.0}"
+ADAPTIVE_COUPLING_LOSS_WEIGHT="${ADAPTIVE_COUPLING_LOSS_WEIGHT:-0.01}"
 COUPLING_BASELINE_MODE="${COUPLING_BASELINE_MODE:-current}"
 COUPLING_VARIANTS="${COUPLING_VARIANTS:-both,gi_to_mh,mh_to_gi,none}"
 
@@ -259,6 +260,7 @@ if run_step 2; then
         --coupling-deadzone "$COUPLING_DEADZONE"
         --coupling-dir-scale "$COUPLING_DIR_SCALE"
         --coupling-aux-reg-weight "$COUPLING_AUX_REG_WEIGHT"
+      --adaptive-coupling-loss-weight "$ADAPTIVE_COUPLING_LOSS_WEIGHT"
         --coupling-baseline-mode "$COUPLING_BASELINE_MODE"
         --cross-domain-direction "$variant"
       )
@@ -274,8 +276,13 @@ if run_step 2; then
       if [[ "$SELECT_BEST_BY_COUPLING" != "1" ]]; then
         flaredown_cmd+=(--no-select-best-by-coupling)
       fi
-      if [[ "$ADAPT_PATIENTS" != "1" ]]; then
-        flaredown_cmd+=(--no-adapt-patients)
+      if [[ "$variant" == "none" ]]; then
+        flaredown_cmd+=(--coupling off)
+      else
+        flaredown_cmd+=(--coupling on)
+      fi
+      if [[ "$ADAPT_PATIENTS" == "1" ]]; then
+        flaredown_cmd+=(--adapt-patients)
       fi
       if [[ "$USE_LLM_REPORT" == "1" ]]; then
         flaredown_cmd+=(--use-llm)
@@ -313,8 +320,8 @@ if run_step 3; then
       python -m gbdt.transfer_eval compare-flaredown-suite
       --suite-dir "$variant_flaredown_dir"
     )
-    if [[ "$FLAREDOWN_COMPARE_ADAPT_PATIENTS" != "1" || "$ADAPT_PATIENTS" != "1" ]]; then
-      flaredown_compare_cmd+=(--no-adapt-patients)
+    if [[ "$FLAREDOWN_COMPARE_ADAPT_PATIENTS" == "1" && "$ADAPT_PATIENTS" == "1" ]]; then
+      flaredown_compare_cmd+=(--adapt-patients)
     fi
     "${flaredown_compare_cmd[@]}"
     tick_tqdm
@@ -370,11 +377,17 @@ for variant in "${coupling_variant_array[@]}"; do
         --coupling-deadzone "$COUPLING_DEADZONE"
         --coupling-dir-scale "$COUPLING_DIR_SCALE"
         --coupling-aux-reg-weight "$COUPLING_AUX_REG_WEIGHT"
+      --adaptive-coupling-loss-weight "$ADAPTIVE_COUPLING_LOSS_WEIGHT"
         --coupling-baseline-mode "$COUPLING_BASELINE_MODE"
         --cross-domain-direction "$variant"
       )
-      if [[ "$ADAPT_PATIENTS" != "1" ]]; then
-        ibs_transfer_cmd+=(--no-adapt-patients)
+      if [[ "$variant" == "none" ]]; then
+        ibs_transfer_cmd+=(--coupling off)
+      else
+        ibs_transfer_cmd+=(--coupling on)
+      fi
+      if [[ "$ADAPT_PATIENTS" == "1" ]]; then
+        ibs_transfer_cmd+=(--adapt-patients)
       fi
       if [[ "$DISABLE_COHORT_OFFSETS" == "1" ]]; then
         ibs_transfer_cmd+=(--disable-cohort-offsets)
@@ -411,8 +424,8 @@ for variant in "${coupling_variant_array[@]}"; do
         --ibs-root "$IBS_ROOT"
         --output "$compare_path"
       )
-      if [[ "$ADAPT_PATIENTS" != "1" ]]; then
-        ibs_compare_cmd+=(--no-adapt-patients)
+      if [[ "$ADAPT_PATIENTS" == "1" ]]; then
+        ibs_compare_cmd+=(--adapt-patients)
       fi
       "${ibs_compare_cmd[@]}"
     else

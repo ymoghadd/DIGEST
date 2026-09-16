@@ -7,15 +7,15 @@ compound families, gut-brain pathways, and joint GI / mental health symptom risk
 This implementation now includes:
 
 - explicit domain objects for foods, symptoms, context, and patient histories
-- dataset-backed loaders for FoodAtlas, FooDB, NHANES, and AI4FoodDB using the local data roots, including a temporal AI4FoodDB path with FoodNExtDB meal labels
+- dataset-backed loaders for FoodAtlas, FooDB, NHANES, AI4FoodDB, IBS multi-omics, and Flaredown using the local data roots, including a temporal AI4FoodDB path with FoodNExtDB meal labels
 - a mechanistic knowledge graph abstraction with family and pathway priors
-- a joint symptom risk model with GI/MH coupling, regularized population training, and per-patient adaptation
+- a joint symptom risk model with signed GI/MH coupling, latent patient-state history features, distributed lag exposure features, regularized population training, and per-patient deviation heads
 - a recommendation engine with counterfactual family attribution and online risk memory
 - substitution suggestions and LLM prompt payload generation for recommendation delivery
 - causal-analysis helpers for explicit intervention estimates and Rosenbaum-style sensitivity analysis
 - a stronger evaluation module with held-out metrics, bootstrap confidence intervals, Wilcoxon-style paired tests, and ablation helpers
 - lightweight proposal-aligned baseline proxies for comparison studies
-- a proposal-aligned dataset catalog centered on FoodAtlas, FooDB, UK Biobank, NHANES, and AI4FoodDB
+- a proposal-aligned dataset catalog centered on FoodAtlas, FooDB, UK Biobank, NHANES, AI4FoodDB, IBS multi-omics, and Flaredown
 
 It still does not implement:
 
@@ -23,14 +23,15 @@ It still does not implement:
 - randomized or truly interventional validation, which is not possible from this repository alone
 - a production LLM client or external serving integration
 - full literature-faithful reproductions of every named external competitor architecture
+- a deep recurrent network or fully Bayesian hierarchical model
 - microbiome, bile acid, or food-image infrastructure, which are intentionally framed as future work
 
 ## Layout
 
 - `src/gbdt/schemas.py`: core domain data structures
-- `src/gbdt/data_sources.py`: dataset catalog, staging, and local FoodAtlas/FooDB/NHANES loaders
+- `src/gbdt/data_sources.py`: dataset catalog, staging, and local FoodAtlas/FooDB/NHANES/AI4FoodDB/IBS/Flaredown loaders
 - `src/gbdt/knowledge_graph.py`: food to family to pathway aggregation and mechanistic priors
-- `src/gbdt/model.py`: joint GI/MH risk model with counterfactual family ablations and adaptation
+- `src/gbdt/model.py`: joint GI/MH temporal risk model with latent state features, distributed lags, patient deviations, counterfactual family ablations, and adaptation
 - `src/gbdt/causal.py`: intervention wrappers and sensitivity analysis helpers
 - `src/gbdt/baselines.py`: proposal-aligned baseline model proxies
 - `src/gbdt/recommender.py`: recommendation ranking, memory, and explanation layer
@@ -232,10 +233,273 @@ The preferred dataset role assignment in this repository is now:
 2. fine-tune on Flaredown to learn observed trigger -> GI / MH dynamics
 3. evaluate externally on IBS multi-omics as a proxy-task transfer check, not a substitute for observed-label validation
 
-The default structural model configuration is pathway-only with the temporal
-proxy disabled. Compound and family layers remain available for ablations, but
-the main model now treats the knowledge graph as a fixed feature extractor
-instead of stacking compounds, families, and pathways into the same logits.
+The default structural model activates compound, compound-family, and pathway
+features together, with the temporal proxy disabled. On Flaredown, direct
+compound features include normalized sparse `trigger_*` food indicators, while
+family and pathway features provide progressively aggregated representations.
+Use `--disable-compound-features` or `--disable-family-features` for explicit
+representation ablations. The current
+default predictive core is a population temporal logistic model: global
+pathway and history effects are shared across patients, deterministic latent
+patient-state summaries are computed from each patient's recent symptom history,
+distributed lag features summarize recent family/pathway exposures over 1, 2, 7,
+and 14 day windows. Gaussian-partial-pooled patient intercepts are opt-in and
+cold-start evaluation is the default.
+
+Cross-domain coupling is off by default. Directions are available only after
+`--coupling on`. For the strict workflow, discover direction on residuals first
+and pass an accepted coefficient through `--fixed-coupling-coefficient`; that
+coefficient is imposed during training and is not updated by predictive loss.
+
+Coupling itself is off by default. Use the explicit knob:
+
+```bash
+# Population baseline
+python -m gbdt.analysis ... --coupling off
+
+# Fixed GI-to-MH coupling after discovery and repeated-split acceptance
+python -m gbdt.analysis ... --coupling on --cross-domain-direction gi_to_mh \
+  --fixed-coupling-coefficient 0.12
+```
+
+Every summary records train/validation/test `residual_coupling_diagnostic`
+results. This estimates within-patient residual-on-residual slopes after the
+coupling-free temporal model. `coupling_prediction_contribution` compares the
+fitted model with the same frozen parameters ablated. The repeated patient-split
+gate is `scripts/evaluate_coupling_acceptance.py`.
+
+### Population and patient model mathematics
+
+The default model is a strict population logistic head:
+
+\[
+\operatorname{logit}\hat p_{iq,t+1}
+=
+\underbrace{b_q+\theta_q^\top x_{it}}_{\text{population model}}
+.
+\]
+
+Cohort offsets and hierarchical patient effects are opt-in. With patient
+effects enabled:
+
+\[
+\operatorname{logit}\hat p_{iq,t+1}=b_q+\theta_q^\top x_{it}+a_{i,q},
+\qquad a_{i,q}\sim\mathcal N(0,\tau_q^2).
+\]
+
+The feature vector \(x_{it}\) may contain compound and family exposures,
+pathway activations, same-domain recurrence, history summaries, distributed
+family/pathway lags over 1, 2, 7, and 14 days, direct and mediated cross-domain
+states, and decision-time context.
+
+For GI symptom \(j\):
+
+\[
+\begin{aligned}
+\eta^{GI}_{ij,t+1}
+=\;&b^{GI}_j
++{\alpha^{GI}_j}^{\top}C_t
++{\beta^{GI}_j}^{\top}G_t
++{\gamma_j}^{\top}R^{GI}_{it}
++{\psi_j}^{\top}Z^{MH\rightarrow GI}_{it}\\
+&+{\omega^{GI}_j}^{\top}M^{MH\rightarrow GI}_{it}
++{\delta^{GI}_j}^{\top}X^{GI}_{it}
++{\xi^{GI}_j}^{\top}P_t
++u^{GI}_{c(i),j}
++a^{GI}_{i,j},\\
+\hat p^{GI}_{ij,t+1}
+=\;&\sigma(\eta^{GI}_{ij,t+1}).
+\end{aligned}
+\]
+
+For MH symptom \(k\):
+
+\[
+\begin{aligned}
+\eta^{MH}_{ik,t+1}
+=\;&b^{MH}_k
++{\alpha^{MH}_k}^{\top}C_t
++{\beta^{MH}_k}^{\top}G_t
++{\lambda_k}^{\top}R^{MH}_{it}
++{\rho_k}^{\top}Z^{GI\rightarrow MH}_{it}\\
+&+{\omega^{MH}_k}^{\top}M^{GI\rightarrow MH}_{it}
++{\delta^{MH}_k}^{\top}X^{MH}_{it}
++{\xi^{MH}_k}^{\top}P_t
++u^{MH}_{c(i),k}
++a^{MH}_{i,k},\\
+\hat p^{MH}_{ik,t+1}
+=\;&\sigma(\eta^{MH}_{ik,t+1}).
+\end{aligned}
+\]
+
+Separate GI and MH burden heads use the same structure with soft targets in
+\([0,1]\). GI burden is the mean available GI symptom burden. MH burden uses
+`sleep_disturbance`, `fatigue`, `appetite_change`, and
+`concentration_difficulty` when available, otherwise all available MH items.
+
+The so-called latent patient state is deterministic feature engineering, not a
+learned hidden state. From recent burdens \(g_{i\tau}\) and \(m_{i\tau}\), it
+computes smoothed levels, absolute-change volatility, recent flare load, and a
+seven-observation GI/MH correlation. For example:
+
+\[
+h^{GI\text{-level}}_{it}
+=\tfrac12g_{it}+\tfrac12\operatorname{mean}(g_{i,t-2:t}),
+\]
+
+\[
+h^{GI\text{-vol}}_{it}
+=\operatorname{mean}_{\tau=t-6}^{t-1}
+\left|g_{i,\tau+1}-g_{i,\tau}\right|.
+\]
+
+These features receive population coefficients shared across patients; they do
+not create a learned patient embedding.
+
+The optional patient term \(a_{i,q}\) is a Gaussian-partial-pooled intercept:
+
+\[
+a_{i,q}\leftarrow a_{i,q}
+-\eta\left[
+w_{iqt}(\hat p_{iqt}-y_{iqt})
++\lambda_{\text{prior}}\tau_a^{-2}a_{i,q}
+\right].
+\]
+
+`patient_effect_prior_scale` initializes each \(\tau_q\). After every epoch,
+the implementation updates each symptom- and burden-specific variance using
+the Laplace/empirical-Bayes step
+
+\[
+\tau_q^2\leftarrow\frac{1}{N_q}\sum_i(\hat a_{iq}^2+V_{iq}),
+\qquad
+V_{iq}\approx(\tau_q^{-2}+0.25n_{iq})^{-1}.
+\]
+
+Thus \(\tau_q\) is learned rather than remaining a fixed lookup penalty.
+An unseen patient contributes \(a_{i,q}=0\) unless explicit online adaptation is
+requested. Known-patient fit and cold-start generalization remain distinct.
+
+Cohort offsets are off by default. Enable them only for a declared calibration
+analysis with `--use-cohort-offsets`.
+
+### Strict no-leakage experiment protocol
+
+The analysis CLI now defaults to label-blind patient assignment and selection
+mode. Selection mode trains on the training patients, selects checkpoints and
+coupling using validation patients, and does not compute test metrics,
+diagnostics, recommendation outcomes, or plots. Outcome-aware stratification is
+available only through the explicit `--outcome-stratification` opt-in.
+
+After all model and coupling decisions are frozen, add `--final-test` exactly
+once to compute held-out test results. The summary records this policy under
+`methodology.leakage_policy`.
+
+Shared parameters use prior-centered updates:
+
+\[
+\theta_q\leftarrow\theta_q
+-\eta\left[
+w_{iqt}(\hat p_{iqt}-y_{iqt})x_{it}
++\lambda_{\text{prior}}(\theta_q-\theta_q^{(0)})
+\right].
+\]
+
+Cross-domain blocks also receive epoch-level soft thresholding:
+
+\[
+\theta_{\text{cross}}\leftarrow
+\operatorname{sign}(\theta_{\text{cross}})
+\max\left(|\theta_{\text{cross}}|-\eta\lambda_1,0\right).
+\]
+
+### Adaptive coupling mathematics
+
+`cross_domain_direction=adaptive` learns two transition-specific gates:
+
+\[
+r^{GI\rightarrow MH}_{it}
+=\sigma\left({v^{GI\rightarrow MH}}^\top s_{it}\right),
+\qquad
+r^{MH\rightarrow GI}_{it}
+=\sigma\left({v^{MH\rightarrow GI}}^\top s_{it}\right).
+\]
+
+The gate features contain current and three-observation mean GI/MH burdens,
+burden changes, joint burden, burden difference, elapsed time, compound count,
+and compound mass. Gates multiply both direct and mediated coupling features:
+
+\[
+\widetilde Z^{GI\rightarrow MH}_{it}
+=r^{GI\rightarrow MH}_{it}Z^{GI\rightarrow MH}_{it},
+\qquad
+\widetilde M^{GI\rightarrow MH}_{it}
+=r^{GI\rightarrow MH}_{it}M^{GI\rightarrow MH}_{it}.
+\]
+
+For horizon \(H\), labels are constructed from future mean burden:
+
+\[
+\Delta^{MH}_{it,H}
+=\operatorname{mean}(m_{i,t+1:t+H})-m^{base}_{it},
+\]
+
+\[
+z^{GI\rightarrow MH}_{it}
+=\mathbf{1}\!\left[\Delta^{MH}_{it,H}>d\right],
+\qquad
+z^{MH\rightarrow GI}_{it}
+=\mathbf{1}\!\left[\Delta^{GI}_{it,H}>d\right],
+\]
+
+where \(d\) is `coupling_deadzone`. The gate update is:
+
+\[
+v^d\leftarrow v^d
+-\eta\lambda_{\text{adaptive}}
+\left[
+w_{it}(r^d_{it}-z^d_{it})s_{it}
++\lambda_{\text{prior}}(v^d-v^{d,(0)})
+\right].
+\]
+
+`adaptive_coupling_loss_weight` is a gate learning-rate multiplier, not a
+direct mixture weight in the prediction. It can move gate parameters while
+leaving GI/MH predictions unchanged when cross-domain terms are small,
+redundant, regularized away, or dominated by history and recurrence.
+
+### Current Flaredown diagnostic finding
+
+The horizon-2 experiments show that a GI→MH coupled-versus-ablated contrast can
+predict a future-burden direction target, but not material incremental symptom
+prediction. Across adaptive weights 0.01–0.10, test GI AUC stays near 0.633 and
+test MH AUC near 0.374–0.375 while gate norms change substantially. See
+[`ADAPTIVE_COUPLING_SWEEP_ANALYSIS.md`](ADAPTIVE_COUPLING_SWEEP_ANALYSIS.md).
+
+A coupling diagnostic above chance does not establish causal direction or
+incremental predictive value over recurrence, history, pathway, and patient
+terms. Adaptive gating should remain an ablation until matched repeated
+patient-split tests improve held-out predictive loss.
+
+The MH result is the larger failure: representative validation MH AUC is about
+0.87 while test MH AUC is about 0.37. This indicates severe split instability,
+label/ranking mismatch, or effects that do not transfer to held-out patients.
+Absolute Brier must be compared with a constant-prevalence Brier baseline;
+imbalance can yield a small Brier score even when ranking is poor. MH ECE near
+0.16 still indicates substantial calibration error.
+
+Before adding coupling capacity:
+
+1. evaluate a strict population-only model with patient effects and coupling
+   disabled;
+2. report prevalence, constant-prevalence Brier, patient-bootstrap intervals,
+   and patient-level metric distributions;
+3. verify MH label and prediction orientation;
+4. repeat patient splits, not only model seeds;
+5. compare full representation, pathway-only, history-only, and patient-effect-only
+   ablations;
+6. estimate coupling on residualized outcomes and add it to prediction only if
+   it improves matched held-out predictive loss.
 
 Pretrain on temporal AI4FoodDB:
 
@@ -379,7 +643,18 @@ Each study script below performs a patient-level train/validation/test workflow.
 Training writes epoch loss logs and checkpoints, validation selects the best
 checkpoint, and test metrics are written from that selected checkpoint. The
 default split is 0.7 / 0.2 / 0.1 for `gbdt.analysis` runs and 0.7 / 0.15 /
-0.15 for IBS transfer runs.
+0.15 for IBS transfer runs. For a single-dataset `gbdt.analysis` run, use
+`--dataset` to choose exactly one cohort:
+
+```bash
+python -m gbdt.analysis --dataset flaredown --flaredown-root $HOME/data/FlareDown.csv --output-dir $HOME/data/flaredown/single_run
+python -m gbdt.analysis --dataset ai4fooddb_temporal --output-dir $HOME/data/gbdt_ai4fooddb_temporal/single_run
+python -m gbdt.analysis --dataset ibs_multi_omics --ibs-root $HOME/data/IBS_multi_omics --output-dir $HOME/data/ibs_multi_omics/single_run
+```
+
+A single `--cross-domain-direction` value trains one model. To run `both`,
+`gi_to_mh`, `mh_to_gi`, and `none` across horizons, use the coupling study
+scripts below.
 
 AI4FoodDB proxy-label study:
 
@@ -460,15 +735,18 @@ Flaredown a noisier fit for the proxy-label coupling study than AI4FoodDB and
 IBS.
 
 In this repository, coupling means a learned cross-domain dependence between GI
-and mental-health symptom processes. `gi_to_mh` lets previous GI state and
-GI-derived history features influence MH risk; `mh_to_gi` lets previous MH state
+and mental-health symptom processes. `gi_to_mh` lets previous GI burden,
+GI-derived history state, and mediated GI pathway-support terms influence MH
+risk; `mh_to_gi` lets previous MH burden and mediated MH pathway-support terms
 influence GI risk; `both` enables both directions; `none` disables explicit
-cross-domain terms. Coupling is currently used as model features plus auxiliary
-training losses that compare predictions with and without the cross-domain
-history signal. The dynamic setting uses `COUPLING_TARGET_MODE=lagged_direction`,
-which learns whether the cross-domain signal predicts future symptom-burden
-direction over `COUPLING_HORIZON` timestamps, and then uses that learned signal
-inside the GI / MH risk predictions.
+cross-domain terms. Coupling is used as model features plus auxiliary training
+losses that compare predictions with and without the cross-domain history
+signal. The dynamic setting uses `COUPLING_TARGET_MODE=lagged_direction`, which
+learns whether the cross-domain signal predicts future symptom-burden direction
+over `COUPLING_HORIZON` timestamps, and then uses that learned signal inside the
+GI / MH risk predictions. Coupling coefficients are signed by default, so a
+direction can learn protective or inverse associations as well as risk-increasing
+associations.
 
 The optional meta-coupling policy is enabled with
 `--use-meta-coupling-policy` or `USE_META_COUPLING_POLICY=1` in the scripts.
@@ -482,7 +760,9 @@ sets.
 
 The model now has symmetric burden heads for GI and MH. Reports include GI
 burden MAE/RMSE and GI burden-delta MAE/RMSE alongside the existing MH
-short-horizon burden and delta errors.
+short-horizon burden and delta errors. Predictions also include deterministic
+latent patient-state features from recent history and patient-specific deviation
+heads when the patient id is present in training, evaluation, or adaptation.
 
 Train and evaluate on Flaredown only from scratch if you want a non-transfer
 baseline with the same observed-label cohort:

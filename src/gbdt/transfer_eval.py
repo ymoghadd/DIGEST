@@ -264,7 +264,7 @@ def compare_transfer_models(
     scratch_model_path: str | Path | None = None,
     include_ablations: bool = True,
     include_baselines: bool = True,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> Path:
     train, validation, test, manifest, _trajectories = load_ibs_transfer_split(split_manifest_path, ibs_root=ibs_root)
     proposed_model = JointSymptomRiskModel.load(model_path)
@@ -377,7 +377,7 @@ def compare_flaredown_model(
     flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
     split_manifest_path: str | Path | None = None,
     summary_path: str | Path | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> Path:
     summary_payload: dict[str, object] = {}
     if split_manifest_path is not None:
@@ -589,7 +589,7 @@ def compare_flaredown_suite(
     suite_dir: str | Path,
     flaredown_root: str | Path = DEFAULT_FLAREDOWN_ROOT,
     force: bool = False,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> Path:
     suite_path = Path(suite_dir)
     suite_summary = json.loads((suite_path / "multi_seed_summary.json").read_text(encoding="utf-8"))
@@ -696,7 +696,7 @@ def compare_transfer_suite(
     suite_dir: str | Path,
     ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
     force: bool = False,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> Path:
     suite_path = Path(suite_dir)
     suite_summary = json.loads((suite_path / "suite_summary.json").read_text(encoding="utf-8"))
@@ -1157,8 +1157,9 @@ def main(argv: list[str] | None = None) -> int:
     compare_parser.add_argument(
         "--no-adapt-patients",
         action="store_true",
-        help="Skip per-patient test-time adaptation during IBS evaluation.",
+        help="Deprecated alias that keeps cold-start evaluation.",
     )
+    compare_parser.add_argument("--adapt-patients", action="store_true", help="Opt into sequential online personalization.")
 
     compare_flaredown_parser = subparsers.add_parser(
         "compare-flaredown",
@@ -1172,8 +1173,9 @@ def main(argv: list[str] | None = None) -> int:
     compare_flaredown_parser.add_argument(
         "--no-adapt-patients",
         action="store_true",
-        help="Skip per-patient test-time adaptation during FlareDown evaluation.",
+        help="Deprecated alias that keeps cold-start evaluation.",
     )
+    compare_flaredown_parser.add_argument("--adapt-patients", action="store_true", help="Opt into sequential online personalization.")
 
     compare_flaredown_trained_parser = subparsers.add_parser(
         "compare-flaredown-trained",
@@ -1196,8 +1198,9 @@ def main(argv: list[str] | None = None) -> int:
     compare_flaredown_suite_parser.add_argument(
         "--no-adapt-patients",
         action="store_true",
-        help="Skip per-patient test-time adaptation during FlareDown suite evaluation.",
+        help="Deprecated alias that keeps cold-start evaluation.",
     )
+    compare_flaredown_suite_parser.add_argument("--adapt-patients", action="store_true", help="Opt into sequential online personalization.")
 
     compare_suite_parser = subparsers.add_parser(
         "compare-suite",
@@ -1209,8 +1212,9 @@ def main(argv: list[str] | None = None) -> int:
     compare_suite_parser.add_argument(
         "--no-adapt-patients",
         action="store_true",
-        help="Skip per-patient test-time adaptation during IBS suite evaluation.",
+        help="Deprecated alias that keeps cold-start evaluation.",
     )
+    compare_suite_parser.add_argument("--adapt-patients", action="store_true", help="Opt into sequential online personalization.")
 
     aggregate_parser = subparsers.add_parser(
         "aggregate-compare",
@@ -1299,7 +1303,7 @@ def main(argv: list[str] | None = None) -> int:
             scratch_model_path=args.scratch_model,
             include_ablations=not args.skip_ablations,
             include_baselines=not args.skip_baselines,
-            adapt_patients=not args.no_adapt_patients,
+            adapt_patients=args.adapt_patients and not args.no_adapt_patients,
         )
     elif args.command == "compare-flaredown":
         path = compare_flaredown_model(
@@ -1308,7 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
             flaredown_root=args.flaredown_root,
             split_manifest_path=args.split_manifest,
             summary_path=args.summary,
-            adapt_patients=not args.no_adapt_patients,
+            adapt_patients=args.adapt_patients and not args.no_adapt_patients,
         )
     elif args.command == "compare-flaredown-trained":
         path = compare_flaredown_trained_models(
@@ -1324,14 +1328,14 @@ def main(argv: list[str] | None = None) -> int:
             suite_dir=args.suite_dir,
             flaredown_root=args.flaredown_root,
             force=args.force,
-            adapt_patients=not args.no_adapt_patients,
+            adapt_patients=args.adapt_patients and not args.no_adapt_patients,
         )
     elif args.command == "compare-suite":
         path = compare_transfer_suite(
             suite_dir=args.suite_dir,
             ibs_root=args.ibs_root,
             force=args.force,
-            adapt_patients=not args.no_adapt_patients,
+            adapt_patients=args.adapt_patients and not args.no_adapt_patients,
         )
     elif args.command == "aggregate-compare":
         path = aggregate_compare_runs(

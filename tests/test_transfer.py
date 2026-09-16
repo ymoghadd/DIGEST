@@ -356,7 +356,9 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(suite.call_args.kwargs["llm_client"], "stub-llm")
             self.assertEqual(suite.call_args.kwargs["coupling_weight_scale"], 2.0)
             self.assertEqual(suite.call_args.kwargs["coupling_warmup_epochs"], 8)
-            self.assertTrue(suite.call_args.kwargs["select_best_by_coupling"])
+            self.assertFalse(suite.call_args.kwargs["select_best_by_coupling"])
+            self.assertFalse(suite.call_args.kwargs["adapt_patients"])
+            self.assertFalse(suite.call_args.kwargs["component_config"].use_cross_domain_coupling)
 
     def test_main_accepts_scratch_init_for_flaredown_suite(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

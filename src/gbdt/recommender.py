@@ -26,9 +26,11 @@ class GBDTRecommender:
     likely_safe_foods: set[str] = field(default_factory=set)
     preferred_safe_foods: set[str] = field(default_factory=set)
     rollout_horizon: int = 1
+    llm_top_k: int = 5
     temporal_proxy_min_range: float = 0.03
     temporal_proxy_max_weight: float = 0.35
     anchor_family_retention_weight: float = 0.2
+    use_anchor_delta_objective: bool = True
 
     @staticmethod
     def _clip01(value: float) -> float:
@@ -176,7 +178,7 @@ class GBDTRecommender:
         context: ContextFeatures | None,
         history: list[PatientObservation] | None = None,
     ) -> list[CandidateFoodScore]:
-        if not ranked_all or not history:
+        if not self.use_anchor_delta_objective or not ranked_all or not history:
             return ranked_all
         anchor_food = history[-1].food
         anchor_score = self.score_candidate(
@@ -286,9 +288,9 @@ class GBDTRecommender:
         context: ContextFeatures | None,
         substitutions: list[FoodSubstitution],
         history: list[PatientObservation] | None = None,
-        top_k: int = 5,
+        top_k: int | None = None,
     ) -> dict[str, object]:
-        candidates = ranked_candidates[:max(top_k, 1)]
+        candidates = ranked_candidates[:max(self.llm_top_k if top_k is None else top_k, 1)]
         candidate_payload = []
         for rank, score in enumerate(candidates, start=1):
             gi_risk, mh_risk = score.risk.aggregate()
@@ -384,7 +386,7 @@ class GBDTRecommender:
         )
         chosen_food_id, rationale = llm_client.choose_food(
             prompt,
-            [score.food.food_id for score in ranked_candidates[:5]],
+            [score.food.food_id for score in ranked_candidates[:max(self.llm_top_k, 1)]],
         )
         if chosen_food_id is None:
             return None, rationale or None

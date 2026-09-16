@@ -81,6 +81,7 @@ def train_test_split_by_patient(
     validation_ratio: float = 0.1,
     *,
     seed: int | None = None,
+    stratify_outcomes: bool = False,
 ) -> tuple[list[PatientTrajectory], list[PatientTrajectory], list[PatientTrajectory]]:
     rng = Random(seed)
     train: list[PatientTrajectory] = []
@@ -90,7 +91,7 @@ def train_test_split_by_patient(
     grouped: dict[str, dict[tuple[object, ...], list[PatientTrajectory]]] = {}
     for trajectory in trajectories:
         grouped.setdefault(_split_cohort_key(trajectory), {}).setdefault(
-            _trajectory_stratification_key(trajectory),
+            _trajectory_stratification_key(trajectory) if stratify_outcomes else ("label_blind",),
             [],
         ).append(trajectory)
 
@@ -306,6 +307,11 @@ def _rmse(predictions: list[float], labels: list[float]) -> float:
     mse = sum((pred - label) ** 2 for pred, label in zip(predictions, labels, strict=False)) / len(predictions)
     return sqrt(mse)
 
+
+def _mae(predictions: list[float], labels: list[float]) -> float:
+    if not predictions:
+        return 0.0
+    return sum(abs(pred - label) for pred, label in zip(predictions, labels, strict=False)) / len(predictions)
 
 def _regression_slope(predictions: list[float], labels: list[float]) -> float:
     if len(predictions) != len(labels) or len(predictions) < 2:
@@ -529,8 +535,11 @@ def _iter_evaluation_transitions(
             yield trajectory, previous, target, ordered[:index], working_model
 
 
-def _predict_transition_risk(model, previous, target, history):
-    transition_context = ContextFeatures(values=_transition_context(previous, target))
+def _predict_transition_risk(model, previous, target, history, patient_id: str | None = None):
+    context_values = _transition_context(previous, target)
+    if patient_id is not None:
+        context_values[f"patient_id::{patient_id}"] = 1.0
+    transition_context = ContextFeatures(values=context_values)
     try:
         return model.predict_next_risk(
             target.food,
@@ -795,7 +804,7 @@ def evaluate_recommendation_policy_offline(
     candidate_limit: int = 12,
     behavior_smoothing: float = 0.5,
     target_temperature: float = 0.1,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> OffPolicyEvaluationSummary:
     knowledge_graph = model.knowledge_graph
     temporal_action_space = _uses_temporal_action_space(behavior_trajectories)
@@ -896,7 +905,7 @@ def evaluate_recommendation_outcomes(
     food_library: list[FoodItem],
     candidate_limit: int = 12,
     follow_similarity_threshold: float = 0.95,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> tuple[RecommendationOutcomeSummary, list[SensitivityResult]]:
     records: list[RecommendationOutcomeRecord] = []
     propensity_rows: list[tuple[dict[str, float], float]] = []
@@ -1050,13 +1059,13 @@ def _patient_level_scores(
     adaptation_cache: dict[tuple[str, int], object] | None = None,
 ) -> dict[str, float] | None:
     transition_scores: list[dict[str, float]] = []
-    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+    for trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
         [trajectory],
         model,
         adapt_patients=adapt_patients,
         adaptation_cache=adaptation_cache,
     ):
-        risk = _predict_transition_risk(working_model, previous, target, history)
+        risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
         gi_predictions = [risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi]
         gi_labels = list(target.symptoms.gi.values())
         mh_predictions = [risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh]
@@ -1135,13 +1144,13 @@ def _population_level_predictions(
         "predicted_mh_delta": [],
         "observed_mh_delta": [],
     }
-    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+    for trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
         trajectories,
         model,
         adapt_patients=adapt_patients,
         adaptation_cache=adaptation_cache,
     ):
-        risk = _predict_transition_risk(working_model, previous, target, history)
+        risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
         pooled["gi_predictions"].extend(risk.gi.get(symptom, 0.0) for symptom in target.symptoms.gi)
         pooled["gi_labels"].extend(target.symptoms.gi.values())
         pooled["mh_predictions"].extend(risk.mh.get(symptom, 0.0) for symptom in target.symptoms.mh)
@@ -1169,13 +1178,13 @@ def _macro_domain_predictions(
 ) -> dict[str, dict[str, tuple[list[float], list[float]]]]:
     gi_by_symptom: dict[str, tuple[list[float], list[float]]] = {}
     mh_by_symptom: dict[str, tuple[list[float], list[float]]] = {}
-    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+    for trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
         trajectories,
         model,
         adapt_patients=adapt_patients,
         adaptation_cache=adaptation_cache,
     ):
-        risk = _predict_transition_risk(working_model, previous, target, history)
+        risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
         for symptom, label in target.symptoms.gi.items():
             predictions, labels = gi_by_symptom.setdefault(symptom, ([], []))
             predictions.append(risk.gi.get(symptom, 0.0))
@@ -1198,7 +1207,7 @@ def _coupling_pair_metrics(
     transition_predictions: list[float] = []
     transition_observations: list[float] = []
     transition_count = 0
-    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+    for trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
         trajectories,
         model,
         adapt_patients=adapt_patients,
@@ -1209,7 +1218,7 @@ def _coupling_pair_metrics(
         if direction == "mh_to_gi":
             if _burden(previous.symptoms.mh) <= 1e-12:
                 continue
-            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            base_risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
             predicted_base_burden = _burden(base_risk.gi)
             observed_target_burden = _burden(target.symptoms.gi)
             observed_previous_burden = _burden(previous.symptoms.gi)
@@ -1221,7 +1230,7 @@ def _coupling_pair_metrics(
         else:
             if _burden(previous.symptoms.gi) <= 1e-12:
                 continue
-            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            base_risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
             target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
             previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
             predicted_short_horizon_mh = {
@@ -1311,7 +1320,7 @@ def _explicit_coupling_pair_metrics(
     transition_predictions: list[float] = []
     transition_observations: list[float] = []
     transition_count = 0
-    for _trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+    for trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
         trajectories,
         model,
         adapt_patients=adapt_patients,
@@ -1321,14 +1330,14 @@ def _explicit_coupling_pair_metrics(
         if direction == "mh_to_gi":
             if _burden(previous.symptoms.mh) <= 1e-12:
                 continue
-            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            base_risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
             predicted_base_burden = _burden(base_risk.gi)
             observed_target_burden = _burden(target.symptoms.gi)
             observed_previous_burden = _burden(previous.symptoms.gi)
         else:
             if _burden(previous.symptoms.gi) <= 1e-12:
                 continue
-            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            base_risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
             target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
             previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
             predicted_short_horizon_mh = {
@@ -1352,7 +1361,7 @@ def _explicit_coupling_pair_metrics(
                 adaptation_cache=adaptation_cache,
                 direction=direction,
             )
-        ablated_risk = _predict_transition_risk(ablated_model, previous, target, history)
+        ablated_risk = _predict_transition_risk(ablated_model, previous, target, history, patient_id=trajectory.patient_id)
         if direction == "mh_to_gi":
             predicted_ablated_burden = _burden(ablated_risk.gi)
         else:
@@ -1452,11 +1461,11 @@ def _lagged_direction_explicit_coupling_metrics(
                     if adaptation_cache is not None:
                         adaptation_cache[cache_key] = working_model
 
-            base_risk = _predict_transition_risk(working_model, previous, target, history)
+            base_risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
             ablated_model = _explicit_coupling_ablated_model(working_model, direction="gi_to_mh", mode=mode)
             if ablated_model is None:
                 continue
-            ablated_risk = _predict_transition_risk(ablated_model, previous, target, history)
+            ablated_risk = _predict_transition_risk(ablated_model, previous, target, history, patient_id=trajectory.patient_id)
             target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
             predicted_short_horizon_mh = {
                 symptom: base_risk.mh.get(symptom, 0.0)
@@ -1602,6 +1611,12 @@ def evaluate_model(
         coupling_spearman = lagged_direction_coupling_spearman
         coupling_transition_count = lagged_direction_coupling_transition_count
         coupling_usable_transition_count = lagged_direction_coupling_usable_transition_count
+    burden_errors = _population_level_burden_errors(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
+    )
     if not patient_scores:
         return EvaluationSummary(
             method=method_name,
@@ -1613,14 +1628,14 @@ def evaluate_model(
             mh_brier=0.0,
             gi_ece=0.0,
             mh_ece=0.0,
-            gi_burden_mae=0.0,
-            gi_burden_rmse=0.0,
-            gi_burden_delta_mae=0.0,
-            gi_burden_delta_rmse=0.0,
-            mh_short_horizon_burden_mae=0.0,
-            mh_short_horizon_burden_rmse=0.0,
-            mh_short_horizon_delta_mae=0.0,
-            mh_short_horizon_delta_rmse=0.0,
+            gi_burden_mae=burden_errors["gi_burden_mae"],
+            gi_burden_rmse=burden_errors["gi_burden_rmse"],
+            gi_burden_delta_mae=burden_errors["gi_burden_delta_mae"],
+            gi_burden_delta_rmse=burden_errors["gi_burden_delta_rmse"],
+            mh_short_horizon_burden_mae=burden_errors["mh_short_horizon_burden_mae"],
+            mh_short_horizon_burden_rmse=burden_errors["mh_short_horizon_burden_rmse"],
+            mh_short_horizon_delta_mae=burden_errors["mh_short_horizon_delta_mae"],
+            mh_short_horizon_delta_rmse=burden_errors["mh_short_horizon_delta_rmse"],
             coupling_slope=coupling_slope,
             coupling_spearman=coupling_spearman,
             coupling_transition_count=coupling_transition_count,
@@ -1676,14 +1691,14 @@ def evaluate_model(
         mh_brier=sum(score["mh_brier"] for score in patient_scores) / len(patient_scores),
         gi_ece=sum(score["gi_ece"] for score in patient_scores) / len(patient_scores),
         mh_ece=sum(score["mh_ece"] for score in patient_scores) / len(patient_scores),
-        gi_burden_mae=sum(score["gi_burden_mae"] for score in patient_scores) / len(patient_scores),
-        gi_burden_rmse=sum(score["gi_burden_rmse"] for score in patient_scores) / len(patient_scores),
-        gi_burden_delta_mae=sum(score["gi_burden_delta_mae"] for score in patient_scores) / len(patient_scores),
-        gi_burden_delta_rmse=sum(score["gi_burden_delta_rmse"] for score in patient_scores) / len(patient_scores),
-        mh_short_horizon_burden_mae=sum(score["mh_short_horizon_burden_mae"] for score in patient_scores) / len(patient_scores),
-        mh_short_horizon_burden_rmse=sum(score["mh_short_horizon_burden_rmse"] for score in patient_scores) / len(patient_scores),
-        mh_short_horizon_delta_mae=sum(score["mh_short_horizon_delta_mae"] for score in patient_scores) / len(patient_scores),
-        mh_short_horizon_delta_rmse=sum(score["mh_short_horizon_delta_rmse"] for score in patient_scores) / len(patient_scores),
+        gi_burden_mae=burden_errors["gi_burden_mae"],
+        gi_burden_rmse=burden_errors["gi_burden_rmse"],
+        gi_burden_delta_mae=burden_errors["gi_burden_delta_mae"],
+        gi_burden_delta_rmse=burden_errors["gi_burden_delta_rmse"],
+        mh_short_horizon_burden_mae=burden_errors["mh_short_horizon_burden_mae"],
+        mh_short_horizon_burden_rmse=burden_errors["mh_short_horizon_burden_rmse"],
+        mh_short_horizon_delta_mae=burden_errors["mh_short_horizon_delta_mae"],
+        mh_short_horizon_delta_rmse=burden_errors["mh_short_horizon_delta_rmse"],
         coupling_slope=coupling_slope,
         coupling_spearman=coupling_spearman,
         coupling_transition_count=coupling_transition_count,
@@ -1728,6 +1743,129 @@ def evaluate_model(
         lagged_direction_coupling_transition_count=lagged_direction_coupling_transition_count,
         lagged_direction_coupling_usable_transition_count=lagged_direction_coupling_usable_transition_count,
     )
+
+
+def coupling_prediction_contribution(
+    trajectories: list[PatientTrajectory],
+    model: JointSymptomRiskModel,
+    *,
+    adapt_patients: bool = False,
+) -> dict[str, object]:
+    """Compare a fitted model with the same frozen parameters and coupling removed."""
+    coupled = evaluate_model(
+        trajectories,
+        model,
+        method_name="coupling_on",
+        adapt_patients=adapt_patients,
+    )
+    ablated_model = ablate_joint_model(model, no_gba_coupling=True)
+    uncoupled = evaluate_model(
+        trajectories,
+        ablated_model,
+        method_name="coupling_off_frozen_ablation",
+        adapt_patients=adapt_patients,
+    )
+    higher_is_better = ("gi_auc", "mh_auc", "gi_pr", "mh_pr")
+    lower_is_better = (
+        "gi_brier",
+        "mh_brier",
+        "gi_ece",
+        "mh_ece",
+        "gi_burden_mae",
+        "gi_burden_rmse",
+        "mh_short_horizon_burden_mae",
+        "mh_short_horizon_burden_rmse",
+    )
+    deltas: dict[str, float] = {}
+    for metric in higher_is_better:
+        deltas[metric] = float(getattr(coupled, metric) - getattr(uncoupled, metric))
+    for metric in lower_is_better:
+        deltas[metric] = float(getattr(uncoupled, metric) - getattr(coupled, metric))
+    return {
+        "enabled": model.component_config.use_cross_domain_coupling,
+        "direction": model.component_config.cross_domain_direction,
+        "comparison": "same fitted parameters; positive delta means coupling improves the metric",
+        "coupling_on": {metric: float(getattr(coupled, metric)) for metric in higher_is_better + lower_is_better},
+        "coupling_off_frozen_ablation": {
+            metric: float(getattr(uncoupled, metric)) for metric in higher_is_better + lower_is_better
+        },
+        "signed_improvement": deltas,
+    }
+
+
+def residual_coupling_diagnostic(
+    trajectories: list[PatientTrajectory],
+    model: JointSymptomRiskModel,
+) -> dict[str, object]:
+    """Estimate directional association on residuals from a coupling-free frozen model."""
+    baseline = ablate_joint_model(model, no_gba_coupling=True)
+    by_patient: dict[str, list[tuple[float, float, float, float]]] = {}
+    for trajectory in trajectories:
+        ordered = sorted(trajectory.observations, key=lambda item: item.time_index)
+        rows: list[tuple[float, float, float, float]] = []
+        for index in range(2, len(ordered)):
+            prior = ordered[index - 2]
+            previous = ordered[index - 1]
+            target = ordered[index]
+            previous_risk = _predict_transition_risk(
+                baseline, prior, previous, ordered[: index - 1], patient_id=trajectory.patient_id
+            )
+            target_risk = _predict_transition_risk(
+                baseline, previous, target, ordered[:index], patient_id=trajectory.patient_id
+            )
+            previous_gi_residual = _burden(previous.symptoms.gi) - (
+                previous_risk.gi_burden if previous_risk.gi_burden is not None else _burden(previous_risk.gi)
+            )
+            previous_mh_residual = _burden(_select_short_horizon_mh(previous.symptoms.mh)) - (
+                previous_risk.mh_burden if previous_risk.mh_burden is not None else _burden(previous_risk.mh)
+            )
+            target_gi_residual = _burden(target.symptoms.gi) - (
+                target_risk.gi_burden if target_risk.gi_burden is not None else _burden(target_risk.gi)
+            )
+            target_mh_residual = _burden(_select_short_horizon_mh(target.symptoms.mh)) - (
+                target_risk.mh_burden if target_risk.mh_burden is not None else _burden(target_risk.mh)
+            )
+            rows.append((
+                previous_gi_residual,
+                target_mh_residual,
+                previous_mh_residual,
+                target_gi_residual,
+            ))
+        if rows:
+            by_patient[trajectory.patient_id] = rows
+
+    gi_predictors: list[float] = []
+    mh_residuals: list[float] = []
+    mh_predictors: list[float] = []
+    gi_residuals: list[float] = []
+    for rows in by_patient.values():
+        means = [sum(row[column] for row in rows) / len(rows) for column in range(4)]
+        for row in rows:
+            gi_predictors.append(row[0] - means[0])
+            mh_residuals.append(row[1] - means[1])
+            mh_predictors.append(row[2] - means[2])
+            gi_residuals.append(row[3] - means[3])
+    return {
+        "definition": (
+            "within-patient residual-on-residual association after coupling-free "
+            "population, temporal, pathway, and optional hierarchical patient controls"
+        ),
+        "equations": {
+            "gi_to_mh": "r_mh[i,t+1] = rho_gi_to_mh * r_gi[i,t] + patient_intercept[i] + error[i,t]",
+            "mh_to_gi": "r_gi[i,t+1] = rho_mh_to_gi * r_mh[i,t] + patient_intercept[i] + error[i,t]",
+        },
+        "patient_effects_in_baseline": baseline.component_config.use_patient_effects,
+        "gi_to_mh": {
+            "slope": _regression_slope(gi_predictors, mh_residuals),
+            "spearman": _spearman(gi_predictors, mh_residuals),
+            "transition_count": len(gi_predictors),
+        },
+        "mh_to_gi": {
+            "slope": _regression_slope(mh_predictors, gi_residuals),
+            "spearman": _spearman(mh_predictors, gi_residuals),
+            "transition_count": len(mh_predictors),
+        },
+    }
 
 
 def bootstrap_evaluate_model(
@@ -1818,7 +1956,7 @@ def compare_models(
     trajectories: list[PatientTrajectory],
     models: dict[str, object],
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
     coupling_target_mode: str = "one_step_delta",
     coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
     coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
@@ -1843,7 +1981,7 @@ def _benchmark_metric_vectors(
     trajectories: list[PatientTrajectory],
     model,
     *,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
     score_cache: dict[tuple[int, bool], dict[str, list[float]]] | None = None,
 ) -> dict[str, list[float]]:
     cache_key = (id(model), adapt_patients)
@@ -1875,7 +2013,7 @@ def benchmark_significance(
     right_model,
     *,
     metric: str = "gi_auc",
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
     score_cache: dict[tuple[int, bool], dict[str, list[float]]] | None = None,
 ) -> PairedTestResult:
     left_scores = _benchmark_metric_vectors(
@@ -2206,3 +2344,64 @@ def build_population_model(
         trajectories,
         candidate_foods=food_library,
     )
+def _population_level_burden_errors(
+    trajectories: list[PatientTrajectory],
+    model,
+    *,
+    adapt_patients: bool = False,
+    adaptation_cache: dict[tuple[str, int], object] | None = None,
+) -> dict[str, float]:
+    pooled = {
+        "gi_burden_predictions": [],
+        "gi_burden_labels": [],
+        "gi_burden_delta_predictions": [],
+        "gi_burden_delta_labels": [],
+        "mh_burden_predictions": [],
+        "mh_burden_labels": [],
+        "mh_burden_delta_predictions": [],
+        "mh_burden_delta_labels": [],
+    }
+    for trajectory, previous, target, history, working_model in _iter_evaluation_transitions(
+        trajectories,
+        model,
+        adapt_patients=adapt_patients,
+        adaptation_cache=adaptation_cache,
+    ):
+        risk = _predict_transition_risk(working_model, previous, target, history, patient_id=trajectory.patient_id)
+        predicted_gi_burden = risk.gi_burden if risk.gi_burden is not None else _burden(risk.gi)
+        observed_gi_burden = _burden(target.symptoms.gi)
+        previous_gi_burden = _burden(previous.symptoms.gi)
+        predicted_gi_delta = predicted_gi_burden - previous_gi_burden
+        observed_gi_delta = observed_gi_burden - previous_gi_burden
+
+        target_short_horizon_mh = _select_short_horizon_mh(target.symptoms.mh)
+        previous_short_horizon_mh = _select_short_horizon_mh(previous.symptoms.mh)
+        predicted_short_horizon_mh = {
+            symptom: risk.mh.get(symptom, 0.0)
+            for symptom in target_short_horizon_mh
+        }
+        predicted_mh_burden = risk.mh_burden if risk.mh_burden is not None else _burden(predicted_short_horizon_mh)
+        observed_mh_burden = _burden(target_short_horizon_mh)
+        previous_mh_burden = _burden(previous_short_horizon_mh)
+        predicted_mh_delta = predicted_mh_burden - previous_mh_burden
+        observed_mh_delta = observed_mh_burden - previous_mh_burden
+
+        pooled["gi_burden_predictions"].append(predicted_gi_burden)
+        pooled["gi_burden_labels"].append(observed_gi_burden)
+        pooled["gi_burden_delta_predictions"].append(predicted_gi_delta)
+        pooled["gi_burden_delta_labels"].append(observed_gi_delta)
+        pooled["mh_burden_predictions"].append(predicted_mh_burden)
+        pooled["mh_burden_labels"].append(observed_mh_burden)
+        pooled["mh_burden_delta_predictions"].append(predicted_mh_delta)
+        pooled["mh_burden_delta_labels"].append(observed_mh_delta)
+
+    return {
+        "gi_burden_mae": _mae(pooled["gi_burden_predictions"], pooled["gi_burden_labels"]),
+        "gi_burden_rmse": _rmse(pooled["gi_burden_predictions"], pooled["gi_burden_labels"]),
+        "gi_burden_delta_mae": _mae(pooled["gi_burden_delta_predictions"], pooled["gi_burden_delta_labels"]),
+        "gi_burden_delta_rmse": _rmse(pooled["gi_burden_delta_predictions"], pooled["gi_burden_delta_labels"]),
+        "mh_short_horizon_burden_mae": _mae(pooled["mh_burden_predictions"], pooled["mh_burden_labels"]),
+        "mh_short_horizon_burden_rmse": _rmse(pooled["mh_burden_predictions"], pooled["mh_burden_labels"]),
+        "mh_short_horizon_delta_mae": _mae(pooled["mh_burden_delta_predictions"], pooled["mh_burden_delta_labels"]),
+        "mh_short_horizon_delta_rmse": _rmse(pooled["mh_burden_delta_predictions"], pooled["mh_burden_delta_labels"]),
+    }

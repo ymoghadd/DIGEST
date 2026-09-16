@@ -19,6 +19,7 @@ COUPLING_HORIZONS="${COUPLING_HORIZONS:-${COUPLING_HORIZON:-0,2,4,8}}"
 COUPLING_DEADZONE="${COUPLING_DEADZONE:-0.05}"
 COUPLING_DIR_SCALE="${COUPLING_DIR_SCALE:-8.0}"
 COUPLING_AUX_REG_WEIGHT="${COUPLING_AUX_REG_WEIGHT:-0.0}"
+ADAPTIVE_COUPLING_LOSS_WEIGHT="${ADAPTIVE_COUPLING_LOSS_WEIGHT:-0.01}"
 COUPLING_BASELINE_MODE="${COUPLING_BASELINE_MODE:-current}"
 USE_META_COUPLING_POLICY="${USE_META_COUPLING_POLICY:-0}"
 
@@ -77,13 +78,16 @@ for horizon in "${coupling_horizon_array[@]}"; do
       --coupling-deadzone "$COUPLING_DEADZONE"
       --coupling-dir-scale "$COUPLING_DIR_SCALE"
       --coupling-aux-reg-weight "$COUPLING_AUX_REG_WEIGHT"
+      --adaptive-coupling-loss-weight "$ADAPTIVE_COUPLING_LOSS_WEIGHT"
       --coupling-baseline-mode "$COUPLING_BASELINE_MODE"
     )
     if [[ -n "$MAX_AI4FOODDB_PATIENTS" ]]; then
       cmd+=(--max-ai4fooddb-patients "$MAX_AI4FOODDB_PATIENTS")
     fi
     if [[ "$training_variant" == "none" ]]; then
-      cmd+=(--disable-cross-domain-coupling)
+      cmd+=(--coupling off)
+    else
+      cmd+=(--coupling on)
     fi
     if [[ "$SKIP_OFF_POLICY" == "1" ]]; then
       cmd+=(--skip-off-policy)

@@ -18,25 +18,30 @@ from .data_sources import (
     DEFAULT_FOODB_ROOT,
     DEFAULT_FOODATLAS_ROOT,
     DEFAULT_FOODNEXTDB_ROOT,
+    DEFAULT_IBS_MULTI_OMICS_ROOT,
     DEFAULT_NHANES_ROOT,
     load_ai4fooddb_population_dataset,
     load_ai4fooddb_temporal_population_dataset,
     load_augmented_population_dataset,
     load_flaredown_population_dataset,
     load_foodb_food_items,
+    load_ibs_multi_omics_population_dataset,
     load_nhanes_population_dataset,
 )
 from .evaluation import (
     OffPolicyEvaluationSummary,
     RecommendationOutcomeSummary,
+    coupling_prediction_contribution,
     evaluate_model,
     evaluate_recommendation_outcomes,
     evaluate_recommendation_policy_offline,
+    residual_coupling_diagnostic,
     train_test_split_by_patient,
 )
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import (
+    DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT,
     DEFAULT_COUPLING_DEADZONE,
     DEFAULT_COUPLING_DIRECTION_SCALE,
     DEFAULT_COUPLING_HORIZON,
@@ -134,12 +139,15 @@ def split_by_patient(
     train_ratio: float = 0.7,
     validation_ratio: float = 0.2,
     seed: int = 0,
+    *,
+    stratify_outcomes: bool = False,
 ) -> DatasetSplit:
     train, validation, test = train_test_split_by_patient(
         trajectories,
         train_ratio=train_ratio,
         validation_ratio=validation_ratio,
         seed=seed,
+        stratify_outcomes=stratify_outcomes,
     )
     return DatasetSplit(
         train=train,
@@ -216,6 +224,7 @@ def train_with_curves(
     coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
     coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
     coupling_aux_reg_weight: float = 0.0,
+    adaptive_coupling_loss_weight: float = DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT,
     coupling_baseline_mode: str = "current",
     use_meta_coupling_policy: bool = False,
 ) -> tuple[JointSymptomRiskModel, TrainingCurve]:
@@ -275,6 +284,11 @@ def train_with_curves(
                 coupling_direction_scale=coupling_direction_scale,
                 coupling_aux_reg_weight=coupling_aux_reg_weight,
             )
+            if config.use_patient_effects:
+                model.parameters.update_hierarchical_patient_scales(
+                    train_transitions,
+                    initial_scale=config.patient_effect_prior_scale,
+                )
             current_train_loss = model.training_loss(train)
             current_validation_loss = model.training_loss(validation) if validation else current_train_loss
 
@@ -636,12 +650,12 @@ def _build_test_recommendation_report(
     llm_client: FrozenHuggingFaceRecommendationClient | None = None,
     judge_client: FrozenHuggingFaceRecommendationClient | None = None,
     max_patients: int = 50,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> Path:
     report: list[dict[str, object]] = []
     limited_test = test[:max_patients]
     candidate_library = food_library or []
-    if limited_test and all(
+    if not candidate_library and limited_test and all(
         trajectory.patient_id.startswith("ai4fooddb-temporal::") or trajectory.patient_id.startswith("flaredown::")
         for trajectory in limited_test
     ):
@@ -747,13 +761,17 @@ def run_full_analysis(
     foodnextdb_root: str | Path = DEFAULT_FOODNEXTDB_ROOT,
     foodb_root: str | Path = DEFAULT_FOODB_ROOT,
     foodatlas_root: str | Path = DEFAULT_FOODATLAS_ROOT,
+    ibs_root: str | Path = DEFAULT_IBS_MULTI_OMICS_ROOT,
     max_patients: int | None = None,
     max_ai4fooddb_patients: int | None = None,
     max_flaredown_patients: int | None = None,
+    max_ibs_patients: int | None = None,
+    split_seed: int = 0,
     include_ai4fooddb: bool = False,
     temporal_ai4fooddb: bool = False,
     ai4fooddb_only: bool = False,
     flaredown_only: bool = False,
+    dataset: str | None = None,
     epochs: int = 40,
     foodb_compound_limit: int = 5000,
     candidate_food_limit: int = 3000,
@@ -762,31 +780,50 @@ def run_full_analysis(
     skip_off_policy: bool = False,
     skip_report: bool = False,
     skip_plots: bool = False,
+    use_cohort_offsets: bool = False,
+    use_compound_features: bool = True,
+    use_family_features: bool = True,
     disable_cohort_offsets: bool = False,
-    cross_domain_direction: str = "both",
+    coupling: str = "off",
+    cross_domain_direction: str = "gi_to_mh",
     disable_cross_domain_coupling: bool = False,
+    use_patient_effects: bool = False,
+    patient_effect_prior_scale: float = 0.5,
+    fixed_coupling_coefficient: float | None = None,
     coupling_target_mode: str = "one_step_delta",
     coupling_horizon: int = DEFAULT_COUPLING_HORIZON,
     coupling_deadzone: float = DEFAULT_COUPLING_DEADZONE,
     coupling_direction_scale: float = DEFAULT_COUPLING_DIRECTION_SCALE,
     coupling_aux_reg_weight: float = 0.0,
+    adaptive_coupling_loss_weight: float = DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT,
     coupling_baseline_mode: str = "current",
     use_meta_coupling_policy: bool = False,
+    final_test: bool = False,
+    outcome_stratification: bool = False,
 ) -> AnalysisArtifacts:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
 
+    flag_count = sum(bool(value) for value in (ai4fooddb_only, flaredown_only, include_ai4fooddb))
+    if dataset is not None and flag_count:
+        raise ValueError("Use either --dataset or the legacy dataset flags, not both.")
     if ai4fooddb_only and flaredown_only:
         raise ValueError("Choose either AI4FoodDB-only or Flaredown-only analysis, not both.")
 
-    if flaredown_only:
+    if dataset == "flaredown" or flaredown_only:
         print("loading Flaredown longitudinal trajectories with observed GI/MH labels...")
         trajectories = load_flaredown_population_dataset(
             flaredown_root,
             max_patients=max_flaredown_patients,
         )
-    elif ai4fooddb_only:
-        if temporal_ai4fooddb:
+    elif dataset == "ibs_multi_omics":
+        print("loading IBS multi-omics trajectories with proxy labels...")
+        trajectories = load_ibs_multi_omics_population_dataset(ibs_root)
+        if max_ibs_patients is not None:
+            trajectories = trajectories[:max_ibs_patients]
+    elif dataset in {"ai4fooddb", "ai4fooddb_temporal"} or ai4fooddb_only:
+        use_temporal = temporal_ai4fooddb or dataset == "ai4fooddb_temporal"
+        if use_temporal:
             print("loading AI4FoodDB temporal trajectories with FoodNExtDB meal labels...")
             trajectories = load_ai4fooddb_temporal_population_dataset(
                 ai4fooddb_root,
@@ -813,7 +850,13 @@ def run_full_analysis(
     else:
         print("loading NHANES trajectories...")
         trajectories = load_nhanes_population_dataset(nhanes_root, max_patients=max_patients, foodb_root=foodb_root)
-    split = split_by_patient(trajectories, train_ratio=0.7, validation_ratio=0.2)
+    split = split_by_patient(
+        trajectories,
+        train_ratio=0.7,
+        validation_ratio=0.2,
+        seed=split_seed,
+        stratify_outcomes=outcome_stratification,
+    )
     print("building knowledge graph...")
     knowledge_graph = MechanisticKnowledgeGraph.from_foodb_compounds(
         foodb_root,
@@ -824,15 +867,22 @@ def run_full_analysis(
     food_library = load_foodb_food_items(foodb_root, limit_foods=candidate_food_limit)
 
     print("training model...")
+    coupling_enabled = coupling == "on" and not disable_cross_domain_coupling and cross_domain_direction != "none"
     component_config = ModelComponentConfig(
-        use_cohort_offsets=not disable_cohort_offsets,
-        use_cross_domain_coupling=not disable_cross_domain_coupling and cross_domain_direction != "none",
-        cross_domain_direction="none" if disable_cross_domain_coupling else cross_domain_direction,
+        use_compound_features=use_compound_features,
+        use_family_features=use_family_features,
+        use_cohort_offsets=use_cohort_offsets and not disable_cohort_offsets,
+        use_cross_domain_coupling=coupling_enabled,
+        cross_domain_direction=cross_domain_direction if coupling_enabled else "none",
+        use_patient_effects=use_patient_effects,
+        patient_effect_prior_scale=patient_effect_prior_scale,
+        fixed_coupling_coefficient=fixed_coupling_coefficient if coupling_enabled else None,
+        adaptive_coupling_loss_weight=adaptive_coupling_loss_weight,
     )
     model, curve = train_with_curves(
         split.train,
         split.validation,
-        split.test,
+        split.test if final_test else [],
         knowledge_graph,
         food_library=food_library,
         epochs=epochs,
@@ -846,26 +896,36 @@ def run_full_analysis(
         use_meta_coupling_policy=use_meta_coupling_policy,
     )
 
-    print("evaluating train/validation/test splits...")
+    print("evaluating train/validation splits..." if not final_test else "evaluating train/validation/test splits...")
     evaluation_kwargs = {
         "coupling_target_mode": coupling_target_mode,
         "coupling_horizon": coupling_horizon,
         "coupling_deadzone": coupling_deadzone,
         "coupling_baseline_mode": coupling_baseline_mode,
     }
-    evaluation = {
-        "train": evaluate_model(split.train, model, method_name="train", **evaluation_kwargs),
-        "validation": evaluate_model(split.validation, model, method_name="validation", **evaluation_kwargs),
-        "test": evaluate_model(split.test, model, method_name="test", **evaluation_kwargs),
-    }
-    cohort_evaluation: dict[str, dict[str, EvaluationSummary]] = {}
-    for split_name, trajectories_for_split in {
+    evaluation_splits = {
         "train": split.train,
         "validation": split.validation,
-        "test": split.test,
-    }.items():
+    }
+    if final_test:
+        evaluation_splits["test"] = split.test
+    evaluation = {
+        name: evaluate_model(items, model, method_name=name, **evaluation_kwargs)
+        for name, items in evaluation_splits.items()
+    }
+    coupling_contribution = {
+        split_name: coupling_prediction_contribution(trajectories_for_split, model)
+        for split_name, trajectories_for_split in evaluation_splits.items()
+        if split_name != "train"
+    }
+    residual_direction = {
+        split_name: residual_coupling_diagnostic(trajectories_for_split, model)
+        for split_name, trajectories_for_split in evaluation_splits.items()
+    }
+    cohort_evaluation: dict[str, dict[str, EvaluationSummary]] = {}
+    for split_name, trajectories_for_split in evaluation_splits.items():
         cohort_evaluation[split_name] = {}
-        for cohort in ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "flaredown"):
+        for cohort in ("nhanes", "ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics", "flaredown"):
             subset = _cohort_subset(trajectories_for_split, cohort)
             if subset:
                 cohort_evaluation[split_name][cohort] = evaluate_model(
@@ -875,11 +935,10 @@ def run_full_analysis(
                     **evaluation_kwargs,
                 )
     prediction_diagnostics = {
-        "train": _prediction_diagnostics(split.train, model),
-        "validation": _prediction_diagnostics(split.validation, model),
-        "test": _prediction_diagnostics(split.test, model),
+        name: _prediction_diagnostics(items, model)
+        for name, items in evaluation_splits.items()
     }
-    if skip_off_policy:
+    if skip_off_policy or not final_test:
         print("skipping offline policy evaluation")
         off_policy_evaluation = OffPolicyEvaluationSummary(
             direct_method_cost=0.0,
@@ -897,28 +956,48 @@ def run_full_analysis(
             behavior_trajectories=split.train,
             food_library=food_library,
         )
-    print("evaluating followed-vs-ignored recommendation outcomes...")
-    recommendation_outcome_evaluation, sensitivity_analysis = evaluate_recommendation_outcomes(
-        split.test,
-        model,
-        food_library=food_library,
-    )
+    if final_test:
+        print("evaluating followed-vs-ignored recommendation outcomes...")
+        recommendation_outcome_evaluation, sensitivity_analysis = evaluate_recommendation_outcomes(
+            split.test,
+            model,
+            food_library=food_library,
+        )
+    else:
+        recommendation_outcome_evaluation = RecommendationOutcomeSummary(
+            joint_symptom_reduction_rate=0.0,
+            gi_symptom_reduction_rate=0.0,
+            mh_symptom_reduction_rate=0.0,
+            followed_mean_joint_burden=0.0,
+            ignored_mean_joint_burden=0.0,
+            followed_mean_gi_burden=0.0,
+            ignored_mean_gi_burden=0.0,
+            followed_mean_mh_burden=0.0,
+            ignored_mean_mh_burden=0.0,
+            ipw_joint_symptom_reduction_rate=0.0,
+            ipw_gi_symptom_reduction_rate=0.0,
+            ipw_mh_symptom_reduction_rate=0.0,
+            mean_follow_propensity=0.0,
+            followed_count=0,
+            ignored_count=0,
+        )
+        sensitivity_analysis = []
 
     if skip_plots:
         print("skipping plot generation")
         plot_paths = []
     else:
         print("generating plots...")
-        plot_paths = [
-            _plot_losses(curve, output),
-            _plot_split_summary(evaluation, output),
-            _plot_test_prediction_distributions(model, split.test, output),
-            _plot_test_burden_scatter(model, split.test, output),
-            _plot_test_ground_truth_prevalence(split.test, output),
-        ]
+        plot_paths = [_plot_losses(curve, output), _plot_split_summary(evaluation, output)]
+        if final_test:
+            plot_paths.extend([
+                _plot_test_prediction_distributions(model, split.test, output),
+                _plot_test_burden_scatter(model, split.test, output),
+                _plot_test_ground_truth_prevalence(split.test, output),
+            ])
     epoch_loss_log = _write_epoch_loss_log(curve, output)
     lr_attempt_log = _write_lr_attempt_log(curve, output)
-    if skip_report:
+    if skip_report or not final_test:
         print("skipping recommendation report")
         recommendation_report = output / "test_recommendations.skipped.json"
         recommendation_report.write_text("[]\n", encoding="utf-8")
@@ -951,6 +1030,28 @@ def run_full_analysis(
         "stop_reason": curve.stop_reason,
         "methodology": {
             "component_config": model.component_config.to_dict(),
+            "leakage_policy": {
+                "label_blind_patient_split": not outcome_stratification,
+                "final_test_evaluated": final_test,
+                "selection_mode": not final_test,
+                "test_labels_used_after_assignment": final_test,
+                "test_patient_count_disclosed": len(split.test),
+            },
+            "coupling_knob": {
+                "value": "on" if model.component_config.use_cross_domain_coupling else "off",
+                "direction": model.component_config.cross_domain_direction,
+            },
+            "population_patient_policy": {
+                "patient_effects_enabled": model.component_config.use_patient_effects,
+                "patient_effect_prior_scale": model.component_config.patient_effect_prior_scale,
+                "learned_patient_scales": {
+                    "gi": model.parameters.patient_scale_gi,
+                    "mh": model.parameters.patient_scale_mh,
+                    "gi_burden": model.parameters.patient_scale_gi_burden,
+                    "mh_burden": model.parameters.patient_scale_mh_burden,
+                },
+                "evaluation_mode": "cold_start_population",
+            },
             "coupling_definition": (
                 "Coupling is the learned cross-domain effect of prior GI burden on future MH risk "
                 "and/or prior MH burden on future GI risk, implemented through explicit lagged "
@@ -974,6 +1075,8 @@ def run_full_analysis(
         "epoch_loss_log": str(epoch_loss_log),
         "lr_attempt_log": str(lr_attempt_log),
         "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
+        "coupling_prediction_contribution": coupling_contribution,
+        "residual_coupling_diagnostic": residual_direction,
         "cohort_evaluation": {
             split_name: {cohort: asdict(summary) for cohort, summary in summaries.items()}
             for split_name, summaries in cohort_evaluation.items()
@@ -1028,14 +1131,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--temporal-ai4fooddb", action="store_true", help="Use day-level AI4FoodDB trajectories with FoodNExtDB meal labels, inferred GI proxy targets, and observed daily stress labels from the wearable/stress streams.")
     parser.add_argument("--ai4fooddb-only", action="store_true", help="Train/evaluate on AI4FoodDB only instead of NHANES or pooled cohorts. Without --temporal-ai4fooddb this uses the coarse proxy-diet two-visit loader.")
     parser.add_argument("--flaredown-only", action="store_true", help="Train/evaluate on Flaredown only using observed self-tracked GI and MH symptoms with coarse trigger exposures.")
+    parser.add_argument("--dataset", choices=("nhanes", "ai4fooddb", "ai4fooddb_temporal", "ibs_multi_omics", "flaredown"), default=None, help="Train/validate/test on exactly one selected dataset. Replaces legacy --*-only flags.")
     parser.add_argument("--nhanes-root", default=str(DEFAULT_NHANES_ROOT), help="Root directory for NHANES files.")
     parser.add_argument("--ai4fooddb-root", default=str(DEFAULT_AI4FOODDB_ROOT), help="Root directory for AI4FoodDB files.")
     parser.add_argument("--foodnextdb-root", default=str(DEFAULT_FOODNEXTDB_ROOT), help="Root directory for FoodNExtDB participant folders.")
     parser.add_argument("--foodb-root", default=str(DEFAULT_FOODB_ROOT), help="Root directory for FooDB JSON files.")
     parser.add_argument("--foodatlas-root", default=str(DEFAULT_FOODATLAS_ROOT), help="Root directory for FoodAtlas files.")
     parser.add_argument("--flaredown-root", default=str(DEFAULT_FLAREDOWN_ROOT), help="Path to the Flaredown CSV export.")
+    parser.add_argument("--ibs-root", default=str(DEFAULT_IBS_MULTI_OMICS_ROOT), help="Root directory for IBS multi-omics workbooks.")
     parser.add_argument("--max-ai4fooddb-patients", type=int, default=None, help="Optional cap on number of AI4FoodDB patients when pooled.")
     parser.add_argument("--max-flaredown-patients", type=int, default=None, help="Optional cap on number of Flaredown patients when using --flaredown-only.")
+    parser.add_argument("--max-ibs-patients", type=int, default=None, help="Optional cap on number of IBS multi-omics patients when using --dataset ibs_multi_omics.")
+    parser.add_argument("--split-seed", type=int, default=0, help="Patient-level train/validation/test split seed.")
     parser.add_argument("--epochs", type=int, default=40, help="Number of training epochs.")
     parser.add_argument("--foodb-compound-limit", type=int, default=5000, help="Compound rows to scan from FooDB.")
     parser.add_argument("--candidate-food-limit", type=int, default=3000, help="Candidate food library size for policy evaluation and reporting.")
@@ -1045,14 +1152,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-off-policy", action="store_true", help="Skip offline policy evaluation.")
     parser.add_argument("--skip-report", action="store_true", help="Skip test recommendation report generation.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip plot generation.")
-    parser.add_argument("--disable-cohort-offsets", action="store_true", help="Disable cohort-specific offset terms during training and evaluation.")
-    parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Disable GI<->MH coupling during training and evaluation.")
-    parser.add_argument("--cross-domain-direction", choices=("none", "gi_to_mh", "mh_to_gi", "both"), default="both", help="Directional cross-domain coupling mode.")
+    parser.add_argument("--final-test", action="store_true", help="Explicitly unlock the held-out test split. Without this flag, only train/validation outputs are computed.")
+    parser.add_argument("--outcome-stratification", action="store_true", help="Opt into outcome-aware patient stratification. Off by default for strict leakage control.")
+    parser.add_argument("--disable-compound-features", action="store_true", help="Ablation: disable direct compound/trigger features.")
+    parser.add_argument("--disable-family-features", action="store_true", help="Ablation: disable compound-family features.")
+    parser.add_argument("--use-cohort-offsets", action="store_true", help="Opt into cohort-specific offsets. Off by default for the strict population model.")
+    parser.add_argument("--disable-cohort-offsets", action="store_true", help="Deprecated alias that keeps cohort-specific offsets off.")
+    parser.add_argument("--coupling", choices=("off", "on"), default="off", help="Primary coupling knob. off is the default population baseline; on enables the selected fixed direction.")
+    parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Deprecated alias that forces --coupling off.")
+    parser.add_argument("--cross-domain-direction", choices=("none", "gi_to_mh", "mh_to_gi", "both", "adaptive"), default="gi_to_mh", help="Direction used only when --coupling on.")
+    parser.add_argument("--use-patient-effects", action="store_true", help="Enable Gaussian-partial-pooled patient intercept deviations. Off by default for strict population evaluation.")
+    parser.add_argument("--patient-effect-prior-scale", type=float, default=0.5, help="Gaussian prior scale for patient intercept deviations; smaller values impose stronger pooling.")
+    parser.add_argument("--fixed-coupling-coefficient", type=float, default=None, help="Use a pre-estimated, non-learnable direct coupling coefficient. Requires --coupling on.")
     parser.add_argument("--coupling-target-mode", choices=("one_step_delta", "lagged_direction"), default="one_step_delta", help="Coupling auxiliary target. lagged_direction predicts whether future MH burden rises after a GI signal.")
     parser.add_argument("--coupling-horizon", type=int, default=DEFAULT_COUPLING_HORIZON, help="Future horizon used for lagged directional coupling.")
     parser.add_argument("--coupling-deadzone", type=float, default=DEFAULT_COUPLING_DEADZONE, help="Future burden delta below this threshold is ignored by lagged directional coupling.")
     parser.add_argument("--coupling-dir-scale", type=float, default=DEFAULT_COUPLING_DIRECTION_SCALE, help="Scale applied before the directional coupling sigmoid.")
     parser.add_argument("--coupling-aux-reg-weight", type=float, default=0.0, help="Optional regression weight on future MH burden delta for lagged coupling.")
+    parser.add_argument("--adaptive-coupling-loss-weight", type=float, default=DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT, help="Auxiliary logistic loss weight for --cross-domain-direction adaptive. Ignored by fixed coupling directions.")
     parser.add_argument("--coupling-baseline-mode", choices=("current", "past_window_mean"), default="current", help="Baseline burden for lagged coupling target construction.")
     parser.add_argument("--use-meta-coupling-policy", action="store_true", help="Learn a validation-set meta-policy that selects both, gi_to_mh, mh_to_gi, or none per transition.")
     args = parser.parse_args(argv)
@@ -1076,15 +1193,19 @@ def main(argv: list[str] | None = None) -> int:
         nhanes_root=args.nhanes_root,
         ai4fooddb_root=args.ai4fooddb_root,
         flaredown_root=args.flaredown_root,
+        ibs_root=args.ibs_root,
         foodnextdb_root=args.foodnextdb_root,
         foodb_root=args.foodb_root,
         foodatlas_root=args.foodatlas_root,
         max_ai4fooddb_patients=args.max_ai4fooddb_patients,
         max_flaredown_patients=args.max_flaredown_patients,
+        max_ibs_patients=args.max_ibs_patients,
+        split_seed=args.split_seed,
         include_ai4fooddb=args.include_ai4fooddb,
         temporal_ai4fooddb=args.temporal_ai4fooddb,
         ai4fooddb_only=args.ai4fooddb_only,
         flaredown_only=args.flaredown_only,
+        dataset=args.dataset,
         epochs=args.epochs,
         foodb_compound_limit=args.foodb_compound_limit,
         candidate_food_limit=args.candidate_food_limit,
@@ -1093,14 +1214,24 @@ def main(argv: list[str] | None = None) -> int:
         skip_off_policy=args.skip_off_policy,
         skip_report=args.skip_report,
         skip_plots=args.skip_plots,
+        final_test=args.final_test,
+        outcome_stratification=args.outcome_stratification,
+        use_compound_features=not args.disable_compound_features,
+        use_family_features=not args.disable_family_features,
+        use_cohort_offsets=args.use_cohort_offsets,
         disable_cohort_offsets=args.disable_cohort_offsets,
+        coupling=args.coupling,
         disable_cross_domain_coupling=args.disable_cross_domain_coupling,
         cross_domain_direction=args.cross_domain_direction,
+        use_patient_effects=args.use_patient_effects,
+        patient_effect_prior_scale=args.patient_effect_prior_scale,
+        fixed_coupling_coefficient=args.fixed_coupling_coefficient,
         coupling_target_mode=args.coupling_target_mode,
         coupling_horizon=args.coupling_horizon,
         coupling_deadzone=args.coupling_deadzone,
         coupling_direction_scale=args.coupling_dir_scale,
         coupling_aux_reg_weight=args.coupling_aux_reg_weight,
+        adaptive_coupling_loss_weight=args.adaptive_coupling_loss_weight,
         coupling_baseline_mode=args.coupling_baseline_mode,
         use_meta_coupling_policy=args.use_meta_coupling_policy,
     )

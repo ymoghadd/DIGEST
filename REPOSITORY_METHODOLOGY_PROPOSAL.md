@@ -2,7 +2,11 @@
 
 ## Executive Summary
 
-This repository implements a one-step joint GI/MH risk model with mechanistic food features, engineered temporal history, explicit cross-domain coupling, and a separate observational treatment model for offline recommendation analysis.
+This repository implements a population-first temporal joint GI/MH risk model
+with mechanistic food features, engineered patient-history state, distributed
+lag exposure summaries, optional signed cross-domain coupling, optional
+Gaussian-partial-pooled patient intercepts, and a separate observational
+treatment model for offline recommendation analysis.
 
 The implemented feature hierarchy is
 
@@ -16,16 +20,19 @@ The implemented feature hierarchy is
 \text{GI/MH risk heads}.
 \]
 
-The code is not a generic latent-variable architecture. It is a mostly linear logistic structural model with:
+The code is not a deep latent-variable architecture. It is a mostly linear mixed-effects logistic structural model with:
 
 1. optional compound features,
 2. optional family features,
 3. pathway features enabled by default,
 4. same-domain temporal recurrence,
-5. cross-domain coupling through scalar burden states,
-6. mediated cross-domain coupling through pathway-support interactions,
-7. cohort-specific offsets,
-8. a separate food-assignment model trained with logistic negative sampling.
+5. deterministic latent patient-state summaries from recent symptom history,
+6. distributed lag family/pathway exposure summaries,
+7. signed cross-domain coupling through scalar burden states,
+8. mediated cross-domain coupling through pathway-support interactions,
+9. optional cohort-specific offsets, disabled by default,
+10. optional hierarchical patient random intercepts,
+11. a separate food-assignment model trained with logistic negative sampling.
 
 The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:48) is important:
 
@@ -33,13 +40,22 @@ The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/
 - `use_symptom_history=True`
 - `use_context_variables=True`
 - `use_temporal_recurrence=True`
-- `use_cross_domain_coupling=True`
-- `cross_domain_direction="both"`
-- `use_cohort_offsets=True`
-- `use_compound_features=False`
-- `use_family_features=False`
+- `use_cross_domain_coupling=False`
+- `cross_domain_direction="none"`
+- `use_cohort_offsets=False`
+- `use_compound_features=True`
+- `use_family_features=True`
+- `use_latent_patient_state=True`
+- `use_distributed_lag_features=True`
+- `use_patient_effects=False`
+- `patient_effect_prior_scale=0.5`
+- `constrain_positive_coupling=False`
 
-So the default scientific claim should be phrased as: the repository mainly trains pathway-aware logistic heads with engineered temporal history and explicit GI/MH coupling, while compound and family terms exist as configurable ablations rather than the default active representation.
+The default scientific claim is now a multi-resolution compound, family, and
+pathway cold-start population logistic model with engineered temporal history
+and distributed lag features.
+Patient effects and coupling are controlled additions that must earn their place
+through held-out predictive improvement.
 
 ## Current Execution Methodology
 
@@ -73,7 +89,7 @@ The implementation in [src/gbdt/transfer.py](/home/ubuntu/GBDT/src/gbdt/transfer
 For a transition from time \(t\) to \(t+1\), the model predicts
 
 \[
-p(Y^{GI}_{i,t+1}, Y^{MH}_{i,t+1}, B^{MH}_{i,t+1} \mid F_{i,t+1}, S_{it}, X_{it}, H_{it}),
+p(Y^{GI}_{i,t+1}, Y^{MH}_{i,t+1}, B^{GI}_{i,t+1}, B^{MH}_{i,t+1} \mid F_{i,t+1}, S_{it}, X_{it}, H_{it}, i),
 \]
 
 where:
@@ -82,7 +98,8 @@ where:
 - \(S_{it} = (Y^{GI}_{it}, Y^{MH}_{it})\) is the previous symptom state,
 - \(X_{it}\) is decision-time context,
 - \(H_{it}\) is observed history up to time \(t\),
-- \(B^{MH}_{i,t+1}\) is a short-horizon MH burden target.
+- \(i\) indexes the patient-specific deviation heads when available,
+- \(B^{GI}_{i,t+1}\) and \(B^{MH}_{i,t+1}\) are soft burden targets.
 
 In the code, decision-time context is deliberately restricted to information available before the next observation. The transition context in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:714) is
 
@@ -102,6 +119,333 @@ with
 \]
 
 This prevents leakage of target-time context into training or evaluation.
+
+## Population and Patient Model
+
+The implementation has two distinct personalization mechanisms that should not
+be conflated:
+
+1. deterministic history features computed from the patient's observed past;
+2. learned patient-id intercept deviations.
+
+For patient \(i\), outcome head \(q\), and transition \(t\rightarrow t+1\), the
+general implemented decomposition is
+
+\[
+\operatorname{logit}\hat p_{iq,t+1}
+=
+\underbrace{b_q+\theta_q^\top x_{it}}_{\text{shared population model}}
++
+\underbrace{u_{c(i),q}}_{\text{optional cohort offset}}
++
+\underbrace{a_{i,q}}_{\text{patient-id deviation}}.
+\]
+
+The shared feature vector may be written as
+
+\[
+x_{it}
+=
+\left[
+C_{i,t+1},
+G_{i,t+1},
+P_{i,t+1},
+R^{GI}_{it},
+R^{MH}_{it},
+\phi_{\mathrm{hist}}(H_{it}),
+\phi_{\mathrm{state}}(H_{it}),
+\phi_{\mathrm{lag}}(H_{it}),
+Z_{it},
+M_{it},
+X^{\mathrm{trans}}_{it}
+\right].
+\]
+
+The next food \(F_{i,t+1}\), and therefore its compound/family/pathway
+representation, is treated as known when predicting the symptoms observed after
+that exposure. This is a post-exposure risk model, not a model that forecasts
+which food will be consumed.
+
+### Population parameters
+
+The population parameters are initialized and trained only from the training
+trajectories passed to `PatientParameters.from_population` and
+`train_epoch`. The initialization uses:
+
+\[
+b_q^{(0)}
+=
+\operatorname{logit}
+\left(
+\frac{1}{N_{\mathrm{train}}}
+\sum_{(i,t)\in\mathcal D_{\mathrm{train}}}y_{iqt}
+\right),
+\]
+
+and covariance-style food coefficients:
+
+\[
+\theta_{qg}^{(0)}
+=
+\frac{1}{N_{\mathrm{train}}}
+\sum_{(i,t)\in\mathcal D_{\mathrm{train}}}
+(x_{itg}-\bar x_g)(y_{iqt}-\bar y_q).
+\]
+
+The per-transition update has the form
+
+\[
+\theta_q
+\leftarrow
+\theta_q
+-
+\eta
+\left[
+w_{iqt}(\hat p_{iqt}-y_{iqt})x_{it}
++
+\lambda_{\mathrm{prior}}
+(\theta_q-\theta_q^{(0)})
+\right].
+\]
+
+Cross-domain blocks additionally receive an epoch-level proximal L1 update:
+
+\[
+\theta_{\mathrm{cross}}
+\leftarrow
+\operatorname{sign}(\theta_{\mathrm{cross}})
+\max
+\left(
+|\theta_{\mathrm{cross}}|-\eta\lambda_1,
+0
+\right).
+\]
+
+### Deterministic patient-state features
+
+The `latent_state::*` variables are deterministic summaries, not latent random
+variables or learned recurrent states. For example, with recent GI burdens
+\(g_{i\tau}\),
+
+\[
+h^{GI\text{-level}}_{it}
+=
+\frac{1}{2}g_{it}
++
+\frac{1}{2}\operatorname{mean}(g_{i,t-2:t}),
+\]
+
+\[
+h^{GI\text{-volatility}}_{it}
+=
+\operatorname{mean}_{\tau=t-6}^{t-1}
+|g_{i,\tau+1}-g_{i,\tau}|.
+\]
+
+Analogous MH and joint features, a recent flare load, and a seven-observation
+GI/MH correlation are included. Their coefficients are shared population
+parameters.
+
+### Patient-id deviation heads
+
+For each patient observed during fitting or adaptation, the implementation can
+store one scalar intercept deviation per symptom and burden head:
+
+\[
+a^{GI}_{i,j},\qquad
+a^{MH}_{i,k},\qquad
+a^{B,GI}_{i},\qquad
+a^{B,MH}_{i}.
+\]
+
+Their update is
+
+\[
+a_{i,q}
+\leftarrow
+a_{i,q}
+-
+\eta
+\left[
+w_{iqt}(\hat p_{iqt}-y_{iqt})
++
+\lambda_{\mathrm{prior}}\tau_a^{-2}a_{i,q}
+\right].
+\]
+
+The patient effects form an empirical-Bayes logistic random-intercept model:
+
+\[
+a_{i,q}\sim\mathcal N(0,\tau_q^2),
+\qquad
+\tau_q^2\leftarrow\frac{1}{N_q}\sum_i(\hat a_{i,q}^2+V_{i,q}),
+\qquad
+V_{i,q}\approx(\tau_q^{-2}+0.25n_{i,q})^{-1}.
+\]
+
+`patient_effect_prior_scale` supplies the initial scale; separate symptom- and
+burden-specific \(\tau_q\) values are inferred during fitting. A new patient
+has \(a_{i,q}=0\) unless explicit adaptation estimates its random effect. This
+is a Laplace/empirical-Bayes hierarchy, not full posterior sampling.
+
+### Cold-start and adapted evaluation are different estimands
+
+Strict population evaluation uses the frozen training model:
+
+\[
+\hat p^{\mathrm{cold}}_{iq,t+1}
+=
+f_{\hat\theta_{\mathrm{train}}}
+(F_{i,t+1},S_{it},X_{it},H_{it}),
+\qquad
+a_{i,q}=0
+\quad\text{for unseen }i.
+\]
+
+Sequential adapted evaluation first fits a copy of the model on the labeled
+prefix \(H_{it}\):
+
+\[
+\hat\theta_{i,t}
+=
+\operatorname{Adapt}
+(\hat\theta_{\mathrm{train}},H_{it}),
+\]
+
+then predicts the next transition:
+
+\[
+\hat p^{\mathrm{adapt}}_{iq,t+1}
+=
+f_{\hat\theta_{i,t}}
+(F_{i,t+1},S_{it},X_{it},H_{it}).
+\]
+
+The current target \(Y_{i,t+1}\) is not included in its own adaptation prefix.
+However, adaptation updates a cloned copy of all model parameter blocks, not
+only \(a_{i,q}\). Adapted evaluation is therefore an online personalization
+estimand and must not be labeled as cold-start population generalization.
+
+## Leakage and Evaluation Integrity Audit
+
+### What is currently clean
+
+For the main predictive AUC/Brier path:
+
+- patients are assigned wholly to train, validation, or test;
+- `from_population` receives training trajectories only in the main analysis
+  and transfer paths;
+- prevalence, class weights, covariance initializers, and patient lookup keys
+  are therefore derived from training patients only;
+- history passed to a prediction ends at the previous observation;
+- target symptoms are used as labels, not input features;
+- target-time context values are excluded except for elapsed time;
+- validation selects checkpoints and test metrics are computed afterward.
+
+There is no direct use of a test patient's current target label in that same
+transition's prediction.
+
+### Practices that can be mistaken for cheating
+
+The transfer and comparison CLIs now default to `adapt_patients=False`.
+`--adapt-patients` explicitly opts into using labeled observations through time
+\(t\) from the validation or test patient. For transition \(t\rightarrow t+1\), this
+uses labeled observations through time \(t\) from the validation or test
+patient. This is valid only for a declared online-personalization setting. It is
+not a clean estimate of performance on a completely unseen patient with no
+labels.
+
+Required reporting policy:
+
+1. primary population metrics: `adapt_patients=False`;
+2. secondary online-personalized metrics: `adapt_patients=True`;
+3. never compare a cold-start baseline with an adapted proposed model;
+4. state the number of warmup observations available before each prediction.
+
+The analysis CLI additionally enforces a two-stage workflow by default:
+
+1. label-blind patient assignment;
+2. selection-only output containing train and validation results;
+3. no test metrics, test diagnostics, recommendation outcomes, or test plots;
+4. explicit one-time test unlocking with `--final-test` after the analysis plan is frozen.
+
+### Outcome-aware split construction
+
+The patient split is disjoint, but `train_test_split_by_patient` stratifies
+trajectories using the second observation's MH event indicator and IBS
+flare/subtype fields. Outcome-stratified splitting is common and does not expose
+test labels to model fitting. It does mean the split algorithm has inspected
+outcomes to balance partitions. The manifest must therefore be generated once,
+versioned, and frozen before model comparison. Repeatedly choosing split seeds
+after looking at test results would be test-set overfitting.
+
+### Validation reuse
+
+Early stopping, learning-rate acceptance, coupling checkpoint selection, and
+the optional meta-coupling policy all use validation data. This is permitted,
+but the reported validation metrics are selection-biased. Only the untouched
+test split can be used for the final predictive claim. Repeated manual
+architecture choices based on the same test split also invalidate the test
+split, even if the code never trains on it.
+
+### Recommendation candidate leakage
+
+In transfer reporting, `_build_test_recommendation_report` currently receives a
+candidate food library built from `train + validation + test`. This does not
+affect symptom AUC or Brier, but it exposes the set of test foods to the
+recommendation evaluation. Recommendation claims should instead use:
+
+- a candidate catalog fixed externally before splitting; or
+- a library constructed from training data only.
+
+Until that is changed, recommendation reports should be treated as qualitative
+diagnostics rather than leakage-free policy evaluation.
+
+### Proxy blending
+
+The hard-coded temporal AI4FoodDB proxy blend uses context variables that also
+help construct proxy labels. If enabled while evaluating those same proxy
+labels, it measures heuristic recovery rather than independent prediction. The
+default configuration disables this blend. Proxy-blended results must remain in
+the `proxy_task_recovery` bucket and cannot be presented as clinical
+generalization.
+
+### Coupling targets
+
+Lagged coupling labels intentionally use future outcomes over a horizon. They
+are used only as training labels or evaluation targets, not as predictive
+features. That is supervised learning, not leakage. It becomes problematic if
+coupling-based checkpoint selection is interpreted as independent evidence for
+coupling, because the validation metric is aligned with the auxiliary objective.
+
+## Compliance With the Supplied Mathematical Description
+
+The supplied LaTeX description is a useful conceptual overview, but it is not
+an exact description of the current repository.
+
+| Supplied description | Current implementation | Assessment |
+| --- | --- | --- |
+| Compounds, families, and pathways all enter the default logits | Pathways are on by default; compound and family blocks are off by default | Partial |
+| GI and MH symptom heads | Implemented | Close |
+| One MH burden head | Separate GI and MH soft burden heads are implemented | Extended |
+| Previous symptom vectors provide cross-domain coupling | Direct coupling is compressed to scalar burden, plus mediated burden-by-pathway terms | Material difference |
+| Engineered temporal history | Implemented, with additional deterministic state and distributed lags | Extended |
+| Cohort offsets | Implemented but disabled in several Flaredown studies | Configuration-dependent |
+| Patient-specific model | Implemented as shrinkage-regularized patient-id intercept lookups and optional online adaptation | More specific, not hierarchical |
+| Weak positive coupling priors | Initialization is positive, but fitted coupling is signed by default | Partial |
+| Squared one-step coupling consistency loss | Available conceptually, but current studies often use lagged-direction logistic supervision | Material difference |
+| Adaptive direction selection | Implemented as two learned logistic gates; absent from the supplied equations | Extended |
+| Proxy blend at inference | Implemented only when `use_temporal_proxy=True`; disabled by default | Configuration-dependent |
+| Food assignment by normalized softmax likelihood | The treatment model uses logistic negative sampling over observed-versus-negative food pairs | Material difference |
+| Causal `do` interpretation | The code computes model-based interventions, but observational identification still requires sequential ignorability and adequate adjustment | Strong caveat required |
+| IBS as external coupling validation | IBS outcomes are proxy-derived, so this is proxy-task transport rather than biological validation | Weaker than stated |
+| Bootstrap, signed-rank, and robustness as routine validation | Helpers exist, but they are not automatically run in every training script | Partial |
+
+The implementation is close to the supplied description at the architectural
+level: mechanistic food features, temporal logistic heads, regularized transfer,
+coupling, and intervention-style scoring are all present. It is not close enough
+for equation-level claims without the implementation-specific qualifications
+above.
 
 ## Data Roles Actually Reflected in the Code
 
@@ -254,9 +598,9 @@ In code, the active keys are:
 
 with auxiliary blocks `omega_mh`, `omega_gi`, and `omega_mh_burden`.
 
-### History summaries
+### History summaries, latent patient state, and distributed lags
 
-If `use_symptom_history=True`, the model also adds deterministic history features such as:
+If `use_symptom_history=True`, the model adds deterministic history features such as:
 
 - overall history length,
 - recent GI, MH, and joint means,
@@ -266,13 +610,30 @@ If `use_symptom_history=True`, the model also adds deterministic history feature
 - time-gap summaries,
 - family-exposure rolling means and deltas.
 
-Formally, this is a hand-engineered map
+If `use_latent_patient_state=True`, it also builds a deterministic patient-state
+summary from recent history:
+
+- GI burden level, MH burden level, and joint burden level,
+- GI/MH/joint volatility,
+- recent GI/MH correlation,
+- recent flare load.
+
+If `use_distributed_lag_features=True`, recent food-family and pathway exposures
+are summarized over 1, 2, 7, and 14 day windows, with short-vs-week and
+week-vs-two-week contrasts for family exposure. Formally, the temporal context is
+now a hand-engineered map
 
 \[
-H_{it} \mapsto \phi_{\text{hist}}(H_{it}),
+H_{it} \mapsto
+\bigl[
+\phi_{\text{hist}}(H_{it}),
+\phi_{\text{state}}(H_{it}),
+\phi_{\text{lag}}(H_{it})
+\bigr],
 \]
 
-implemented by `_history_feature_values` and `_history_family_feature_values` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:446).
+implemented by `_history_feature_values`, `_latent_patient_state_values`, and
+`_history_family_feature_values` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:483).
 
 ## Structural Risk Heads
 
@@ -291,7 +652,8 @@ b^{GI}_{j}
 + {\omega^{GI}_j}^\top M^{MH \to GI}
 + {\delta^{GI}_j}^\top \phi^{GI}_{ctx}
 + {\eta^{GI}_j}^\top P
-+ u^{GI}_{j,\text{cohort}}.
++ u^{GI}_{j,\text{cohort}}
++ a^{GI}_{ij}.
 \]
 
 Then
@@ -317,7 +679,8 @@ b^{MH}_{k}
 + {\omega^{MH}_k}^\top M^{GI \to MH}
 + {\delta^{MH}_k}^\top \phi^{MH}_{ctx}
 + {\eta^{MH}_k}^\top P
-+ u^{MH}_{k,\text{cohort}}.
++ u^{MH}_{k,\text{cohort}}
++ a^{MH}_{ik}.
 \]
 
 Then
@@ -326,36 +689,61 @@ Then
 \hat p^{MH}_{k} = \sigma(\eta^{MH}_{k}).
 \]
 
-### MH burden head
+### GI and MH burden heads
 
-The repository also trains a separate burden head:
+The repository also trains separate soft burden heads. The GI burden head uses
+GI recurrence and MH-to-GI coupling:
 
 \[
-\eta^{B}
+\eta^{B,GI}
 =
-b^{B}
-+ {\alpha^{B}}^\top C
-+ {\beta^{B}}^\top G
-+ {\lambda^{B}}^\top R^{MH}
-+ {\rho^{B}}^\top Z^{GI \to MH}
-+ {\omega^{B}}^\top M^{GI \to MH}
-+ {\delta^{B}}^\top \phi^{MH}_{ctx}
-+ {\eta^{B}}^\top P
-+ u^{B}_{\text{cohort}}.
+b^{B,GI}
++ {\alpha^{B,GI}}^\top C
++ {\beta^{B,GI}}^\top G
++ {\gamma^{B,GI}}^\top R^{GI}
++ {\psi^{B,GI}}^\top Z^{MH \to GI}
++ {\omega^{B,GI}}^\top M^{MH \to GI}
++ {\delta^{B,GI}}^\top \phi^{GI}_{ctx}
++ {\eta^{B,GI}}^\top P
++ u^{B,GI}_{\text{cohort}}
++ a^{B,GI}_{i}.
+\]
+
+The MH burden head uses MH recurrence and GI-to-MH coupling:
+
+\[
+\eta^{B,MH}
+=
+b^{B,MH}
++ {\alpha^{B,MH}}^\top C
++ {\beta^{B,MH}}^\top G
++ {\lambda^{B,MH}}^\top R^{MH}
++ {\rho^{B,MH}}^\top Z^{GI \to MH}
++ {\omega^{B,MH}}^\top M^{GI \to MH}
++ {\delta^{B,MH}}^\top \phi^{MH}_{ctx}
++ {\eta^{B,MH}}^\top P
++ u^{B,MH}_{\text{cohort}}
++ a^{B,MH}_{i}.
 \]
 
 \[
-\hat p^{B} = \sigma(\eta^{B}).
+\hat p^{B,GI} = \sigma(\eta^{B,GI}),
+\qquad
+\hat p^{B,MH} = \sigma(\eta^{B,MH}).
 \]
 
-Important implementation detail: the burden target is not a binary diagnosis. It is a soft target in \([0,1]\) computed as the mean of a short-horizon subset of MH items, defaulting to:
+Important implementation detail: burden targets are soft values in \( [0,1] \).
+GI burden is the mean GI symptom burden. MH burden is computed from a
+short-horizon subset of MH items when available, defaulting to:
 
 - `sleep_disturbance`
 - `fatigue`
 - `appetite_change`
 - `concentration_difficulty`
 
-If those are absent, the code falls back to the mean over all MH items. See `_select_short_horizon_mh` and `_mh_burden` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:341).
+If those are absent, the code falls back to the mean over all MH items. See
+`_symptom_burden`, `_select_short_horizon_mh`, and `_mh_burden` in
+[src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:341).
 
 ## Temporal Proxy for AI4FoodDB Temporal
 
@@ -494,9 +882,13 @@ After each epoch, cross-domain parameter blocks are soft-thresholded:
 
 This is implemented by `l1_shrink_cross_domain`.
 
-### Coupling floors
+### Signed coupling and optional positive floors
 
-The model then clips some cross-domain parameters to nonnegative floors:
+After L1 shrinkage, cross-domain coefficients are signed by default. Negative,
+positive, and zero coupling are all allowed, so the model can learn protective or
+inverse cross-domain associations as well as risk-increasing associations. The
+legacy nonnegative clipping policy remains available only when
+`constrain_positive_coupling=True`:
 
 \[
 \rho \ge 0.05,\qquad
@@ -504,7 +896,9 @@ The model then clips some cross-domain parameters to nonnegative floors:
 \psi \ge 0.0.
 \]
 
-So the default implementation encodes a directional prior against negative GI-to-MH coupling.
+The default `ModelComponentConfig` sets `constrain_positive_coupling=False`, so
+there is no longer a default directional prior against negative GI-to-MH
+coupling.
 
 ## Explicit Coupling Auxiliary Losses
 
@@ -864,7 +1258,8 @@ Transfer fine-tuning in [src/gbdt/transfer.py](/home/ubuntu/GBDT/src/gbdt/transf
 - early stopping,
 - optional coupling-based checkpoint selection under guardrails.
 
-For Flaredown fine-tuning, defaults are intentionally coupling-oriented:
+When `--coupling on` is selected for Flaredown fine-tuning, the available
+coupling-oriented settings include:
 
 - `coupling_weight_scale=2.0`
 - `coupling_warmup_epochs=8`
@@ -881,25 +1276,32 @@ The coupling weight schedule is linear warmup:
 
 clipped to \([1,\lambda_{\text{final}}]\).
 
-If `select_best_by_coupling=True`, the best checkpoint is chosen by improved coupling only when main predictive metrics stay within tolerances for AUC and Brier degradation.
+With the default `--coupling off`, checkpoint selection uses validation loss.
+If coupling is enabled and `select_best_by_coupling=True`, the best checkpoint
+is chosen by improved coupling only when main predictive metrics stay within
+tolerances for AUC and Brier degradation.
 
 ## Practical Interpretation
 
 The repository should therefore be described as implementing:
 
-1. a mechanistically regularized one-step logistic SCM,
+1. a mechanistically regularized personalized temporal logistic SCM,
 2. with pathway-first default features,
-3. with scalar burden-based GI/MH coupling,
-4. with explicit direct and mediated coupling auxiliaries,
-5. with cohort-specific calibration heads,
-6. with a separately learned observational food-policy model,
-7. with model-based intervention and attribution routines,
-8. and with offline policy evaluation methods layered on top.
+3. with deterministic latent patient-state summaries,
+4. with distributed lag family/pathway exposure features,
+5. with scalar burden-based signed GI/MH coupling,
+6. with explicit direct and mediated coupling auxiliaries,
+7. with optional cohort-specific calibration heads and Gaussian-partial-pooled
+   patient intercepts,
+8. with a separately learned observational food-policy model,
+9. with model-based intervention and attribution routines,
+10. and with offline policy evaluation methods layered on top.
 
 It should not be described as:
 
 - a deep recurrent network,
 - a dense symptom-to-symptom cross-domain graph,
+- a fully Bayesian hierarchical model,
 - a fully identified causal effect estimator from raw cohorts alone,
 - or a multinomial treatment policy trained directly by maximum likelihood over all foods.
 
@@ -914,11 +1316,17 @@ The repository’s default predictive core is:
 \text{intercept}
 + \text{pathway effects}
 + \text{same-domain recurrence}
-+ \text{cross-domain burden coupling}
-+ \text{mediated pathway-support coupling}
 + \text{engineered history/context}
-+ \text{cohort offset}
++ \text{latent patient state}
++ \text{distributed exposure lags}
 \Big),
 \]
 
-with optional compound and family blocks, prior-centered SGD updates, L1 shrinkage on cross-domain terms, explicit coupling auxiliary losses, and one-step intervention semantics inside the fitted structural model.
+with optional compound/family blocks, cohort offsets, hierarchical patient
+intercepts, and coupling. Coupling
+is controlled by `--coupling off|on`; direction is controlled separately by
+`--cross-domain-direction`. Discovery uses within-patient residual-on-residual
+slopes from the coupling-free model. An accepted slope can be imposed as a
+non-learnable term with `--fixed-coupling-coefficient`. The utility
+`scripts/evaluate_coupling_acceptance.py` requires repeated patient-held-out
+validation-loss improvement before coupling is accepted.

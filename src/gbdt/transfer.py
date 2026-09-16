@@ -23,10 +23,16 @@ from .data_sources import (
     load_flaredown_population_dataset,
     load_ibs_multi_omics_population_dataset,
 )
-from .evaluation import EvaluationSummary, evaluate_model
+from .evaluation import (
+    EvaluationSummary,
+    coupling_prediction_contribution,
+    evaluate_model,
+    residual_coupling_diagnostic,
+)
 from .llm_client import FrozenHuggingFaceRecommendationClient
 from .model import (
     CONDITIONAL_MH_COUPLING_AUX_WEIGHT,
+    DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT,
     DEFAULT_COUPLING_DEADZONE,
     DEFAULT_COUPLING_DIRECTION_SCALE,
     DEFAULT_COUPLING_HORIZON,
@@ -550,7 +556,7 @@ def _train_transfer_model(
     llm_preference_refresh_epochs: int = 5,
     llm_preference_lr_scale: float = 1.0,
     llm_max_preference_transitions: int | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> TransferArtifacts:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -654,6 +660,11 @@ def _train_transfer_model(
                 coupling_direction_scale=coupling_direction_scale,
                 coupling_aux_reg_weight=coupling_aux_reg_weight,
             )
+            if model.component_config.use_patient_effects:
+                model.parameters.update_hierarchical_patient_scales(
+                    train_transitions,
+                    initial_scale=model.component_config.patient_effect_prior_scale,
+                )
             if llm_preference_weight > 0.0 and train_preference_rows:
                 model.train_preference_epoch(
                     train_preference_rows,
@@ -809,11 +820,20 @@ def _train_transfer_model(
         ),
         "test": evaluate_model(test, best_model, method_name=f"{prefix}_test", **evaluation_kwargs),
     }
+    coupling_contribution = {
+        "validation": coupling_prediction_contribution(validation, best_model, adapt_patients=adapt_patients),
+        "test": coupling_prediction_contribution(test, best_model, adapt_patients=adapt_patients),
+    }
+    residual_direction = {
+        "train": residual_coupling_diagnostic(train, best_model),
+        "validation": residual_coupling_diagnostic(validation, best_model),
+        "test": residual_coupling_diagnostic(test, best_model),
+    }
     recommendation_report = _build_test_recommendation_report(
         best_model,
         test,
         output,
-        food_library=_candidate_food_library(train + validation + test),
+        food_library=_candidate_food_library(train),
         llm_client=llm_client,
         judge_client=judge_client,
         max_patients=max_report_patients,
@@ -830,6 +850,21 @@ def _train_transfer_model(
         "stop_reason": curve.stop_reason,
         "methodology": {
             "component_config": best_model.component_config.to_dict(),
+            "coupling_knob": {
+                "value": "on" if best_model.component_config.use_cross_domain_coupling else "off",
+                "direction": best_model.component_config.cross_domain_direction,
+            },
+            "population_patient_policy": {
+                "patient_effects_enabled": best_model.component_config.use_patient_effects,
+                "patient_effect_prior_scale": best_model.component_config.patient_effect_prior_scale,
+                "learned_patient_scales": {
+                    "gi": best_model.parameters.patient_scale_gi,
+                    "mh": best_model.parameters.patient_scale_mh,
+                    "gi_burden": best_model.parameters.patient_scale_gi_burden,
+                    "mh_burden": best_model.parameters.patient_scale_mh_burden,
+                },
+                "evaluation_mode": "online_adapted" if adapt_patients else "cold_start_population",
+            },
             "cross_domain_coupling_diagnostics": _cross_domain_coupling_diagnostics(best_model),
             "result_bucket_note": (
                 "Report transferred results as proxy-task recovery or observed-label evaluation "
@@ -876,6 +911,8 @@ def _train_transfer_model(
         },
         "recommendation_report": str(recommendation_report),
         "evaluation": {name: asdict(summary) for name, summary in evaluation.items()},
+        "coupling_prediction_contribution": coupling_contribution,
+        "residual_coupling_diagnostic": residual_direction,
         "result_buckets": _transfer_result_buckets(
             evaluation,
             target_cohort=str(summary_payload.get("target_cohort", "")),
@@ -935,7 +972,7 @@ def fine_tune_transfer_model(
     llm_preference_refresh_epochs: int = 5,
     llm_preference_lr_scale: float = 1.0,
     llm_max_preference_transitions: int | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> TransferArtifacts:
     pretrained = JointSymptomRiskModel.load(pretrained_model_path)
     train, validation, test, _manifest, _trajectories = load_ibs_transfer_split(
@@ -1050,7 +1087,7 @@ def fine_tune_flaredown_model(
     llm_preference_refresh_epochs: int = 5,
     llm_preference_lr_scale: float = 1.0,
     llm_max_preference_transitions: int | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> TransferArtifacts:
     pretrained = JointSymptomRiskModel.load(pretrained_model_path)
     train, validation, test, manifest, _trajectories = load_flaredown_transfer_split(
@@ -1168,7 +1205,7 @@ def train_flaredown_model_from_scratch(
     llm_preference_refresh_epochs: int = 5,
     llm_preference_lr_scale: float = 1.0,
     llm_max_preference_transitions: int | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> TransferArtifacts:
     schema_model = JointSymptomRiskModel.load(schema_model_path)
     train, validation, test, manifest, _trajectories = load_flaredown_transfer_split(
@@ -1287,7 +1324,7 @@ def fine_tune_flaredown_suite(
     llm_preference_refresh_epochs: int = 5,
     llm_preference_lr_scale: float = 1.0,
     llm_max_preference_transitions: int | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> Path:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -1400,7 +1437,7 @@ def train_transfer_model_from_scratch(
     llm_preference_refresh_epochs: int = 5,
     llm_preference_lr_scale: float = 1.0,
     llm_max_preference_transitions: int | None = None,
-    adapt_patients: bool = True,
+    adapt_patients: bool = False,
 ) -> TransferArtifacts:
     pretrained = JointSymptomRiskModel.load(pretrained_model_path)
     train, validation, test, _manifest, _trajectories = load_ibs_transfer_split(
@@ -1484,13 +1521,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coupling-deadzone", type=float, default=DEFAULT_COUPLING_DEADZONE, help="Absolute future-burden delta below this threshold is ignored by the lagged directional coupling objective.")
     parser.add_argument("--coupling-dir-scale", type=float, default=DEFAULT_COUPLING_DIRECTION_SCALE, help="Scale factor applied before the directional coupling sigmoid.")
     parser.add_argument("--coupling-aux-reg-weight", type=float, default=0.0, help="Optional small regression weight on the lagged future MH burden delta target.")
+    parser.add_argument("--adaptive-coupling-loss-weight", type=float, default=DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT, help="Auxiliary logistic loss weight for --cross-domain-direction adaptive. Ignored by fixed coupling directions.")
     parser.add_argument("--coupling-baseline-mode", choices=("current", "past_window_mean"), default="current", help="Baseline burden used when constructing the lagged coupling target.")
     parser.add_argument("--use-meta-coupling-policy", action="store_true", help="Learn a validation-set meta-policy that selects both, gi_to_mh, mh_to_gi, or none per transition.")
-    parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Disable GI<->MH cross-domain coupling during fine-tuning and evaluation for a no-coupling baseline.")
-    parser.add_argument("--cross-domain-direction", choices=("none", "gi_to_mh", "mh_to_gi", "both"), default="both", help="Directional cross-domain coupling mode for the model.")
-    parser.add_argument("--disable-cohort-offsets", action="store_true", help="Disable cohort-specific offset terms during fine-tuning and evaluation.")
+    parser.add_argument("--coupling", choices=("off", "on"), default="off", help="Primary coupling knob. off is the default population baseline.")
+    parser.add_argument("--disable-cross-domain-coupling", action="store_true", help="Deprecated alias that forces --coupling off.")
+    parser.add_argument("--cross-domain-direction", choices=("none", "gi_to_mh", "mh_to_gi", "both", "adaptive"), default="gi_to_mh", help="Direction used only when --coupling on.")
+    parser.add_argument("--use-patient-effects", action="store_true", help="Enable Gaussian-partial-pooled patient intercept deviations.")
+    parser.add_argument("--patient-effect-prior-scale", type=float, default=0.5, help="Gaussian prior scale for patient intercept deviations.")
+    parser.add_argument("--fixed-coupling-coefficient", type=float, default=None, help="Use a pre-estimated, non-learnable direct coupling coefficient. Requires --coupling on.")
+    parser.add_argument("--disable-compound-features", action="store_true", help="Ablation: disable direct compound/trigger features.")
+    parser.add_argument("--disable-family-features", action="store_true", help="Ablation: disable compound-family features.")
+    parser.add_argument("--use-cohort-offsets", action="store_true", help="Opt into cohort-specific offsets. Off by default.")
+    parser.add_argument("--disable-cohort-offsets", action="store_true", help="Deprecated alias that keeps cohort-specific offsets off.")
     parser.add_argument("--disable-patient-warmup", action="store_true", help="Disable symptom-history warmup transitions during fine-tuning and evaluation.")
-    parser.add_argument("--no-adapt-patients", action="store_true", help="Skip per-patient test-time adaptation during evaluation and test recommendation reporting.")
+    parser.add_argument("--adapt-patients", action="store_true", help="Opt into sequential online personalization using each patient's labeled prefix.")
+    parser.add_argument("--no-adapt-patients", action="store_true", help="Deprecated alias that forces cold-start evaluation.")
     parser.add_argument("--use-llm", action="store_true", help="Use the frozen local LLM for recommendation report generation.")
     parser.add_argument("--use-llm-judge", action="store_true", help="Use a second local LLM pass to judge each exported recommendation.")
     parser.add_argument("--llm-judge-model", default=None, help="Optional model name for the LLM judge. Defaults to the same local model used for --use-llm.")
@@ -1519,28 +1565,30 @@ def main(argv: list[str] | None = None) -> int:
     coupling_weight_scale = args.coupling_weight_scale
     coupling_warmup_epochs = args.coupling_warmup_epochs
     select_best_by_coupling = args.select_best_by_coupling
-    component_config_override: ModelComponentConfig | None = None
-    if (
-        args.disable_cross_domain_coupling
-        or args.cross_domain_direction != "both"
-        or args.disable_cohort_offsets
-        or args.disable_patient_warmup
-        or args.use_meta_coupling_policy
-    ):
-        component_config_override = replace(
-            ModelComponentConfig(),
-            use_cross_domain_coupling=not args.disable_cross_domain_coupling and args.cross_domain_direction != "none",
-            cross_domain_direction="none" if args.disable_cross_domain_coupling else args.cross_domain_direction,
-            use_cohort_offsets=not args.disable_cohort_offsets,
-            use_patient_warmup=not args.disable_patient_warmup,
-            use_meta_coupling_policy=args.use_meta_coupling_policy,
-        )
+    coupling_enabled = args.coupling == "on" and not args.disable_cross_domain_coupling and args.cross_domain_direction != "none"
+    component_config_override = replace(
+        ModelComponentConfig(),
+        use_compound_features=not args.disable_compound_features,
+        use_family_features=not args.disable_family_features,
+        use_cross_domain_coupling=coupling_enabled,
+        cross_domain_direction=args.cross_domain_direction if coupling_enabled else "none",
+        use_cohort_offsets=args.use_cohort_offsets and not args.disable_cohort_offsets,
+        use_patient_warmup=not args.disable_patient_warmup,
+        use_patient_effects=args.use_patient_effects,
+        patient_effect_prior_scale=max(args.patient_effect_prior_scale, 1e-6),
+        fixed_coupling_coefficient=args.fixed_coupling_coefficient if coupling_enabled else None,
+        use_meta_coupling_policy=args.use_meta_coupling_policy and coupling_enabled,
+        adaptive_coupling_loss_weight=args.adaptive_coupling_loss_weight,
+    )
+    adapt_patients = args.adapt_patients and not args.no_adapt_patients
     if args.target_cohort == "flaredown":
         if coupling_weight_scale is None:
             coupling_weight_scale = 2.0
         if coupling_warmup_epochs is None:
             coupling_warmup_epochs = 8
-        if args.no_select_best_by_coupling:
+        if not coupling_enabled:
+            select_best_by_coupling = False
+        elif args.no_select_best_by_coupling:
             select_best_by_coupling = False
         elif not args.select_best_by_coupling:
             select_best_by_coupling = True
@@ -1590,7 +1638,7 @@ def main(argv: list[str] | None = None) -> int:
             llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
             llm_preference_lr_scale=args.llm_preference_lr_scale,
             llm_max_preference_transitions=args.llm_max_preference_transitions,
-            adapt_patients=not args.no_adapt_patients,
+            adapt_patients=adapt_patients,
         )
         print(f"transfer suite complete: {args.output_dir}")
         print(summary_path)
@@ -1631,7 +1679,7 @@ def main(argv: list[str] | None = None) -> int:
             llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
             llm_preference_lr_scale=args.llm_preference_lr_scale,
             llm_max_preference_transitions=args.llm_max_preference_transitions,
-            adapt_patients=not args.no_adapt_patients,
+            adapt_patients=adapt_patients,
         )
     else:
         if args.scratch_init:
@@ -1671,7 +1719,7 @@ def main(argv: list[str] | None = None) -> int:
                 llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
                 llm_preference_lr_scale=args.llm_preference_lr_scale,
                 llm_max_preference_transitions=args.llm_max_preference_transitions,
-                adapt_patients=not args.no_adapt_patients,
+                adapt_patients=adapt_patients,
             )
         else:
             artifacts = fine_tune_flaredown_model(
@@ -1710,7 +1758,7 @@ def main(argv: list[str] | None = None) -> int:
                 llm_preference_refresh_epochs=args.llm_preference_refresh_epochs,
                 llm_preference_lr_scale=args.llm_preference_lr_scale,
                 llm_max_preference_transitions=args.llm_max_preference_transitions,
-                adapt_patients=not args.no_adapt_patients,
+                adapt_patients=adapt_patients,
             )
     print(f"transfer complete: {artifacts.output_dir}")
     print(artifacts.epoch_loss_log)

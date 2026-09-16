@@ -27,6 +27,8 @@ python -m gbdt.transfer \
   --epochs "$FINETUNE_EPOCHS" \
   --learning-rate "$LEARNING_RATE" \
   --prior-strength "$PRIOR_STRENGTH" \
+  --coupling on \
+  --cross-domain-direction gi_to_mh \
   --coupling-weight-scale "$COUPLING_WEIGHT_SCALE" \
   --coupling-warmup-epochs "$COUPLING_WARMUP_EPOCHS" \
   --select-best-by-coupling
@@ -42,7 +44,7 @@ python -m gbdt.transfer \
   --epochs "$FINETUNE_EPOCHS" \
   --learning-rate "$LEARNING_RATE" \
   --prior-strength "$PRIOR_STRENGTH" \
-  --disable-cross-domain-coupling \
+  --coupling off \
   --disable-patient-warmup \
   --coupling-weight-scale 1.0 \
   --coupling-warmup-epochs 1

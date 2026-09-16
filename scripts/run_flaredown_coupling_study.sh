@@ -6,7 +6,7 @@ FOODB_ROOT="${FOODB_ROOT:-$ROOT_DATA_DIR/foodb_2020_04_07_json}"
 FOODATLAS_ROOT="${FOODATLAS_ROOT:-$ROOT_DATA_DIR/foodatlas}"
 FLAREDOWN_ROOT="${FLAREDOWN_ROOT:-$ROOT_DATA_DIR/FlareDown.csv}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-$ROOT_DATA_DIR/flaredown/separate_coupling_study}"
-COUPLING_VARIANTS="${COUPLING_VARIANTS:-both,gi_to_mh,mh_to_gi,none}"
+COUPLING_VARIANTS="${COUPLING_VARIANTS:-none,gi_to_mh}"
 
 EPOCHS="${EPOCHS:-40}"
 MAX_FLAREDOWN_PATIENTS="${MAX_FLAREDOWN_PATIENTS:-}"
@@ -18,6 +18,7 @@ COUPLING_HORIZONS="${COUPLING_HORIZONS:-${COUPLING_HORIZON:-0,2,4,8}}"
 COUPLING_DEADZONE="${COUPLING_DEADZONE:-0.05}"
 COUPLING_DIR_SCALE="${COUPLING_DIR_SCALE:-8.0}"
 COUPLING_AUX_REG_WEIGHT="${COUPLING_AUX_REG_WEIGHT:-0.0}"
+ADAPTIVE_COUPLING_LOSS_WEIGHT="${ADAPTIVE_COUPLING_LOSS_WEIGHT:-0.01}"
 COUPLING_BASELINE_MODE="${COUPLING_BASELINE_MODE:-current}"
 USE_META_COUPLING_POLICY="${USE_META_COUPLING_POLICY:-0}"
 
@@ -70,13 +71,16 @@ for horizon in "${coupling_horizon_array[@]}"; do
       --coupling-deadzone "$COUPLING_DEADZONE"
       --coupling-dir-scale "$COUPLING_DIR_SCALE"
       --coupling-aux-reg-weight "$COUPLING_AUX_REG_WEIGHT"
+      --adaptive-coupling-loss-weight "$ADAPTIVE_COUPLING_LOSS_WEIGHT"
       --coupling-baseline-mode "$COUPLING_BASELINE_MODE"
     )
     if [[ -n "$MAX_FLAREDOWN_PATIENTS" ]]; then
       cmd+=(--max-flaredown-patients "$MAX_FLAREDOWN_PATIENTS")
     fi
     if [[ "$variant" == "none" ]]; then
-      cmd+=(--disable-cross-domain-coupling)
+      cmd+=(--coupling off)
+    else
+      cmd+=(--coupling on)
     fi
     if [[ "$USE_META_COUPLING_POLICY" == "1" ]]; then
       cmd+=(--use-meta-coupling-policy)

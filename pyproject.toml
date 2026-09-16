@@ -11,7 +11,11 @@ requires-python = ">=3.11"
 authors = [
   { name = "OpenAI Codex" }
 ]
-dependencies = ["pyreadstat>=1.3.3"]
+dependencies = ["pyreadstat>=1.3.3", "matplotlib>=3.7", "numpy>=1.24"]
+
+[project.optional-dependencies]
+llm = ["torch>=2.2", "transformers>=4.45", "accelerate>=0.30"]
+llm-gptq = ["torch>=2.8", "transformers>=5.14", "accelerate>=1.13", "optimum>=2.3", "gptqmodel>=7.0", "torchvision>=0.23"]
 
 [project.scripts]
 gbdt-stage-datasets = "gbdt.data_sources:main"

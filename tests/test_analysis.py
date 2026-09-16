@@ -154,7 +154,7 @@ class AnalysisTest(unittest.TestCase):
             for index in range(20)
         ]
 
-        split = split_by_patient(trajectories, seed=0)
+        split = split_by_patient(trajectories, seed=0, stratify_outcomes=True)
 
         for partition in (split.train, split.validation, split.test):
             labels = [trajectory.observations[1].symptoms.mh["stress_level"] for trajectory in partition]
@@ -308,6 +308,7 @@ class AnalysisTest(unittest.TestCase):
                     skip_off_policy=True,
                     skip_report=True,
                     skip_plots=True,
+                    final_test=True,
                 )
 
             self.assertTrue(artifacts.best_model_path.exists())
@@ -376,10 +377,55 @@ class AnalysisTest(unittest.TestCase):
                     skip_off_policy=True,
                     skip_report=True,
                     skip_plots=True,
+                    final_test=True,
                 )
 
             self.assertTrue(load_flaredown.called)
             self.assertIn("flaredown", artifacts.cohort_evaluation["train"] | artifacts.cohort_evaluation["validation"] | artifacts.cohort_evaluation["test"])
+
+    def test_run_full_analysis_dataset_selector_loads_ibs_only(self) -> None:
+        trajectories = [
+            PatientTrajectory(
+                patient_id="ibs_multi_omics::p1",
+                observations=[
+                    PatientObservation(1, FoodItem("a", "a", {"x": 1.0}), SymptomState(gi={"bloating": 0.0}, mh={"stress": 0.0}), ContextFeatures(values={"cohort_ibs_multi_omics": 1.0})),
+                    PatientObservation(2, FoodItem("b", "b", {"x": 2.0}), SymptomState(gi={"bloating": 1.0}, mh={"stress": 1.0}), ContextFeatures(values={"cohort_ibs_multi_omics": 1.0})),
+                ],
+            ),
+            PatientTrajectory(
+                patient_id="ibs_multi_omics::p2",
+                observations=[
+                    PatientObservation(1, FoodItem("c", "c", {"x": 0.5}), SymptomState(gi={"bloating": 0.0}, mh={"stress": 0.0}), ContextFeatures(values={"cohort_ibs_multi_omics": 1.0})),
+                    PatientObservation(2, FoodItem("d", "d", {"x": 0.1}), SymptomState(gi={"bloating": 0.0}, mh={"stress": 0.0}), ContextFeatures(values={"cohort_ibs_multi_omics": 1.0})),
+                ],
+            ),
+        ]
+        split = split_by_patient(trajectories)
+        model, curve = train_with_curves(split.train, split.validation, split.test, _knowledge_graph(), epochs=1)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                patch("gbdt.analysis.load_ibs_multi_omics_population_dataset", return_value=trajectories) as load_ibs,
+                patch("gbdt.analysis.load_flaredown_population_dataset") as load_flaredown,
+                patch("gbdt.analysis.load_ai4fooddb_temporal_population_dataset") as load_ai4fooddb_temporal,
+                patch("gbdt.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
+                patch("gbdt.analysis.load_foodb_food_items", return_value=[]),
+                patch("gbdt.analysis.train_with_curves", return_value=(model, curve)),
+            ):
+                artifacts = run_full_analysis(
+                    Path(tmpdir) / "analysis_ibs",
+                    dataset="ibs_multi_omics",
+                    epochs=1,
+                    skip_off_policy=True,
+                    skip_report=True,
+                    skip_plots=True,
+                    final_test=True,
+                )
+
+        self.assertTrue(load_ibs.called)
+        self.assertFalse(load_flaredown.called)
+        self.assertFalse(load_ai4fooddb_temporal.called)
+        merged = artifacts.cohort_evaluation["train"] | artifacts.cohort_evaluation["validation"] | artifacts.cohort_evaluation["test"]
+        self.assertIn("ibs_multi_omics", merged)
 
 
 if __name__ == "__main__":

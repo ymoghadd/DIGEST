@@ -29,6 +29,7 @@ PRETRAIN_COUPLING_HORIZON="${PRETRAIN_COUPLING_HORIZON:-2}"
 COUPLING_DEADZONE="${COUPLING_DEADZONE:-0.05}"
 COUPLING_DIR_SCALE="${COUPLING_DIR_SCALE:-8.0}"
 COUPLING_AUX_REG_WEIGHT="${COUPLING_AUX_REG_WEIGHT:-0.0}"
+ADAPTIVE_COUPLING_LOSS_WEIGHT="${ADAPTIVE_COUPLING_LOSS_WEIGHT:-0.01}"
 COUPLING_BASELINE_MODE="${COUPLING_BASELINE_MODE:-current}"
 SELECT_BEST_BY_COUPLING="${SELECT_BEST_BY_COUPLING:-1}"
 USE_META_COUPLING_POLICY="${USE_META_COUPLING_POLICY:-0}"
@@ -68,12 +69,14 @@ if [[ "$RUN_PRETRAIN" == "1" ]]; then
     --foodb-root "$FOODB_ROOT"
     --foodatlas-root "$FOODATLAS_ROOT"
     --epochs "$PRETRAIN_EPOCHS"
+    --coupling on
     --cross-domain-direction both
     --coupling-target-mode "$COUPLING_TARGET_MODE"
     --coupling-horizon "$PRETRAIN_COUPLING_HORIZON"
     --coupling-deadzone "$COUPLING_DEADZONE"
     --coupling-dir-scale "$COUPLING_DIR_SCALE"
     --coupling-aux-reg-weight "$COUPLING_AUX_REG_WEIGHT"
+      --adaptive-coupling-loss-weight "$ADAPTIVE_COUPLING_LOSS_WEIGHT"
     --coupling-baseline-mode "$COUPLING_BASELINE_MODE"
   )
   if [[ "$DISABLE_COHORT_OFFSETS" == "1" ]]; then
@@ -128,16 +131,19 @@ for horizon in "${coupling_horizon_array[@]}"; do
         --coupling-deadzone "$COUPLING_DEADZONE"
         --coupling-dir-scale "$COUPLING_DIR_SCALE"
         --coupling-aux-reg-weight "$COUPLING_AUX_REG_WEIGHT"
+      --adaptive-coupling-loss-weight "$ADAPTIVE_COUPLING_LOSS_WEIGHT"
         --coupling-baseline-mode "$COUPLING_BASELINE_MODE"
       )
       if [[ "$variant" == "none" ]]; then
-        transfer_cmd+=(--disable-cross-domain-coupling)
+        transfer_cmd+=(--coupling off)
+      else
+        transfer_cmd+=(--coupling on)
       fi
       if [[ "$SELECT_BEST_BY_COUPLING" == "1" ]]; then
         transfer_cmd+=(--select-best-by-coupling)
       fi
-      if [[ "$ADAPT_PATIENTS" != "1" ]]; then
-        transfer_cmd+=(--no-adapt-patients)
+      if [[ "$ADAPT_PATIENTS" == "1" ]]; then
+        transfer_cmd+=(--adapt-patients)
       fi
       if [[ "$DISABLE_COHORT_OFFSETS" == "1" ]]; then
         transfer_cmd+=(--disable-cohort-offsets)

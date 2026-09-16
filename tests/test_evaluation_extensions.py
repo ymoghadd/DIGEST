@@ -22,6 +22,7 @@ from gbdt.evaluation import (
     evaluate_model,
     evaluate_recommendation_outcomes,
     evaluate_recommendation_policy_offline,
+    residual_coupling_diagnostic,
     paired_wilcoxon_signed_rank,
     run_ablation_suite,
     run_proxy_robustness_suite,
@@ -127,6 +128,32 @@ def _knowledge_graph() -> MechanisticKnowledgeGraph:
 
 
 class EvaluationExtensionsTest(unittest.TestCase):
+    def test_residual_coupling_diagnostic_is_residual_on_residual(self) -> None:
+        trajectory = PatientTrajectory(
+            patient_id="u",
+            observations=[
+                PatientObservation(i, FoodItem(f"f{i}", "meal", {}), SymptomState(
+                    gi={"bloating": float(i % 2)},
+                    mh={"anxiety": float((i + 1) % 2)},
+                ), ContextFeatures())
+                for i in range(1, 6)
+            ],
+        )
+        model = JointSymptomRiskModel(
+            knowledge_graph=MechanisticKnowledgeGraph(),
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                intercept_gi={"bloating": 0.0},
+                intercept_mh={"anxiety": 0.0},
+            ),
+        )
+
+        result = residual_coupling_diagnostic([trajectory], model)
+
+        self.assertIn("r_mh[i,t+1]", result["equations"]["gi_to_mh"])
+        self.assertEqual(result["gi_to_mh"]["transition_count"], 3)
+
     def test_candidate_foods_fall_back_to_raw_compound_similarity(self) -> None:
         kg = MechanisticKnowledgeGraph(compound_to_family={}, family_to_pathway={})
         anchor = FoodItem("a", "anchor", {"fiber": 2.0, "water": 1.0})
@@ -146,6 +173,32 @@ class EvaluationExtensionsTest(unittest.TestCase):
         matched = _matched_action_id(target, [far, close], kg)
 
         self.assertEqual(matched, "close")
+
+    def test_burden_rmse_is_pooled_across_transitions(self) -> None:
+        trajectory = PatientTrajectory(
+            patient_id="u",
+            observations=[
+                PatientObservation(1, FoodItem("f1", "meal", {}), SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})),
+                PatientObservation(2, FoodItem("f2", "meal", {}), SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 0.0})),
+                PatientObservation(3, FoodItem("f3", "meal", {}), SymptomState(gi={"bloating": 0.0}, mh={"anxiety": 1.0})),
+            ],
+        )
+        model = JointSymptomRiskModel(
+            knowledge_graph=MechanisticKnowledgeGraph(),
+            parameters=PatientParameters(
+                gi_symptoms=["bloating"],
+                mh_symptoms=["anxiety"],
+                intercept_gi={"bloating": -8.0},
+                intercept_mh={"anxiety": -8.0},
+                intercept_gi_burden=-8.0,
+                intercept_mh_burden=-8.0,
+            ),
+        )
+
+        summary = evaluate_model([trajectory], model, adapt_patients=False)
+
+        self.assertNotAlmostEqual(summary.mh_short_horizon_burden_mae, summary.mh_short_horizon_burden_rmse)
+        self.assertGreater(summary.mh_short_horizon_burden_rmse, summary.mh_short_horizon_burden_mae)
 
     def test_evaluate_model_splits_explicit_coupling_from_cross_domain_dependence(self) -> None:
         kg = MechanisticKnowledgeGraph(

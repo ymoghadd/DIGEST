@@ -1,0 +1,3 @@
+[console_scripts]
+gbdt-run-analysis = gbdt.analysis:main
+gbdt-stage-datasets = gbdt.data_sources:main
