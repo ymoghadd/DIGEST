@@ -101,6 +101,12 @@ class ModelComponentConfig:
     fixed_coupling_coefficient: float | None = None
     constrain_positive_coupling: bool = False
     adaptive_coupling_loss_weight: float = DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT
+    use_learned_longitudinal_state: bool = False
+    transformer_hidden_dim: int = 32
+    transformer_layers: int = 1
+    transformer_attention_heads: int = 4
+    transformer_dropout: float = 0.1
+    transformer_time_scales: tuple[float, ...] = (0.25, 1.0, 7.0, 30.0, 90.0, 365.0)
 
     @classmethod
     def longitudinal(cls, **overrides) -> "ModelComponentConfig":
@@ -148,6 +154,12 @@ class ModelComponentConfig:
             "fixed_coupling_coefficient": self.fixed_coupling_coefficient,
             "constrain_positive_coupling": self.constrain_positive_coupling,
             "adaptive_coupling_loss_weight": self.adaptive_coupling_loss_weight,
+            "use_learned_longitudinal_state": self.use_learned_longitudinal_state,
+            "transformer_hidden_dim": self.transformer_hidden_dim,
+            "transformer_layers": self.transformer_layers,
+            "transformer_attention_heads": self.transformer_attention_heads,
+            "transformer_dropout": self.transformer_dropout,
+            "transformer_time_scales": list(self.transformer_time_scales),
         }
 
     @classmethod
@@ -182,9 +194,15 @@ class ModelComponentConfig:
                 else None
             ),
             constrain_positive_coupling=bool(payload.get("constrain_positive_coupling", False)),
-            adaptive_coupling_loss_weight=float(
-                payload.get("adaptive_coupling_loss_weight", DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT)
-            ),
+           adaptive_coupling_loss_weight=float(
+               payload.get("adaptive_coupling_loss_weight", DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT)
+           ),
+            use_learned_longitudinal_state=bool(payload.get("use_learned_longitudinal_state", False)),
+            transformer_hidden_dim=int(payload.get("transformer_hidden_dim", 32)),
+            transformer_layers=int(payload.get("transformer_layers", 1)),
+            transformer_attention_heads=int(payload.get("transformer_attention_heads", 4)),
+            transformer_dropout=float(payload.get("transformer_dropout", 0.1)),
+            transformer_time_scales=tuple(float(x) for x in payload.get("transformer_time_scales", (0.25, 1.0, 7.0, 30.0, 90.0, 365.0))),
         )
 
 
@@ -2602,6 +2620,7 @@ class JointSymptomRiskModel:
     treatment_model: TreatmentAssignmentModel | None = None
     component_config: ModelComponentConfig = field(default_factory=ModelComponentConfig)
     meta_coupling_policy: dict[str, object] | None = None
+    transformer_encoder: object | None = field(default=None, repr=False, compare=False)
 
     @staticmethod
     def _meta_coupling_features(
@@ -2761,6 +2780,63 @@ class JointSymptomRiskModel:
         return equations
 
     def exogenous_noise_variables(self) -> tuple[str, ...]:
+        return tuple(equation.noise for equation in self.structural_equations())
+
+    def _transformer_feature_names(self, trajectories):
+        compounds = sorted(self.knowledge_graph.compound_to_family)
+        families = sorted(self.knowledge_graph.family_to_pathway)
+        pathways = sorted(self.knowledge_graph.pathway_to_domain)
+        contexts = sorted({k for t in trajectories for o in t.observations for k in o.context.values})
+        return compounds, families, pathways, contexts
+
+    def _transformer_vector(self, observation, names):
+        compounds, families, pathways, contexts = names
+        family_values = self.knowledge_graph.family_exposures(observation.food)
+        pathway_values = self.knowledge_graph.pathway_activations_from_families(family_values)
+        values = []
+        for domain, symptoms in (("gi", self.parameters.gi_symptoms), ("mh", self.parameters.mh_symptoms)):
+            values.extend(float(getattr(observation.symptoms, domain).get(s, 0.0)) for s in symptoms)
+        values.extend(float(observation.food.compounds.get(c, 0.0)) for c in compounds)
+        values.extend(float(family_values.get(f, 0.0)) for f in families)
+        values.extend(float(pathway_values.get(p, 0.0)) for p in pathways)
+        values.extend(float(observation.context.values.get(c, 0.0)) for c in contexts)
+        return values
+
+    def fit_longitudinal_transformer(self, trajectories, epochs=8, learning_rate=0.001):
+        """Fit the optional causal state head to next-observation logit residuals."""
+        if not self.component_config.use_learned_longitudinal_state:
+            return self
+        from .longitudinal_transformer import CausalLongitudinalTransformer, LongitudinalTransformerConfig, require_torch
+        require_torch()
+        import torch
+        names = self._transformer_feature_names(trajectories)
+        heads = [("gi", s) for s in self.parameters.gi_symptoms] + [("mh", s) for s in self.parameters.mh_symptoms]
+        self.transformer_encoder = CausalLongitudinalTransformer(len(self._transformer_vector(trajectories[0].observations[0], names)), len(heads), LongitudinalTransformerConfig(enabled=True, hidden_dim=self.component_config.transformer_hidden_dim, layers=self.component_config.transformer_layers, attention_heads=self.component_config.transformer_attention_heads, dropout=self.component_config.transformer_dropout, time_scales=self.component_config.transformer_time_scales))
+        self.transformer_encoder.feature_names = names
+        optimizer = torch.optim.Adam(self.transformer_encoder.parameters(), lr=learning_rate)
+        self.transformer_encoder.train()
+        for _ in range(epochs):
+            losses = []
+            for trajectory in trajectories:
+                for i in range(1, len(trajectory.observations)):
+                    prefix = trajectory.observations[:i]
+                    x = torch.tensor([[self._transformer_vector(o, names) for o in prefix]], dtype=torch.float32)
+                    elapsed = torch.tensor([[float(o.time_index - prefix[0].time_index) for o in prefix]], dtype=torch.float32)
+                    base = self._predict_without_transformer(prefix[-1], trajectory.observations[i].food, prefix)
+                    target = torch.tensor([[_logit(float(getattr(trajectory.observations[i].symptoms, d).get(s, 0.5))) for d,s in heads]], dtype=torch.float32) - torch.tensor([base], dtype=torch.float32)
+                    loss = torch.mean((self.transformer_encoder.delta(x, elapsed) - target) ** 2)
+                    optimizer.zero_grad(); loss.backward(); optimizer.step(); losses.append(loss)
+        self.transformer_encoder.eval()
+        return self
+
+    def _predict_without_transformer(self, previous, food, history):
+        encoder = self.transformer_encoder
+        self.transformer_encoder = None
+        try:
+            logits = self._structural_logits(food.compounds, previous.symptoms, previous.context, history)
+            return [logits[0][s] for s in self.parameters.gi_symptoms] + [logits[1][s] for s in self.parameters.mh_symptoms]
+        finally:
+            self.transformer_encoder = encoder
         return tuple(equation.noise for equation in self.structural_equations())
 
     def _structural_logits(
@@ -2980,6 +3056,17 @@ class JointSymptomRiskModel:
                 food, previous_symptoms, context, history, remove_families)
         gi, mh, gi_burden, mh_burden = self._structural_logits(
             food.compounds, previous_symptoms, context, history, remove_families)
+        if self.component_config.use_learned_longitudinal_state and self.transformer_encoder is not None and history:
+            import torch
+            names = getattr(self.transformer_encoder, "feature_names", None)
+            if names is not None:
+                prefix = list(history)
+                x = torch.tensor([[self._transformer_vector(o, names) for o in prefix]], dtype=torch.float32)
+                elapsed = torch.tensor([[float(o.time_index - prefix[0].time_index) for o in prefix]], dtype=torch.float32)
+                with torch.no_grad():
+                    delta = self.transformer_encoder.delta(x, elapsed)[0].tolist()
+                for symptom, value in zip(self.parameters.gi_symptoms, delta[:len(self.parameters.gi_symptoms)]): gi[symptom] += value
+                for symptom, value in zip(self.parameters.mh_symptoms, delta[len(self.parameters.gi_symptoms):]): mh[symptom] += value
         if not self._gi_burden_head_active():
             gi_burden = _logit(_symptom_burden({k: _sigmoid(v) for k, v in gi.items()}))
         if not self._mh_burden_head_active():
@@ -3885,7 +3972,8 @@ class JointSymptomRiskModel:
             "parameters": self.parameters.to_dict(),
             "treatment_model": self.treatment_model.to_dict() if self.treatment_model is not None else None,
             "component_config": self.component_config.to_dict(),
-            "meta_coupling_policy": self.meta_coupling_policy,
+           "meta_coupling_policy": self.meta_coupling_policy,
+            "transformer_enabled": bool(self.component_config.use_learned_longitudinal_state and self.transformer_encoder is not None),
             "knowledge_graph": {
                 "compound_to_family": self.knowledge_graph.compound_to_family,
                 "compound_aliases": self.knowledge_graph.compound_aliases,
@@ -3919,8 +4007,8 @@ class JointSymptomRiskModel:
             parameters=parameters,
             treatment_model=treatment_model,
             component_config=component_config,
-            meta_coupling_policy=payload.get("meta_coupling_policy") if isinstance(payload.get("meta_coupling_policy"), dict) else None,
-        )
+           meta_coupling_policy=payload.get("meta_coupling_policy") if isinstance(payload.get("meta_coupling_policy"), dict) else None,
+       )
 
     def adapt_to_patient(
         self,
