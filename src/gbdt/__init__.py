@@ -71,6 +71,7 @@ from .evaluation import (
 )
 from .knowledge_graph import MechanisticKnowledgeGraph
 from .model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
+from .personalization import FittedPersonalizer, PersonalizationConfig, ResidualPersonalizedModel
 from .recommender import GBDTRecommender
 from .schemas import (
     CandidateFoodScore,
@@ -110,6 +111,9 @@ __all__ = [
     "PairedTestResult",
     "PatientObservation",
     "PatientParameters",
+    "PersonalizationConfig",
+    "FittedPersonalizer",
+    "ResidualPersonalizedModel",
     "PatientTrajectory",
     "PersonalizedCollaborativeFilteringBaseline",
     "PopulationLinearBaseline",

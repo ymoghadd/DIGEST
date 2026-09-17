@@ -291,12 +291,12 @@ def existing_metrics(trajectories, model):
 
 def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_client=None,
                                    adapt_patients=False, food_response_prior=None,
-                                   food_response_mode="signed", patient_adaptation="scale", coefficient_prior=None):
+                                   food_response_mode="signed", patient_adaptation="scale", coefficient_prior=None, personalizer=None):
     """Evaluate recommendations with optional prefix-only patient adaptation."""
     _food_response_candidates(food_response_mode)
-    if patient_adaptation not in ("scale", "coefficients", "hierarchical", "hierarchical_temporal", "hierarchical_residual"):
+    if patient_adaptation not in ("scale", "coefficients", "native", "population", "ridge_residual", "hierarchical", "hierarchical_temporal", "hierarchical_residual"):
         raise ValueError("Unknown patient adaptation method")
-    if adapt_patients and patient_adaptation in ("coefficients", "hierarchical", "hierarchical_temporal", "hierarchical_residual") and coefficient_prior is None:
+    if personalizer is None and adapt_patients and patient_adaptation in ("coefficients", "hierarchical", "hierarchical_temporal", "hierarchical_residual") and coefficient_prior is None:
         raise ValueError("Coefficient adaptation requires a training-only prior")
     foods = food_library()
     rows = []
@@ -308,7 +308,9 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
             previous, target = trajectory.observations[index - 1:index + 1]
             prefix = PatientTrajectory(patient_id=trajectory.patient_id,
                                        observations=trajectory.observations[:index])
-            working_model = (residual_adaptation_model.adapt(model, prefix, coefficient_prior)
+            working_model = (personalizer.for_patient(prefix)
+                             if personalizer is not None else
+                             residual_adaptation_model.adapt(model, prefix, coefficient_prior)
                              if adapt_patients and patient_adaptation == "hierarchical_residual" else
                              temporal_adaptation_model.adapt(model, prefix, coefficient_prior)
                              if adapt_patients and patient_adaptation == "hierarchical_temporal" else
@@ -363,7 +365,7 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                          "food_response_scale": (working_model.food_response_scale
                                                  if adapt_patients and patient_adaptation == "scale" else None),
                          "patient_coefficients": (working_model.coefficients.tolist()
-                                                  if adapt_patients and patient_adaptation in ("coefficients", "hierarchical", "hierarchical_temporal", "hierarchical_residual") else None),
+                                                  if (personalizer is not None or (adapt_patients and patient_adaptation in ("coefficients", "hierarchical", "hierarchical_temporal", "hierarchical_residual"))) and hasattr(working_model, "coefficients") else None),
                          "model_rank": 1 + sorted(objectives, key=lambda food_id: (objectives[food_id], food_id)).index(chosen)})
     if not rows:
         return {"count": 0, "top1_accuracy": 0.0, "mean_regret": 0.0, "observed_action_optimal_fraction": 0.0}
@@ -380,7 +382,8 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
             "patient_adaptation": patient_adaptation,
             "recommendation_objective": "weighted_joint_burden",
             "recommendation_version": ADAPTATION_VERSION,
-            "recommendation_model": ("hierarchical_temporal_observed_dynamics" if adapt_patients and patient_adaptation == "hierarchical_temporal"
+            "recommendation_model": ("longitudinal_population_plus_" + personalizer.config.method if personalizer is not None
+                                     else "hierarchical_temporal_observed_dynamics" if adapt_patients and patient_adaptation == "hierarchical_temporal"
                                      else "hierarchical_observed_dynamics" if adapt_patients and patient_adaptation == "hierarchical"
                                      else "population_with_" + patient_adaptation if adapt_patients else "population"),
             "prediction_rmse": {domain: (squared_error[domain] / max(value_counts[domain], 1)) ** 0.5

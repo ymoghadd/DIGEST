@@ -22,7 +22,7 @@ from gbdt.model import (ModelComponentConfig, PatientParameters, JointSymptomRis
 
 
 def variants():
-    base = ModelComponentConfig(use_patient_warmup=False)
+    base = ModelComponentConfig.longitudinal(use_patient_warmup=False)
     result = {"reference": (base, {})}
     for name, field in {
         "no_compounds": "use_compound_features", "no_families": "use_family_features",
@@ -126,34 +126,32 @@ def check_space(root):
         raise RuntimeError("Stopping to preserve at least 3 GiB free disk space")
 
 
-def evaluate_recommendations(dataset, train, validation, model, policy="coefficients"):
-    """Adapt from training priors and observed prefixes; retain the population control.
-
-    This is a separate decision layer. Population symptom-MSE ablations remain
-    unchanged and must not be interpreted as end-to-end adaptation ablations.
-    """
-    from gbdt.synthetic.adaptation import fit_prior
+def evaluate_recommendations(dataset, train, validation, model, policy="population"):
+    """Evaluate recommendation policies over the identical validation split."""
     from gbdt.synthetic.evaluation import evaluate_existing_recommender
-
-    if policy not in ("coefficients", "population", "hierarchical_residual"):
-        raise ValueError("Unknown recommendation policy")
     if {t.patient_id for t in train} & {t.patient_id for t in validation}:
         raise ValueError("Recommendation prior training and validation patients must be disjoint")
     population = evaluate_existing_recommender(dataset, validation, model)
     if policy == "population":
         return population, None, None
-    config = model.component_config
-    use_food_features = any((config.use_compound_features, config.use_family_features,
-                             config.use_pathway_features))
-    if policy == "hierarchical_residual":
-        from gbdt.synthetic.hierarchical_residual import fit_prior as fit_residual_prior
-        prior = fit_residual_prior(model, train)
-    else:
-        prior = fit_prior(model, train, use_food_features=use_food_features)
-    adapted = evaluate_existing_recommender(
-        dataset, validation, model, adapt_patients=True,
-        patient_adaptation=policy, coefficient_prior=prior)
-    return adapted, population, prior
+    if policy in ("coefficients", "hierarchical_residual"):
+        if policy == "coefficients":
+            from gbdt.synthetic.adaptation import fit_prior
+            config = model.component_config
+            prior = fit_prior(model, train, use_food_features=any((config.use_compound_features, config.use_family_features, config.use_pathway_features)))
+        else:
+            from gbdt.synthetic.hierarchical_residual import fit_prior
+            prior = fit_prior(model, train)
+        adapted = evaluate_existing_recommender(dataset, validation, model, adapt_patients=True,
+                                                 patient_adaptation=policy, coefficient_prior=prior)
+        return adapted, population, prior
+    from gbdt.personalization import FittedPersonalizer, PersonalizationConfig
+    if policy not in ("native", "ridge_residual"):
+        raise ValueError("Unknown recommendation policy")
+    fitted = FittedPersonalizer.fit(model, train, PersonalizationConfig(method=policy))
+    adapted = evaluate_existing_recommender(dataset, validation, model, adapt_patients=True,
+                                             patient_adaptation=policy, personalizer=fitted)
+    return adapted, population, fitted.prior
 
 
 def main():
@@ -165,8 +163,8 @@ def main():
     parser.add_argument("--observations", type=int, default=50)
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--learning-rate", type=float, default=.001)
-    parser.add_argument("--recommendation-policy", choices=("coefficients", "population", "hierarchical_residual"),
-                        default="coefficients", help="Synthetic recommendations: prefix food coefficients (default), hierarchical residual corrections retaining the population model, or population-only control.")
+    parser.add_argument("--recommendation-policy", choices=("population", "native", "ridge_residual", "hierarchical_residual"),
+                        default="population", help="Recommendation personalization variant.")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--variants", nargs="+", choices=list(variants()), default=list(variants()))
     args = parser.parse_args()

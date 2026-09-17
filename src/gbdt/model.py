@@ -80,6 +80,12 @@ class ModelComponentConfig:
     use_family_features: bool = True
     use_pathway_features: bool = True
     use_symptom_history: bool = True
+    use_short_symptom_history: bool = True
+    use_exposure_history: bool = True
+    use_time_features: bool = True
+    # None preserves the legacy checkpoint flag. These are observed summaries,
+    # not a learned latent state or a state-space transition.
+    use_patient_state_summaries: bool | None = None
     use_context_variables: bool = True
     use_temporal_recurrence: bool = True
     use_cross_domain_coupling: bool = False
@@ -96,6 +102,18 @@ class ModelComponentConfig:
     constrain_positive_coupling: bool = False
     adaptive_coupling_loss_weight: float = DEFAULT_ADAPTIVE_COUPLING_LOSS_WEIGHT
 
+    @classmethod
+    def longitudinal(cls, **overrides) -> "ModelComponentConfig":
+        """Main backbone; historical checkpoint defaults remain load-compatible."""
+        values = dict(use_patient_warmup=False, use_cross_domain_coupling=True,
+                      cross_domain_direction="both")
+        values.update(overrides)
+        return cls(**values)
+
+    def patient_state_summaries_enabled(self) -> bool:
+        return (self.use_latent_patient_state if self.use_patient_state_summaries is None
+                else self.use_patient_state_summaries)
+
     def gi_to_mh_enabled(self) -> bool:
         return self.use_cross_domain_coupling and self.cross_domain_direction in ("both", "gi_to_mh", "adaptive")
 
@@ -105,12 +123,16 @@ class ModelComponentConfig:
     def adaptive_coupling_enabled(self) -> bool:
         return self.use_cross_domain_coupling and self.cross_domain_direction == "adaptive"
 
-    def to_dict(self) -> dict[str, bool | str | float]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "use_compound_features": self.use_compound_features,
             "use_family_features": self.use_family_features,
             "use_pathway_features": self.use_pathway_features,
             "use_symptom_history": self.use_symptom_history,
+            "use_short_symptom_history": self.use_short_symptom_history,
+            "use_exposure_history": self.use_exposure_history,
+            "use_time_features": self.use_time_features,
+            "use_patient_state_summaries": self.use_patient_state_summaries,
             "use_context_variables": self.use_context_variables,
             "use_temporal_recurrence": self.use_temporal_recurrence,
             "use_cross_domain_coupling": self.use_cross_domain_coupling,
@@ -137,6 +159,11 @@ class ModelComponentConfig:
             use_family_features=bool(payload.get("use_family_features", True)),
             use_pathway_features=bool(payload.get("use_pathway_features", True)),
             use_symptom_history=bool(payload.get("use_symptom_history", True)),
+            use_short_symptom_history=bool(payload.get("use_short_symptom_history", True)),
+            use_exposure_history=bool(payload.get("use_exposure_history", True)),
+            use_time_features=bool(payload.get("use_time_features", True)),
+            use_patient_state_summaries=(None if payload.get("use_patient_state_summaries") is None
+                                         else bool(payload["use_patient_state_summaries"])),
             use_context_variables=bool(payload.get("use_context_variables", True)),
             use_temporal_recurrence=bool(payload.get("use_temporal_recurrence", True)),
             use_cross_domain_coupling=bool(payload.get("use_cross_domain_coupling", False)),
@@ -597,6 +624,7 @@ def _history_family_feature_values(
     knowledge_graph: MechanisticKnowledgeGraph,
     *,
     include_distributed_lags: bool = True,
+    include_exposure_history: bool = True,
 ) -> dict[str, float]:
     if not history:
         return {}
@@ -620,6 +648,8 @@ def _history_family_feature_values(
         features[f"hist_family::{family}::delta_3_7"] = (
             features[f"hist_family::{family}::mean_3"] - features[f"hist_family::{family}::mean_7"]
         )
+    if not include_exposure_history:
+        features.clear()
     if include_distributed_lags:
         time_gaps = _time_gap_values(history)
         recency_days = [0.0]
@@ -660,6 +690,11 @@ def _history_family_feature_values(
 
 
 def _latent_patient_state_values(history: Sequence[PatientObservation]) -> dict[str, float]:
+    """Compatibility name for deterministic observed patient-state summaries."""
+    return _patient_state_summary_values(history)
+
+
+def _patient_state_summary_values(history: Sequence[PatientObservation]) -> dict[str, float]:
     if not history:
         return {
             "latent_state::gi_level": 0.0,
@@ -924,11 +959,17 @@ def _compose_model_context(
     use_pathway_features: bool = True,
     use_latent_patient_state: bool = True,
     target_domain: str | None = None,
+    use_short_symptom_history: bool = True,
+    use_time_features: bool = True,
 ) -> dict[str, float]:
     features = dict(base_context_values) if use_context_variables else {}
+    if not use_time_features:
+        features = {key: value for key, value in features.items()
+                    if "time_gap" not in key and key not in ("time_index", "prev_ctx::time_index")}
     if use_symptom_history:
-        features.update(_shared_history_feature_values(history))
-        if target_domain is not None:
+        if use_time_features:
+            features.update(_shared_history_feature_values(history))
+        if use_short_symptom_history and target_domain is not None:
             features.update(_domain_history_feature_values(history, target_domain))
         if use_latent_patient_state:
             features.update(_latent_patient_state_values(history))
@@ -2023,6 +2064,7 @@ class PatientParameters:
                     self,
                     knowledge_graph,
                     include_distributed_lags=config.use_distributed_lag_features,
+                    include_exposure_history=config.use_exposure_history,
                 )
                 if config.use_symptom_history
                 else {}
@@ -2035,7 +2077,9 @@ class PatientParameters:
                 use_context_variables=config.use_context_variables,
                 use_symptom_history=config.use_symptom_history,
                 use_pathway_features=config.use_pathway_features,
-                use_latent_patient_state=config.use_latent_patient_state,
+                use_latent_patient_state=config.patient_state_summaries_enabled(),
+                use_short_symptom_history=config.use_short_symptom_history,
+                use_time_features=config.use_time_features,
                 target_domain="gi",
             )
             mh_context_values = _compose_model_context(
@@ -2046,7 +2090,9 @@ class PatientParameters:
                 use_context_variables=config.use_context_variables,
                 use_symptom_history=config.use_symptom_history,
                 use_pathway_features=config.use_pathway_features,
-                use_latent_patient_state=config.use_latent_patient_state,
+                use_latent_patient_state=config.patient_state_summaries_enabled(),
+                use_short_symptom_history=config.use_short_symptom_history,
+                use_time_features=config.use_time_features,
                 target_domain="mh",
             )
             cohort = _cohort_from_context(base_context_values)
@@ -2762,6 +2808,7 @@ class JointSymptomRiskModel:
                 self.parameters,
                 self.knowledge_graph,
                 include_distributed_lags=self.component_config.use_distributed_lag_features,
+                    include_exposure_history=self.component_config.use_exposure_history,
             )
             if self.component_config.use_symptom_history
             else {}
@@ -2774,7 +2821,9 @@ class JointSymptomRiskModel:
             use_context_variables=self.component_config.use_context_variables,
             use_symptom_history=self.component_config.use_symptom_history,
             use_pathway_features=self.component_config.use_pathway_features,
-            use_latent_patient_state=self.component_config.use_latent_patient_state,
+            use_latent_patient_state=self.component_config.patient_state_summaries_enabled(),
+                use_short_symptom_history=self.component_config.use_short_symptom_history,
+                use_time_features=self.component_config.use_time_features,
             target_domain="gi",
         )
         mh_context_values = _compose_model_context(
@@ -2785,7 +2834,9 @@ class JointSymptomRiskModel:
             use_context_variables=self.component_config.use_context_variables,
             use_symptom_history=self.component_config.use_symptom_history,
             use_pathway_features=self.component_config.use_pathway_features,
-            use_latent_patient_state=self.component_config.use_latent_patient_state,
+            use_latent_patient_state=self.component_config.patient_state_summaries_enabled(),
+                use_short_symptom_history=self.component_config.use_short_symptom_history,
+                use_time_features=self.component_config.use_time_features,
             target_domain="mh",
         )
         cohort = _cohort_from_context(base_context_values)
@@ -2889,6 +2940,59 @@ class JointSymptomRiskModel:
             mh_burden_linear += self.parameters.patient_head_mh_burden.get(patient_id, 0.0)
         return gi_linear, mh_linear, gi_burden_linear, mh_burden_linear
 
+    def _gi_burden_head_active(self) -> bool:
+        return (
+            abs(self.parameters.intercept_gi_burden) > 1e-12
+            or any(abs(value) > 1e-12 for weights in (
+                self.parameters.alpha_gi_burden,
+                self.parameters.beta_gi_burden,
+                self.parameters.gamma_gi_burden,
+                self.parameters.psi_gi_burden,
+                self.parameters.omega_gi_burden,
+                self.parameters.delta_gi_burden,
+                self.parameters.eta_gi_burden,
+                self.parameters.cohort_head_gi_burden,
+            ) for value in weights.values())
+        )
+
+    def _mh_burden_head_active(self) -> bool:
+        return (
+            abs(self.parameters.intercept_mh_burden) > 1e-12
+            or any(abs(value) > 1e-12 for weights in (
+                self.parameters.alpha_mh_burden, self.parameters.beta_mh_burden,
+                self.parameters.lambda_mh_burden, self.parameters.rho_mh_burden,
+                self.parameters.omega_mh_burden, self.parameters.delta_mh_burden,
+                self.parameters.eta_mh_burden, self.parameters.cohort_head_mh_burden,
+            ) for value in weights.values())
+        )
+
+    def predict_next_logits(self, food, previous_symptoms, context=None, history=None,
+                            remove_families=None):
+        """Population logits for separate symptom and burden heads.
+
+        Personalization adds residuals here; it never replaces the graph/history
+        predictor. Optional proxy blending is represented on its effective logit
+        scale. The main longitudinal configuration leaves that proxy disabled.
+        """
+        if self.component_config.use_meta_coupling_policy and self.meta_coupling_policy is not None:
+            direction = self._select_meta_coupling_direction(food.compounds, previous_symptoms, context, history)
+            return self._with_coupling_direction(direction).predict_next_logits(
+                food, previous_symptoms, context, history, remove_families)
+        gi, mh, gi_burden, mh_burden = self._structural_logits(
+            food.compounds, previous_symptoms, context, history, remove_families)
+        if not self._gi_burden_head_active():
+            gi_burden = _logit(_symptom_burden({k: _sigmoid(v) for k, v in gi.items()}))
+        if not self._mh_burden_head_active():
+            mh_burden = _logit(_mh_burden({k: _sigmoid(v) for k, v in mh.items()}))
+        if self.component_config.use_temporal_proxy and self._temporal_proxy_risk(
+                food.compounds, previous_symptoms, context) is not None:
+            risk = self.solve_structural_equations(food.compounds, previous_symptoms, context,
+                                                    history, remove_families)
+            return ({k: _logit(v) for k, v in risk.gi.items()},
+                    {k: _logit(v) for k, v in risk.mh.items()},
+                    _logit(risk.gi_burden), _logit(risk.mh_burden))
+        return gi, mh, gi_burden, mh_burden
+
     def solve_structural_equations(
         self,
         compounds: dict[str, float],
@@ -2909,21 +3013,11 @@ class JointSymptomRiskModel:
         mh_prob = {symptom: _sigmoid(value) for symptom, value in mh_linear.items()}
         gi_burden_prob = _sigmoid(gi_burden_linear)
         mh_burden_prob = _sigmoid(mh_burden_linear)
-        gi_burden_head_active = (
-            abs(self.parameters.intercept_gi_burden) > 1e-12
-            or any(abs(value) > 1e-12 for weights in (
-                self.parameters.alpha_gi_burden,
-                self.parameters.beta_gi_burden,
-                self.parameters.gamma_gi_burden,
-                self.parameters.psi_gi_burden,
-                self.parameters.omega_gi_burden,
-                self.parameters.delta_gi_burden,
-                self.parameters.eta_gi_burden,
-                self.parameters.cohort_head_gi_burden,
-            ) for value in weights.values())
-        )
+        gi_burden_head_active = self._gi_burden_head_active()
         if not gi_burden_head_active:
             gi_burden_prob = _symptom_burden(gi_prob)
+        if not self._mh_burden_head_active():
+            mh_burden_prob = _mh_burden(mh_prob)
         temporal_proxy_risk = (
             self._temporal_proxy_risk(compounds, previous_symptoms, context)
             if self.component_config.use_temporal_proxy
@@ -3393,6 +3487,7 @@ class JointSymptomRiskModel:
                 self.parameters,
                 self.knowledge_graph,
                 include_distributed_lags=self.component_config.use_distributed_lag_features,
+                    include_exposure_history=self.component_config.use_exposure_history,
             )
             if self.component_config.use_symptom_history
             else {}
@@ -3405,7 +3500,9 @@ class JointSymptomRiskModel:
             use_context_variables=self.component_config.use_context_variables,
             use_symptom_history=self.component_config.use_symptom_history,
             use_pathway_features=self.component_config.use_pathway_features,
-            use_latent_patient_state=self.component_config.use_latent_patient_state,
+            use_latent_patient_state=self.component_config.patient_state_summaries_enabled(),
+                use_short_symptom_history=self.component_config.use_short_symptom_history,
+                use_time_features=self.component_config.use_time_features,
             target_domain="gi",
         )
         mh_context_values = _compose_model_context(
@@ -3416,7 +3513,9 @@ class JointSymptomRiskModel:
             use_context_variables=self.component_config.use_context_variables,
             use_symptom_history=self.component_config.use_symptom_history,
             use_pathway_features=self.component_config.use_pathway_features,
-            use_latent_patient_state=self.component_config.use_latent_patient_state,
+            use_latent_patient_state=self.component_config.patient_state_summaries_enabled(),
+                use_short_symptom_history=self.component_config.use_short_symptom_history,
+                use_time_features=self.component_config.use_time_features,
             target_domain="mh",
         )
         cohort = _cohort_from_context(base_context_values)
