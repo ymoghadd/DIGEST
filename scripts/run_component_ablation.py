@@ -126,12 +126,47 @@ def check_space(root):
         raise RuntimeError("Stopping to preserve at least 3 GiB free disk space")
 
 
-def evaluate_recommendations(dataset, train, validation, model, policy="population"):
+def _write_ranking_margin_trace(root, seed, split, recommendation):
+    import csv
+    rows = []
+    for row in (recommendation or {}).get("rows", []):
+        predicted = row.get("predicted_objectives", {})
+        population = row.get("population_objectives", {})
+        oracle = row.get("oracle_objectives", {})
+        preferred = row["oracle_optimal_food_id"]
+        for alternative in sorted(set(predicted) - {preferred}):
+            if preferred not in predicted or alternative not in oracle:
+                continue
+            rows.append({"split": split, "seed": seed, "patient_id": row["patient_id"],
+                         "target_index": row["target_index"], "prefix_length": row.get("prefix_length"),
+                         "preferred_food": preferred, "alternative_food": alternative,
+                         "global_oracle_food": preferred, "preferred_is_global_oracle": True,
+                         "oracle_preferred_objective": oracle[preferred],
+                         "oracle_alternative_objective": oracle[alternative],
+                         "oracle_margin": oracle[alternative] - oracle[preferred],
+                         "population_preferred_objective": population.get(preferred),
+                         "population_alternative_objective": population.get(alternative),
+                         "population_margin": population.get(alternative, 0.0) - population.get(preferred, 0.0),
+                         "adapted_preferred_objective": predicted[preferred],
+                         "adapted_alternative_objective": predicted[alternative],
+                         "adapted_margin": predicted[alternative] - predicted[preferred],
+                         "residual_margin": (predicted[alternative] - predicted[preferred]) -
+                                            (population.get(alternative, 0.0) - population.get(preferred, 0.0)),
+                         "correct_ordering": predicted[preferred] < predicted[alternative]})
+    if not rows:
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"ranking_margin_trace_{split}_seed{seed}.csv"
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader(); writer.writerows(rows)
+
+def evaluate_recommendations(dataset, train, validation, model, policy="population", ranking_weight=0.0, ranking_mode="balanced", state_compound_interactions=False, trace_root=None, trace_seed=None, residual_calibration_mode="none", lambda_gate=0.01, candidate_calibration_mode="none", lambda_calibration=0.1, learn_alpha=False, alpha_regularization=0.1, learn_coupling_gates=False, coupling_gate_regularization=0.1):
     """Evaluate recommendation policies over the identical validation split."""
     from gbdt.synthetic.evaluation import evaluate_existing_recommender
     if {t.patient_id for t in train} & {t.patient_id for t in validation}:
         raise ValueError("Recommendation prior training and validation patients must be disjoint")
-    population = evaluate_existing_recommender(dataset, validation, model)
+    population = evaluate_existing_recommender(dataset, validation, model, alpha=0.5, oracle_alpha=0.5)
     if policy == "population":
         return population, None, None
     if policy in ("coefficients", "hierarchical_residual"):
@@ -141,9 +176,41 @@ def evaluate_recommendations(dataset, train, validation, model, policy="populati
             prior = fit_prior(model, train, use_food_features=any((config.use_compound_features, config.use_family_features, config.use_pathway_features)))
         else:
             from gbdt.synthetic.hierarchical_residual import fit_prior
-            prior = fit_prior(model, train)
-        adapted = evaluate_existing_recommender(dataset, validation, model, adapt_patients=True,
-                                                 patient_adaptation=policy, coefficient_prior=prior)
+            prior = fit_prior(model, train, dataset=dataset, ranking_weight=ranking_weight, ranking_mode=ranking_mode, state_compound_interactions=state_compound_interactions)
+        scoring_model = model
+        if learn_coupling_gates:
+            from gbdt.synthetic.coupling_gates import fit_global_gates
+            scoring_model = fit_global_gates(dataset, train, model, regularization=coupling_gate_regularization)
+            prior = dict(prior)
+            prior["coupling_gates"] = {"gi_to_mh": scoring_model.gi_to_mh,
+                                          "mh_to_gi": scoring_model.mh_to_gi}
+        alpha = 0.5
+        if learn_alpha:
+            from gbdt.synthetic.alpha_calibration import fit_global_alpha
+            alpha = fit_global_alpha(dataset, train, model, prior, regularization=alpha_regularization, oracle_alpha=0.5)
+            prior = dict(prior)
+            prior["recommendation_alpha"] = alpha
+        gate = None
+        if residual_calibration_mode == "global_gate":
+            from gbdt.synthetic.residual_calibration import fit_global_gate, train_examples
+            gate = fit_global_gate(train_examples(dataset, train, model, prior), regularization=lambda_gate)
+            prior = dict(prior)
+            prior["residual_calibration"] = gate.to_dict()
+        calibrator = None
+        if candidate_calibration_mode == "global_linear":
+            from gbdt.synthetic.candidate_calibration import fit_from_training
+            calibrator = fit_from_training(dataset, train, model, prior, regularization=lambda_calibration)
+            prior = dict(prior)
+            prior["candidate_calibration"] = calibrator.to_dict()
+        adapted = evaluate_existing_recommender(dataset, validation, scoring_model, alpha=alpha, adapt_patients=True,
+                                                 patient_adaptation=policy, coefficient_prior=prior,
+                                                 diagnostic=(trace_root is not None), residual_gate=gate,
+                                                 candidate_calibrator=calibrator)
+        if trace_root is not None:
+            training_trace = evaluate_existing_recommender(dataset, train, model, adapt_patients=True,
+                                                           patient_adaptation=policy, coefficient_prior=prior, diagnostic=True)
+            _write_ranking_margin_trace(trace_root, trace_seed, "train", training_trace)
+            _write_ranking_margin_trace(trace_root, trace_seed, "validation", adapted)
         return adapted, population, prior
     from gbdt.personalization import FittedPersonalizer, PersonalizationConfig
     if policy not in ("native", "ridge_residual"):
@@ -165,6 +232,29 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=.001)
     parser.add_argument("--recommendation-policy", choices=("population", "native", "ridge_residual", "hierarchical_residual"),
                         default="population", help="Recommendation personalization variant.")
+    parser.add_argument("--ranking-loss-weight", type=float, default=0.0,
+                        help="Train-only synthetic oracle pairwise ranking-loss weight for hierarchical residual adaptation.")
+    parser.add_argument("--ranking-mode", choices=("balanced", "class_conditioned", "residual_margin"), default="balanced")
+    parser.add_argument("--state-compound-interactions", action="store_true",
+                        help="Add Transformer-state by compound interactions to the residual adapter.")
+    parser.add_argument("--residual-calibration", choices=("none", "global_gate"), default="none",
+                        help="Optional global post-adapter residual calibration gate.")
+    parser.add_argument("--lambda-gate", type=float, default=0.1,
+                        help="Gate regularization toward one.")
+    parser.add_argument("--candidate-calibration", choices=("none", "global_linear"), default="none",
+                        help="Optional global additive candidate/state calibration.")
+    parser.add_argument("--lambda-calibration", type=float, default=0.1,
+                        help="L2 regularization for additive candidate calibration.")
+    parser.add_argument("--learn-alpha", action="store_true",
+                        help="Fit one global GI/MH objective weight on training patients; off keeps alpha=0.5.")
+    parser.add_argument("--alpha-regularization", type=float, default=0.1,
+                        help="Regularization toward alpha=0.5 for the optional global alpha fit.")
+    parser.add_argument("--learn-coupling-gates", action="store_true",
+                        help="Fit bounded global GI->MH and MH->GI gates; off preserves the current bidirectional model.")
+    parser.add_argument("--coupling-gate-regularization", type=float, default=0.1,
+                        help="Regularization toward one for global coupling gates.")
+    parser.add_argument("--trace-ranking-margins", action="store_true",
+                        help="Save diagnostic train/validation ranking-margin traces without changing training.")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--variants", nargs="+", choices=list(variants()), default=list(variants()))
     args = parser.parse_args()
@@ -243,7 +333,16 @@ def main():
             recommendation_prior = None
             if synthetic_dataset is not None and model is not None:
                 recommendation, population_recommendation, recommendation_prior = evaluate_recommendations(
-                    synthetic_dataset, train, validation, model, args.recommendation_policy)
+                    synthetic_dataset, train, validation, model, args.recommendation_policy,
+                    ranking_weight=args.ranking_loss_weight, ranking_mode=args.ranking_mode,
+                    state_compound_interactions=args.state_compound_interactions,
+                    residual_calibration_mode=args.residual_calibration, lambda_gate=args.lambda_gate,
+                    candidate_calibration_mode=args.candidate_calibration, lambda_calibration=args.lambda_calibration,
+                    learn_alpha=args.learn_alpha, alpha_regularization=args.alpha_regularization,
+                    learn_coupling_gates=args.learn_coupling_gates,
+                    coupling_gate_regularization=args.coupling_gate_regularization,
+                    trace_root=(root / "diagnostics") if args.trace_ranking_margins else None,
+                    trace_seed=seed)
             row = {"seed": seed, "variant": name, "patients": scores,
                    "metrics": aggregate(scores), "recommendation": recommendation,
                    "population_recommendation": population_recommendation,

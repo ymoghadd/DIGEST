@@ -26,6 +26,7 @@ from . import adaptation as patient_adaptation_model
 from . import hierarchical as hierarchical_adaptation_model
 from . import temporal_hierarchical as temporal_adaptation_model
 from . import hierarchical_residual as residual_adaptation_model
+from . import residual_calibration
 
 
 def benchmark_components():
@@ -289,9 +290,10 @@ def existing_metrics(trajectories, model):
     return result
 
 
-def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_client=None,
+def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_client=None, diagnostic=False,
                                    adapt_patients=False, food_response_prior=None,
-                                   food_response_mode="signed", patient_adaptation="scale", coefficient_prior=None, personalizer=None):
+                                   food_response_mode="signed", patient_adaptation="scale", coefficient_prior=None, personalizer=None,
+                                   residual_gate=None, candidate_calibrator=None, oracle_alpha=0.5):
     """Evaluate recommendations with optional prefix-only patient adaptation."""
     _food_response_candidates(food_response_mode)
     if patient_adaptation not in ("scale", "coefficients", "native", "population", "ridge_residual", "hierarchical", "hierarchical_temporal", "hierarchical_residual"):
@@ -310,7 +312,7 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                                        observations=trajectory.observations[:index])
             working_model = (personalizer.for_patient(prefix)
                              if personalizer is not None else
-                             residual_adaptation_model.adapt(model, prefix, coefficient_prior)
+                             residual_adaptation_model.adapt(model, prefix, coefficient_prior, diagnostic=diagnostic)
                              if adapt_patients and patient_adaptation == "hierarchical_residual" else
                              temporal_adaptation_model.adapt(model, prefix, coefficient_prior)
                              if adapt_patients and patient_adaptation == "hierarchical_temporal" else
@@ -334,8 +336,36 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                                                    history=trajectory.observations[:index], llm_client=llm_client)
             predicted_objectives = {score.food.food_id: score.objective
                                     for score in recommendation.ranked_candidates}
+            population_recommender = GBDTRecommender(model=model, alpha=alpha, rollout_horizon=1,
+                                                     llm_top_k=len(foods), use_anchor_delta_objective=False)
+            population_scores = population_recommender.recommend(
+                foods, previous.symptoms, previous.context,
+                history=trajectory.observations[:index], llm_client=None)
+            population_objectives = {score.food.food_id: score.objective
+                                     for score in population_scores.ranked_candidates}
+            gate_values = {}
+            calibration_corrections = {}
+            if residual_gate is not None:
+                calibrated = {}
+                for food_id, adapted_value in predicted_objectives.items():
+                    features = residual_calibration.feature_vector(
+                        food_id, previous, index, population_objectives[food_id],
+                        adapted_value - population_objectives[food_id])
+                    gate_values[food_id] = residual_gate.gate(features)
+                    calibrated[food_id] = residual_gate.calibrated(
+                        population_objectives[food_id], adapted_value, features)
+                predicted_objectives = calibrated
+            if candidate_calibrator is not None:
+                calibrated = {}
+                for food_id, base_value in predicted_objectives.items():
+                    features = residual_calibration.feature_vector(
+                        food_id, previous, index, population_objectives[food_id],
+                        base_value - population_objectives[food_id])
+                    calibration_corrections[food_id] = candidate_calibrator.correction(features)
+                    calibrated[food_id] = base_value + calibration_corrections[food_id]
+                predicted_objectives = calibrated
             best_predicted = min(predicted_objectives.values())
-            tied_best = sum(abs(value - best_predicted) <= 1e-12
+            tied_best = sum(int(abs(value - best_predicted) <= 1e-12)
                             for value in predicted_objectives.values())
             predicted = working_model.rollout_do_risk(
                 [target.food], previous.symptoms, previous.context, history=prefix.observations)[0]
@@ -345,15 +375,26 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                     value_counts[domain] += 1
             if llm_client is not None and recommendation.selection_source != "llm":
                 raise RuntimeError("Requested LLM did not select a food; refusing model-only fallback")
-            chosen = recommendation.chosen_food.food_id
+            chosen = min(predicted_objectives, key=lambda food_id: (predicted_objectives[food_id], food_id))
             # Consult oracle outcomes only after making the recommendation.
-            label = oracle_recommendation_label(dataset.config, dataset.patients[trajectory.patient_id], record, foods, alpha)
+            label = oracle_recommendation_label(dataset.config, dataset.patients[trajectory.patient_id], record, foods, oracle_alpha)
             objectives = label["candidate_objectives"]
             optimal = float(label["optimal_objective"])
             for food_id, value in objectives.items():
                 constant_food_regret[food_id] += max(0.0, value - optimal)
             rows.append({"patient_id": trajectory.patient_id, "target_index": index,
                          "predicted_objective": predicted_objectives[chosen],
+                         "predicted_objectives": predicted_objectives,
+                         "population_objectives": population_objectives,
+                         "residual_objectives": {food_id: predicted_objectives[food_id] - population_objectives[food_id]
+                                                  for food_id in predicted_objectives},
+                         "gate_values": gate_values if residual_gate is not None else None,
+                         "calibration_corrections": calibration_corrections if candidate_calibrator is not None else None,
+                         "oracle_objectives": objectives,
+                         "prefix_length": index,
+                         "prefix_food_ids": [o.food.food_id for o in prefix.observations],
+                         "prefix_c1_exposure": sum(o.food.compounds.get("synthetic_c1", 0.0) for o in prefix.observations),
+                         "prefix_c2_exposure": sum(o.food.compounds.get("synthetic_c2", 0.0) for o in prefix.observations),
                          "tied_best_count": tied_best,
                          "oracle_optimal_food_id": label["optimal_food_id"],
                          "model_food_id": chosen, "hit": chosen == label["optimal_food_id"],
@@ -366,6 +407,7 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                                                  if adapt_patients and patient_adaptation == "scale" else None),
                          "patient_coefficients": (working_model.coefficients.tolist()
                                                   if (personalizer is not None or (adapt_patients and patient_adaptation in ("coefficients", "hierarchical", "hierarchical_temporal", "hierarchical_residual"))) and hasattr(working_model, "coefficients") else None),
+                         "posterior_diagnostics": getattr(working_model, "posterior_diagnostics", None),
                          "model_rank": 1 + sorted(objectives, key=lambda food_id: (objectives[food_id], food_id)).index(chosen)})
     if not rows:
         return {"count": 0, "top1_accuracy": 0.0, "mean_regret": 0.0, "observed_action_optimal_fraction": 0.0}
@@ -375,7 +417,7 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
             "mean_model_rank": mean(row["model_rank"] for row in rows),
             "choice_counts": {food.food_id: sum(row["model_food_id"] == food.food_id for row in rows)
                               for food in foods},
-            "tied_best_fraction": mean(row["tied_best_count"] > 1 for row in rows),
+            "tied_best_fraction": mean(float(row["tied_best_count"] > 1) for row in rows),
             "constant_food_mean_regret": {food_id: total / len(rows)
                                           for food_id, total in constant_food_regret.items()},
             "adapt_patients": adapt_patients,
