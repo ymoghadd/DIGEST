@@ -41,12 +41,15 @@ def observed_design(model, trajectory, prior):
     return np.asarray(x), np.asarray(y)
 
 
-def _ranking_refine_prior(model, prior, train, dataset, weight, ranking_mode="balanced"):
+def _ranking_refine_prior(model, prior, train, dataset, weight, ranking_mode="balanced",
+                          margin_tau=0.01, margin_cap=0.01, hinge_weight=0.1):
+    """Train-only ranking refinement, with optional hard/near-boundary pair focus."""
     if weight <= 0 or dataset is None:
         return prior
     foods = food_library(); heads = prior["heads"]
     coefficients = np.asarray(prior["coefficients"], dtype=float); anchor = coefficients.copy()
     pair_correct = {f.food_id: 0 for f in foods}; pair_total = {f.food_id: 0 for f in foods}
+    gradient_abs = {f"{a.food_id}>{b.food_id}": 0.0 for a in foods for b in foods if a != b}
     for _ in range(20):
         by_food = {f.food_id: np.zeros_like(coefficients) for f in foods}; counts = {f.food_id: 0 for f in foods}
         for trajectory in train:
@@ -57,10 +60,8 @@ def _ranking_refine_prior(model, prior, train, dataset, weight, ranking_mode="ba
                 label = oracle_recommendation_label(dataset.config, dataset.patients[trajectory.patient_id], record, foods)
                 preferred = label["optimal_food_id"]; scores = {}; population_scores = {}; grads = {}
                 for food in foods:
-                    risk = model.rollout_do_risk([food], previous.symptoms, previous.context,
-                                                  history=trajectory.observations[:index])[0]
-                    row = residual_design(model, food, previous.symptoms, previous.context,
-                                          trajectory.observations[:index], prior)
+                    risk = model.rollout_do_risk([food], previous.symptoms, previous.context, history=trajectory.observations[:index])[0]
+                    row = residual_design(model, food, previous.symptoms, previous.context, trajectory.observations[:index], prior)
                     vals=[]; base_vals=[]; dvals=[]
                     for j,(domain,symptom) in enumerate(heads):
                         base_value=getattr(risk,domain)[symptom]
@@ -69,32 +70,54 @@ def _ranking_refine_prior(model, prior, train, dataset, weight, ranking_mode="ba
                     population_scores[food.food_id]=0.5*(base_vals[0]+base_vals[1])
                     scores[food.food_id]=0.5*(vals[0]+vals[1])
                     grads[food.food_id]=0.5*(dvals[0][:,None]+dvals[1][:,None])
+                candidates=[]
                 for food in foods:
                     if food.food_id == preferred: continue
                     pair_total[preferred] += 1
                     if scores[preferred] < scores[food.food_id]: pair_correct[preferred] += 1
-                    delta=scores[preferred]-scores[food.food_id]
+                    oracle_margin=label["candidate_objectives"][food.food_id]-label["candidate_objectives"][preferred]
+                    predicted_margin=scores[food.food_id]-scores[preferred]
+                    population_margin=population_scores[food.food_id]-population_scores[preferred]
+                    candidates.append((predicted_margin, abs(oracle_margin), food, oracle_margin, grads[food.food_id]-grads[preferred], population_margin))
+                if ranking_mode in ("hard_top1", "hard_top2"):
+                    k=1 if ranking_mode == "hard_top1" else 2
+                    selected=sorted(candidates, key=lambda z: z[0])[:k]
+                    pair_weight=1.0
+                elif ranking_mode == "soft_boundary":
+                    selected=candidates
+                elif ranking_mode == "residual_margin":
+                    selected=candidates
+                else:
+                    selected=candidates
+                for predicted_margin, abs_oracle, food, oracle_margin, margin_grad, population_margin in selected:
                     if ranking_mode == "residual_margin":
-                        oracle_margin=label["candidate_objectives"][food.food_id]-label["candidate_objectives"][preferred]
-                        population_margin=population_scores[food.food_id]-population_scores[preferred]
                         target=oracle_margin-population_margin
-                        predicted=(scores[food.food_id]-scores[preferred])-(population_scores[food.food_id]-population_scores[preferred])
-                        error=predicted-target
-                        huber_grad=error if abs(error) <= 1.0 else (1.0 if error > 0 else -1.0)
-                        contribution=huber_grad*(grads[food.food_id]-grads[preferred])
+                        current=predicted_margin-population_margin
                     else:
-                        factor=1/(1+np.exp(-np.clip(delta,-40,40)))
-                        contribution=factor*(grads[preferred]-grads[food.food_id])
+                        target=oracle_margin; current=predicted_margin
+                    if ranking_mode == "soft_boundary":
+                        pair_weight=float(np.exp(-abs_oracle/max(margin_tau,1e-8)))
+                    else:
+                        pair_weight=1.0
+                    error=current-target
+                    huber_grad=float(np.clip(error,-1.0,1.0))
+                    contribution=pair_weight*huber_grad*margin_grad
+                    if ranking_mode in ("hard_top1", "hard_top2", "soft_boundary"):
+                        target_floor=min(abs(oracle_margin), margin_cap)
+                        if predicted_margin < target_floor:
+                            contribution += pair_weight*hinge_weight*(-margin_grad)
                     by_food[preferred] += contribution; counts[preferred] += 1
+                    gradient_abs[f"{preferred}>{food.food_id}"] += float(np.linalg.norm(contribution))
         active=[k for k,v in counts.items() if v]
         if not active: break
         gradient=sum(by_food[k]/counts[k] for k in active)/len(active) + 0.1*(coefficients-anchor)
         coefficients -= 0.05*float(weight)*gradient
+    total_gradient=sum(gradient_abs.values())
     prior=dict(prior); prior["coefficients"]=coefficients.tolist(); prior["ranking_loss_weight"]=float(weight)
-    prior["ranking_mode"]=ranking_mode
+    prior["ranking_mode"]=ranking_mode; prior["margin_tau"]=float(margin_tau); prior["margin_cap"]=float(margin_cap); prior["hinge_weight"]=float(hinge_weight)
     prior["pairwise_ranking_accuracy"]={k:{"correct":pair_correct[k],"count":pair_total[k],"accuracy":pair_correct[k]/pair_total[k] if pair_total[k] else None} for k in pair_total}
+    prior["ranking_gradient_fraction"]={k:(v/total_gradient if total_gradient else 0.0) for k,v in gradient_abs.items()}
     return prior
-
 
 def _shrinkage_diagnostics(model, train, prior):
     mean=np.asarray(prior["coefficients"],float).ravel(); cov=np.asarray(prior["coefficient_covariance"],float); noise=prior["noise_variance"]
@@ -109,7 +132,7 @@ def _shrinkage_diagnostics(model, train, prior):
     return prior
 
 
-def fit_prior(model, train, dataset=None, ranking_weight=0.0, ranking_mode="balanced", state_compound_interactions=False):
+def fit_prior(model, train, dataset=None, ranking_weight=0.0, ranking_mode="balanced", state_compound_interactions=False, margin_tau=0.01, margin_cap=0.01, hinge_weight=0.1):
     compounds, heads = layout(model); config=model.component_config
     if not any((config.use_compound_features, config.use_family_features, config.use_pathway_features)): compounds=[]
     prior={"adaptation_version":VERSION,"compounds":compounds,"heads":heads,
@@ -119,7 +142,7 @@ def fit_prior(model, train, dataset=None, ranking_weight=0.0, ranking_mode="bala
     data=[observed_design(model,t,prior) for t in train if len(t.observations)>1]
     prior=hierarchical.fit_design_prior(data,prior)
     prior=_shrinkage_diagnostics(model,train,prior)
-    return _ranking_refine_prior(model,prior,train,dataset,ranking_weight,ranking_mode)
+    return _ranking_refine_prior(model,prior,train,dataset,ranking_weight,ranking_mode, margin_tau=margin_tau, margin_cap=margin_cap, hinge_weight=hinge_weight)
 
 
 class HierarchicalResidualModel(PatientCoefficientModel):

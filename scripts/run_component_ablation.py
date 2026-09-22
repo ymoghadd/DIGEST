@@ -161,7 +161,7 @@ def _write_ranking_margin_trace(root, seed, split, recommendation):
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader(); writer.writerows(rows)
 
-def evaluate_recommendations(dataset, train, validation, model, policy="population", ranking_weight=0.0, ranking_mode="balanced", state_compound_interactions=False, trace_root=None, trace_seed=None, residual_calibration_mode="none", lambda_gate=0.01, candidate_calibration_mode="none", lambda_calibration=0.1, learn_alpha=False, alpha_regularization=0.1, learn_coupling_gates=False, coupling_gate_regularization=0.1):
+def evaluate_recommendations(dataset, train, validation, model, policy="population", ranking_weight=0.0, ranking_mode="balanced", state_compound_interactions=False, trace_root=None, trace_seed=None, residual_calibration_mode="none", lambda_gate=0.01, candidate_calibration_mode="none", lambda_calibration=0.1, candidate_residual_scales=False, candidate_scale_regularization=0.01, margin_tau=0.01, margin_cap=0.01, hinge_weight=0.1, learn_alpha=False, alpha_regularization=0.1, learn_coupling_gates=False, coupling_gate_regularization=0.1, counterfactual_heads=False):
     """Evaluate recommendation policies over the identical validation split."""
     from gbdt.synthetic.evaluation import evaluate_existing_recommender
     if {t.patient_id for t in train} & {t.patient_id for t in validation}:
@@ -176,8 +176,11 @@ def evaluate_recommendations(dataset, train, validation, model, policy="populati
             prior = fit_prior(model, train, use_food_features=any((config.use_compound_features, config.use_family_features, config.use_pathway_features)))
         else:
             from gbdt.synthetic.hierarchical_residual import fit_prior
-            prior = fit_prior(model, train, dataset=dataset, ranking_weight=ranking_weight, ranking_mode=ranking_mode, state_compound_interactions=state_compound_interactions)
+            prior = fit_prior(model, train, dataset=dataset, ranking_weight=ranking_weight, ranking_mode=ranking_mode, state_compound_interactions=state_compound_interactions, margin_tau=margin_tau, margin_cap=margin_cap, hinge_weight=hinge_weight)
         scoring_model = model
+        if counterfactual_heads:
+            from gbdt.synthetic.counterfactual_heads import fit_counterfactual_heads
+            scoring_model = fit_counterfactual_heads(dataset, train, model)
         if learn_coupling_gates:
             from gbdt.synthetic.coupling_gates import fit_global_gates
             scoring_model = fit_global_gates(dataset, train, model, regularization=coupling_gate_regularization)
@@ -191,9 +194,9 @@ def evaluate_recommendations(dataset, train, validation, model, policy="populati
             prior = dict(prior)
             prior["recommendation_alpha"] = alpha
         gate = None
-        if residual_calibration_mode == "global_gate":
+        if residual_calibration_mode in ("global_gate", "context_gate"):
             from gbdt.synthetic.residual_calibration import fit_global_gate, train_examples
-            gate = fit_global_gate(train_examples(dataset, train, model, prior), regularization=lambda_gate)
+            gate = fit_global_gate(train_examples(dataset, train, model, prior), regularization=lambda_gate, lower=(0.5 if residual_calibration_mode == "context_gate" else 0.75), upper=(1.5 if residual_calibration_mode == "context_gate" else 1.25))
             prior = dict(prior)
             prior["residual_calibration"] = gate.to_dict()
         calibrator = None
@@ -202,10 +205,16 @@ def evaluate_recommendations(dataset, train, validation, model, policy="populati
             calibrator = fit_from_training(dataset, train, model, prior, regularization=lambda_calibration)
             prior = dict(prior)
             prior["candidate_calibration"] = calibrator.to_dict()
+        candidate_scaler = None
+        if candidate_residual_scales:
+            from gbdt.synthetic.candidate_calibration import fit_scales_from_training
+            candidate_scaler = fit_scales_from_training(dataset, train, model, prior, regularization=candidate_scale_regularization)
+            prior = dict(prior)
+            prior["candidate_residual_scales"] = candidate_scaler.to_dict()
         adapted = evaluate_existing_recommender(dataset, validation, scoring_model, alpha=alpha, adapt_patients=True,
                                                  patient_adaptation=policy, coefficient_prior=prior,
                                                  diagnostic=(trace_root is not None), residual_gate=gate,
-                                                 candidate_calibrator=calibrator)
+                                                 candidate_calibrator=calibrator, candidate_scaler=candidate_scaler)
         if trace_root is not None:
             training_trace = evaluate_existing_recommender(dataset, train, model, adapt_patients=True,
                                                            patient_adaptation=policy, coefficient_prior=prior, diagnostic=True)
@@ -234,10 +243,13 @@ def main():
                         default="population", help="Recommendation personalization variant.")
     parser.add_argument("--ranking-loss-weight", type=float, default=0.0,
                         help="Train-only synthetic oracle pairwise ranking-loss weight for hierarchical residual adaptation.")
-    parser.add_argument("--ranking-mode", choices=("balanced", "class_conditioned", "residual_margin"), default="balanced")
+    parser.add_argument("--ranking-mode", choices=("balanced", "class_conditioned", "residual_margin", "hard_top1", "hard_top2", "soft_boundary"), default="balanced")
+    parser.add_argument("--margin-tau", type=float, default=0.01, help="Tau for soft near-boundary ranking weights.")
+    parser.add_argument("--margin-cap", type=float, default=0.01, help="Safety target floor cap for hard ranking loss.")
+    parser.add_argument("--hinge-weight", type=float, default=0.1, help="Hinge safety-loss weight for hard ranking modes.")
     parser.add_argument("--state-compound-interactions", action="store_true",
                         help="Add Transformer-state by compound interactions to the residual adapter.")
-    parser.add_argument("--residual-calibration", choices=("none", "global_gate"), default="none",
+    parser.add_argument("--residual-calibration", choices=("none", "global_gate", "context_gate"), default="none",
                         help="Optional global post-adapter residual calibration gate.")
     parser.add_argument("--lambda-gate", type=float, default=0.1,
                         help="Gate regularization toward one.")
@@ -245,6 +257,8 @@ def main():
                         help="Optional global additive candidate/state calibration.")
     parser.add_argument("--lambda-calibration", type=float, default=0.1,
                         help="L2 regularization for additive candidate calibration.")
+    parser.add_argument("--candidate-residual-scales", action="store_true", help="Fit one bounded train-only residual scale per candidate food.")
+    parser.add_argument("--candidate-scale-regularization", type=float, default=0.01, help="Regularization toward candidate residual scale one.")
     parser.add_argument("--learn-alpha", action="store_true",
                         help="Fit one global GI/MH objective weight on training patients; off keeps alpha=0.5.")
     parser.add_argument("--alpha-regularization", type=float, default=0.1,
@@ -253,6 +267,8 @@ def main():
                         help="Fit bounded global GI->MH and MH->GI gates; off preserves the current bidirectional model.")
     parser.add_argument("--coupling-gate-regularization", type=float, default=0.1,
                         help="Regularization toward one for global coupling gates.")
+    parser.add_argument("--counterfactual-heads", action="store_true",
+                        help="Use train-only all-food low-rank counterfactual response heads.")
     parser.add_argument("--trace-ranking-margins", action="store_true",
                         help="Save diagnostic train/validation ranking-margin traces without changing training.")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
@@ -338,9 +354,12 @@ def main():
                     state_compound_interactions=args.state_compound_interactions,
                     residual_calibration_mode=args.residual_calibration, lambda_gate=args.lambda_gate,
                     candidate_calibration_mode=args.candidate_calibration, lambda_calibration=args.lambda_calibration,
+                    candidate_residual_scales=args.candidate_residual_scales, candidate_scale_regularization=args.candidate_scale_regularization,
+                    margin_tau=args.margin_tau, margin_cap=args.margin_cap, hinge_weight=args.hinge_weight,
                     learn_alpha=args.learn_alpha, alpha_regularization=args.alpha_regularization,
                     learn_coupling_gates=args.learn_coupling_gates,
                     coupling_gate_regularization=args.coupling_gate_regularization,
+                    counterfactual_heads=args.counterfactual_heads,
                     trace_root=(root / "diagnostics") if args.trace_ranking_margins else None,
                     trace_seed=seed)
             row = {"seed": seed, "variant": name, "patients": scores,

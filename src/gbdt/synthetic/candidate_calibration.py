@@ -5,6 +5,44 @@ from dataclasses import dataclass
 import numpy as np
 
 from .residual_calibration import train_examples
+from .residual_calibration import FOOD_IDS
+
+@dataclass
+class CandidateResidualScales:
+    scales: np.ndarray
+    regularization: float
+    version: str = "candidate_residual_scales_v1"
+    def scale(self, food_id):
+        return float(self.scales[list(FOOD_IDS).index(food_id)])
+    def to_dict(self):
+        return {"version": self.version, "food_ids": list(FOOD_IDS), "scales": self.scales.tolist(), "regularization": float(self.regularization), "bounds": [0.0, 2.0]}
+
+def fit_candidate_residual_scales(examples, regularization=0.01, steps=100, learning_rate=0.03, alpha_max=2.0):
+    if not examples:
+        raise ValueError("Candidate residual scaling requires training examples")
+    scales = np.ones(len(FOOD_IDS), dtype=float)
+    food_index = {food_id: i for i, food_id in enumerate(FOOD_IDS)}
+    for _ in range(steps):
+        gradient = np.zeros_like(scales)
+        for example in examples:
+            pairs = example["pairs"]
+            pair_grad = np.zeros_like(scales)
+            for pair in pairs:
+                alt = FOOD_IDS[int(np.argmax(np.asarray(pair["alternative_features"])[-len(FOOD_IDS):]))]
+                pref = FOOD_IDS[int(np.argmax(np.asarray(pair["preferred_features"])[-len(FOOD_IDS):]))]
+                margin = pair["population_margin"] + scales[food_index[alt]] * pair["alternative_residual"] - scales[food_index[pref]] * pair["preferred_residual"]
+                derivative = float(np.clip(margin - pair["oracle_margin"], -1.0, 1.0))
+                pair_grad[food_index[alt]] += derivative * pair["alternative_residual"]
+                pair_grad[food_index[pref]] -= derivative * pair["preferred_residual"]
+            gradient += pair_grad / max(len(pairs), 1)
+        gradient /= max(len(examples), 1)
+        gradient += 2.0 * regularization * (scales - 1.0)
+        scales = np.clip(scales - learning_rate * gradient, 0.0, alpha_max)
+    return CandidateResidualScales(scales, regularization)
+
+def fit_scales_from_training(dataset, train, model, prior, regularization=0.01):
+    return fit_candidate_residual_scales(train_examples(dataset, train, model, prior), regularization=regularization)
+
 
 
 @dataclass

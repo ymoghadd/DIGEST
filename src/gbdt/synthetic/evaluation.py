@@ -293,7 +293,7 @@ def existing_metrics(trajectories, model):
 def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_client=None, diagnostic=False,
                                    adapt_patients=False, food_response_prior=None,
                                    food_response_mode="signed", patient_adaptation="scale", coefficient_prior=None, personalizer=None,
-                                   residual_gate=None, candidate_calibrator=None, oracle_alpha=0.5):
+                                   residual_gate=None, candidate_calibrator=None, candidate_scaler=None, oracle_alpha=0.5):
     """Evaluate recommendations with optional prefix-only patient adaptation."""
     _food_response_candidates(food_response_mode)
     if patient_adaptation not in ("scale", "coefficients", "native", "population", "ridge_residual", "hierarchical", "hierarchical_temporal", "hierarchical_residual"):
@@ -310,9 +310,11 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
             previous, target = trajectory.observations[index - 1:index + 1]
             prefix = PatientTrajectory(patient_id=trajectory.patient_id,
                                        observations=trajectory.observations[:index])
+            counterfactual_head = model if getattr(model, "version", None) == "counterfactual_heads_v1" else None
+            adaptation_source = counterfactual_head.base_model if counterfactual_head is not None else model
             working_model = (personalizer.for_patient(prefix)
                              if personalizer is not None else
-                             residual_adaptation_model.adapt(model, prefix, coefficient_prior, diagnostic=diagnostic)
+                             residual_adaptation_model.adapt(adaptation_source, prefix, coefficient_prior, diagnostic=diagnostic)
                              if adapt_patients and patient_adaptation == "hierarchical_residual" else
                              temporal_adaptation_model.adapt(model, prefix, coefficient_prior)
                              if adapt_patients and patient_adaptation == "hierarchical_temporal" else
@@ -328,6 +330,12 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                     food_response_mode=food_response_mode,
                     prior_strength=(food_response_prior or {}).get("prior_strength", 0.0)))
                              if adapt_patients else model)
+            if counterfactual_head is not None and adapt_patients and patient_adaptation == "hierarchical_residual":
+                from .counterfactual_heads import CounterfactualHeadModel
+                working_model = CounterfactualHeadModel(
+                    working_model, counterfactual_head.shared, counterfactual_head.interaction,
+                    counterfactual_head.embedding, counterfactual_head.feature_mean,
+                    counterfactual_head.feature_scale)
             # Match weighted joint burden without an additional anchor penalty.
             # History still informs prediction and prefix adaptation.
             recommender = GBDTRecommender(model=working_model, alpha=alpha, rollout_horizon=1,
@@ -364,10 +372,21 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                     calibration_corrections[food_id] = candidate_calibrator.correction(features)
                     calibrated[food_id] = base_value + calibration_corrections[food_id]
                 predicted_objectives = calibrated
+            candidate_scales = {}
+            if candidate_scaler is not None:
+                calibrated = {}
+                for food_id, adapted_value in predicted_objectives.items():
+                    scale = candidate_scaler.scale(food_id)
+                    candidate_scales[food_id] = scale
+                    calibrated[food_id] = population_objectives[food_id] + scale * (adapted_value - population_objectives[food_id])
+                predicted_objectives = calibrated
             best_predicted = min(predicted_objectives.values())
             tied_best = sum(int(abs(value - best_predicted) <= 1e-12)
                             for value in predicted_objectives.values())
-            predicted = working_model.rollout_do_risk(
+            factual_model = working_model
+            if getattr(working_model, "version", None) == "counterfactual_heads_v1":
+                factual_model = working_model.base_model
+            predicted = factual_model.rollout_do_risk(
                 [target.food], previous.symptoms, previous.context, history=prefix.observations)[0]
             for domain in ("gi", "mh"):
                 for symptom, value in getattr(target.symptoms, domain).items():
@@ -390,6 +409,7 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                                                   for food_id in predicted_objectives},
                          "gate_values": gate_values if residual_gate is not None else None,
                          "calibration_corrections": calibration_corrections if candidate_calibrator is not None else None,
+                         "candidate_scales": candidate_scales if candidate_scaler is not None else None,
                          "oracle_objectives": objectives,
                          "prefix_length": index,
                          "prefix_food_ids": [o.food.food_id for o in prefix.observations],

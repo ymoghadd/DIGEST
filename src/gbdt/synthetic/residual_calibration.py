@@ -35,11 +35,13 @@ class GlobalResidualGate:
     mean: np.ndarray
     scale: np.ndarray
     regularization: float
+    lower: float = 0.75
+    upper: float = 1.25
     version: str = "global_residual_gate_v1"
 
     def gate(self, features):
         x = (np.asarray(features, dtype=float) - self.mean) / self.scale
-        return 0.75 + 0.5 / (1.0 + np.exp(-np.clip(float(x @ self.weights), -40, 40)))
+        return self.lower + (self.upper - self.lower) / (1.0 + np.exp(-np.clip(float(x @ self.weights), -40, 40)))
 
     def calibrated(self, population, adapted, features):
         correction = float(adapted) - float(population)
@@ -48,7 +50,8 @@ class GlobalResidualGate:
     def to_dict(self):
         return {"version": self.version, "weights": self.weights.tolist(),
                 "mean": self.mean.tolist(), "scale": self.scale.tolist(),
-                "regularization": float(self.regularization)}
+                "regularization": float(self.regularization),
+                "lower": float(self.lower), "upper": float(self.upper)}
 
 
 def _huber(error, delta=1.0):
@@ -56,7 +59,7 @@ def _huber(error, delta=1.0):
     return (0.5 * error * error, error) if value <= delta else (delta * (value - 0.5 * delta), delta * (1 if error > 0 else -1))
 
 
-def fit_global_gate(examples, regularization=0.1, steps=20, learning_rate=0.03):
+def fit_global_gate(examples, regularization=0.1, steps=20, learning_rate=0.03, lower=0.75, upper=1.25):
     """Fit a train-only gate to oracle pair margins using Huber loss."""
     if not examples:
         raise ValueError("Global residual gate requires training examples")
@@ -79,8 +82,8 @@ def fit_global_gate(examples, regularization=0.1, steps=20, learning_rate=0.03):
                 alt_x, pref_x = x[offset:offset + 2]
                 offset += 2
                 pair_x.append((alt_x, pref_x))
-                gates.append((0.75 + 0.5 / (1 + np.exp(-np.clip(float(alt_x @ weights), -40, 40))),
-                              0.75 + 0.5 / (1 + np.exp(-np.clip(float(pref_x @ weights), -40, 40)))))
+                gates.append((lower + (upper - lower) / (1 + np.exp(-np.clip(float(alt_x @ weights), -40, 40))),
+                              lower + (upper - lower) / (1 + np.exp(-np.clip(float(pref_x @ weights), -40, 40)))))
             margins = []
             for pair, (alt_gate, pref_gate) in zip(local_pairs, gates):
                 margins.append(pair["population_margin"] + alt_gate * pair["alternative_residual"] - pref_gate * pair["preferred_residual"])
@@ -91,14 +94,14 @@ def fit_global_gate(examples, regularization=0.1, steps=20, learning_rate=0.03):
                 pair = local_pairs[j]; (alt_gate, pref_gate) = gates[j]; alt_x, pref_x = pair_x[j]
                 error = pair["population_margin"] + alt_gate * pair["alternative_residual"] - pref_gate * pair["preferred_residual"] - pair["oracle_margin"]
                 _, derivative = _huber(error)
-                alt_dg = 0.5 * (alt_gate - 0.75) / 0.5 * (1 - (alt_gate - 0.75) / 0.5) * alt_x
-                pref_dg = 0.5 * (pref_gate - 0.75) / 0.5 * (1 - (pref_gate - 0.75) / 0.5) * pref_x
+                alt_dg = (upper - lower) * ((alt_gate - lower) / (upper - lower)) * (1 - (alt_gate - lower) / (upper - lower)) * alt_x
+                pref_dg = (upper - lower) * ((pref_gate - lower) / (upper - lower)) * (1 - (pref_gate - lower) / (upper - lower)) * pref_x
                 local += derivative * (pair["alternative_residual"] * alt_dg - pair["preferred_residual"] * pref_dg) / len(selected)
                 local += 2 * regularization * ((alt_gate - 1.0) * alt_x + (pref_gate - 1.0) * pref_x) / len(selected)
             gradient += local
         gradient /= len(order)
         weights -= learning_rate * gradient
-    return GlobalResidualGate(weights=weights, mean=mean, scale=scale, regularization=regularization)
+    return GlobalResidualGate(weights=weights, mean=mean, scale=scale, regularization=regularization, lower=lower, upper=upper, version=("context_residual_gate_v1" if (lower, upper) == (0.5, 1.5) else "global_residual_gate_v1"))
 
 
 def train_examples(dataset, train, model, prior):
