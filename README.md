@@ -557,6 +557,101 @@ The script is parameterized through environment variables such as
 `ROOT_DATA_DIR`, `MODEL_SEEDS`, `USE_LLM_TRAIN`, `PRETRAIN_EPOCHS`, and
 `FINETUNE_EPOCHS`.
 
+## Synthetic Recommendation Component Experiments
+
+The validation-only comparison in
+[`artifacts/expected-ground-truth-experiments-2026-09-29/`](artifacts/expected-ground-truth-experiments-2026-09-29/)
+compares seven configurations on the same three patient splits. Each run uses 40
+population-training epochs, 60 training patients, 20 validation patients and 20
+patients reserved from all evaluation. The 2,940 pooled validation decisions
+contain repeated patients across splits, so they are not independent cases.
+
+The target is `expected_joint_burden_v2`: among the same six synthetic candidate
+foods, select the food with the lowest expected 50% GI plus 50% MH burden,
+integrating future Gaussian logit noise. Accuracy against the older
+realized-noise winner is reported separately. This target change answers a
+different recommendation question; rescored or rerun accuracy is not a model
+gain over results produced using the previous labels. These are reused
+validation results, not held-out test performance. The selected model has a
+descriptive patient-cluster 95% interval of 77.45%–85.64%, unadjusted for model
+selection.
+
+### Results
+
+| Configuration | Split 0 | Split 1 | Split 2 | Pooled accuracy | Expected regret |
+|---|---:|---:|---:|---:|---:|
+| Full reference | 78.88% | 81.94% | 77.76% | 79.52% | 0.001792 |
+| No distributed lags and no latent state summaries | 80.00% | 82.76% | 78.78% | 80.51% | 0.001753 |
+| No population history feature bundle | 80.31% | 83.57% | 81.12% | 81.67% | 0.001683 |
+| No population history bundle or same-domain recurrence | 80.10% | 83.67% | 81.22% | 81.67% | 0.001677 |
+| No history or recurrence, plus ranking refinement | **80.10%** | **83.78%** | **81.22%** | **81.70%** | **0.001677** |
+| No history or recurrence, plus residual calibration gate | 80.10% | 83.67% | 81.22% | 81.67% | 0.001677 |
+| No history or recurrence, plus ranking and gate | 80.10% | 83.78% | 81.22% | 81.70% | 0.001677 |
+
+The manifest's tie-break selects `no_history_no_recurrence_ranking`. It ties the
+ranking-plus-gate configuration on accuracy and regret. It gains one correct
+decision over the unranked no-history/no-recurrence configuration, so this run
+does not establish a meaningful ranking benefit. Calibration does not change
+the result. The simpler unranked configuration performs essentially the same.
+
+### What the configuration names mean
+
+The reference population model uses all of the following. An ablation turns off
+only the features named in its row; the food candidates, expected-outcome label,
+patient splits, 40-epoch budget and recommendation adapter stay the same.
+
+| Component | Role in this study |
+|---|---|
+| Direct compound features | Use candidate doses of `synthetic_c1` and `synthetic_c2` in the population symptom-risk model. |
+| Family and pathway features | Aggregate compound doses through the synthetic compound → family → pathway graph into pathway/domain predictors. These features are deliberately synthetic, not biological validation. |
+| Context features | Use the observed synthetic context when predicting the next GI/MH severity. |
+| Symptom-history bundle | Adds summary and short-history symptom features, time/history features, latent-state summaries, and history-derived food/family exposure predictors. `use_symptom_history=False` gates this population-model feature bundle. |
+| Latent patient-state summaries | Deterministic summaries of observed symptom history, not a learned latent-state model. They are enabled in the reference model and remain behind the history-bundle gate. |
+| Distributed food-exposure lags | Represent past food exposures at multiple time lags. They are a separate switch from same-domain symptom recurrence. |
+| Same-domain temporal recurrence | Lets previous GI values predict GI and previous MH values predict MH directly in the population model. |
+| Cross-domain coupling | Lets GI predict MH and MH predict GI, directly and through candidate pathway support. The reference uses both directions. Previous symptom values for these coupling terms remain available in the ablations. |
+| Patient random effects | Separate population-model patient intercept/deviation parameters. Disabled in all seven configurations. |
+| Learned longitudinal state / transformer | Trainable sequence representation. Disabled in these runs; `use_latent_patient_state` means the deterministic summaries above, not this transformer. |
+| Hierarchical residual patient adaptation | Separate recommendation layer fitted on training patients. At each decision it updates a patient's residual food-effect coefficients using only that patient's observed prefix. This remains on in every configuration, including the rows named “no history.” The adapter also uses the current previous symptoms and context. |
+
+Thus “no history” means no population history-feature bundle; it does not mean
+that a recommendation is made without the patient's observed history. The
+hierarchical adapter uses that history, and the base model retains previous
+symptoms for cross-domain coupling. “No recurrence” disables the direct
+same-domain previous-symptom terms only.
+
+### Ranking and calibration options
+
+The ranking rows start from the same fitted population backbone and
+train-only hierarchical residual prior as their unranked counterparts.
+`ranking_weight=0.25` runs 20 training-only updates over pairwise comparisons:
+the expected-oracle preferred food versus each other candidate. The implemented
+`residual_margin` expression subtracts the population score gap from both its
+predicted and target gaps, so those terms cancel algebraically. The current
+two-head update also broadcasts a combined GI/MH gradient to both coefficient
+heads. The archived runs reproduce that implementation; this comparison does
+not validate it as a correct optimizer. Its one-decision difference should not
+be treated as evidence of a reliable gain.
+
+The calibration option fits a global residual gate on training patients and
+uses it to scale patient-adaptation corrections. The regularization is 0.001.
+It leaves the measured choices unchanged in this comparison. The combined row
+uses both options.
+
+Food 2 remains in the six-food choice set and appears in observed training and
+validation meals, but it is never the lowest-expected-burden label in these
+validation states. Therefore its validation recall is undefined, not zero, and
+the reported classification macro metrics average the five classes with
+positive ground-truth support. This distribution is a limitation of the
+simulator scenario; it is not evidence of food-2 performance in states where it
+is optimal.
+
+The experiment report, all runs, split manifests and fitted winner bundles are
+in [`artifacts/expected-ground-truth-experiments-2026-09-29/`](artifacts/expected-ground-truth-experiments-2026-09-29/).
+The winner's PNG and JSON loss/performance diagnostics are in its `diagnostics/`
+subfolder. The experiment-folder README describes the exact configurations and
+commands for reproduction.
+
 ## Script Commands
 
 Run shell scripts from the repository root after installing the package:

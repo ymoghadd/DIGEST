@@ -447,3 +447,55 @@ def test_frozen_llm_json_and_invalid_output(monkeypatch):
     monkeypatch.setattr(client, "generate", lambda prompt: '{"chosen_food_id": "not-a-candidate"}')
     with pytest.raises(ValueError, match="after two attempts"):
         client.choose_food("prompt", ["a", "b"])
+
+
+def test_expected_recommendation_ignores_realized_future_noise(dataset):
+    pid = dataset.observed[0].patient_id
+    patient, record = dataset.patients[pid], dataset.transitions[pid][0]
+    foods = food_library()
+    changed = replace(record, noise_gi=3.0, noise_mh=-3.0)
+    label = oracle_recommendation_label(dataset.config, patient, record, foods)
+    assert label['label_version'] == 'expected_joint_burden_v2'
+    assert label == oracle_recommendation_label(dataset.config, patient, changed, foods)
+    realized = oracle_recommendation_label(dataset.config, patient, changed, foods, noise_mode='realized')
+    for food in foods:
+        outcome = counterfactual(dataset.config, patient, changed, food)
+        assert realized['candidate_objectives'][food.food_id] == pytest.approx(
+            0.5 * (outcome.gi['abdominal_pain'] + outcome.mh['fatigue']))
+    assert realized['candidate_objectives'] != label['candidate_objectives']
+
+
+def test_expected_recommendation_matches_noise_integral(dataset):
+    import numpy as np
+    from gbdt.synthetic.oracle import _structural_logits
+    pid = dataset.observed[0].patient_id
+    patient, record = dataset.patients[pid], dataset.transitions[pid][0]
+    foods = food_library()
+    # Independent dense trapezoidal integration against the normal density.
+    z = np.linspace(-9, 9, 20001)
+    density = np.exp(-z * z / 2) / np.sqrt(2 * np.pi)
+    label = oracle_recommendation_label(dataset.config, patient, record, foods)
+    for food in foods:
+        for domain, mu in zip(('gi', 'mh'), _structural_logits(dataset.config, patient, record, food)):
+            values = density / (1 + np.exp(-(mu + patient.noise_scale * z)))
+            integral = np.sum((values[:-1] + values[1:]) * 0.5 * np.diff(z))
+            assert label['candidate_outcomes'][food.food_id][domain + '_burden'] == pytest.approx(integral, abs=1e-10)
+    noiseless_patient = replace(patient, noise_scale=0)
+    noiseless_record = replace(record, noise_gi=0, noise_mh=0)
+    expected = oracle_recommendation_label(dataset.config, noiseless_patient, record, foods)
+    realized = oracle_recommendation_label(dataset.config, noiseless_patient, noiseless_record, foods, noise_mode='realized')
+    assert expected['candidate_objectives'] == pytest.approx(realized['candidate_objectives'])
+
+
+def test_evaluation_versions_expected_and_realized_metrics(dataset):
+    from gbdt.synthetic.evaluation import fit_observed, evaluate_existing_recommender
+    train, validation, _ = dataset.splits()
+    model = fit_observed(train, FitConfig(epochs=1))
+    result = evaluate_existing_recommender(dataset, validation[:1], model)
+    assert result['oracle_label_version'] == 'expected_joint_burden_v2'
+    assert result['realized_top1_accuracy'] == pytest.approx(
+        sum(row['realized_hit'] for row in result['rows']) / result['count'])
+    for row in result['rows']:
+        assert row['oracle_label_version'] == result['oracle_label_version']
+        assert row['hit'] == (row['model_food_id'] == row['oracle_optimal_food_id'])
+        assert row['realized_regret'] >= 0

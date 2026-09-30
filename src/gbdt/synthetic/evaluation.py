@@ -19,7 +19,7 @@ from .foods import food_graph, food_library
 from .oracle import structural_outcome
 from ..schemas import FoodItem, PatientTrajectory
 from ..recommender import GBDTRecommender
-from .oracle import oracle_recommendation_label
+from .oracle import oracle_recommendation_label, RECOMMENDATION_LABEL_VERSION
 from .simulator import assert_observed
 from .llm import FrozenLocalHFRecommendationClient
 from . import adaptation as patient_adaptation_model
@@ -397,6 +397,8 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
             chosen = min(predicted_objectives, key=lambda food_id: (predicted_objectives[food_id], food_id))
             # Consult oracle outcomes only after making the recommendation.
             label = oracle_recommendation_label(dataset.config, dataset.patients[trajectory.patient_id], record, foods, oracle_alpha)
+            realized = oracle_recommendation_label(dataset.config, dataset.patients[trajectory.patient_id],
+                                                   record, foods, oracle_alpha, noise_mode="realized")
             objectives = label["candidate_objectives"]
             optimal = float(label["optimal_objective"])
             for food_id, value in objectives.items():
@@ -411,6 +413,10 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                          "calibration_corrections": calibration_corrections if candidate_calibrator is not None else None,
                          "candidate_scales": candidate_scales if candidate_scaler is not None else None,
                          "oracle_objectives": objectives,
+                         "oracle_label_version": label["label_version"],
+                         "realized_oracle_optimal_food_id": realized["optimal_food_id"],
+                         "realized_hit": chosen == realized["optimal_food_id"],
+                         "realized_regret": max(0.0, realized["candidate_objectives"][chosen] - realized["optimal_objective"]),
                          "prefix_length": index,
                          "prefix_food_ids": [o.food.food_id for o in prefix.observations],
                          "prefix_c1_exposure": sum(o.food.compounds.get("synthetic_c1", 0.0) for o in prefix.observations),
@@ -430,8 +436,11 @@ def evaluate_existing_recommender(dataset, trajectories, model, alpha=0.5, llm_c
                          "posterior_diagnostics": getattr(working_model, "posterior_diagnostics", None),
                          "model_rank": 1 + sorted(objectives, key=lambda food_id: (objectives[food_id], food_id)).index(chosen)})
     if not rows:
-        return {"count": 0, "top1_accuracy": 0.0, "mean_regret": 0.0, "observed_action_optimal_fraction": 0.0}
-    return {"count": len(rows), "top1_accuracy": sum(row["hit"] for row in rows) / len(rows),
+        return {"oracle_label_version": RECOMMENDATION_LABEL_VERSION, "count": 0, "top1_accuracy": 0.0, "mean_regret": 0.0, "observed_action_optimal_fraction": 0.0}
+    return {"oracle_label_version": RECOMMENDATION_LABEL_VERSION,
+            "realized_top1_accuracy": mean(row["realized_hit"] for row in rows),
+            "realized_mean_regret": mean(row["realized_regret"] for row in rows),
+            "count": len(rows), "top1_accuracy": sum(row["hit"] for row in rows) / len(rows),
             "mean_regret": mean(row["regret"] for row in rows),
             "observed_action_optimal_fraction": mean(row["observed_food_id"] == row["oracle_optimal_food_id"] for row in rows),
             "mean_model_rank": mean(row["model_rank"] for row in rows),

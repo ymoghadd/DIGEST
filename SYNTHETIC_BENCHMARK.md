@@ -1,3 +1,31 @@
+## Recommendation ground truth v2 (2026-09-29)
+
+New runs use `expected_joint_burden_v2`: the food minimizing conditional expected
+50% GI + 50% MH burden. The oracle integrates future Gaussian logit noise using
+64-point Gauss-Hermite quadrature; it does not substitute zero noise. The observed
+state, patient parameters, candidate foods and factual simulator remain unchanged.
+All callers of `oracle_recommendation_label`, including training ranking and
+calibration targets, use this definition by default. Oracle information remains
+restricted to existing train-only supervision and post-selection evaluation paths.
+
+Evaluation records `oracle_label_version`; primary accuracy, regret and ranks use
+expected outcomes. `realized_top1_accuracy`, `realized_mean_regret` and row-level
+`realized_*` fields retain the old hindsight diagnostic. Explicit
+`noise_mode="realized"` reproduces historical oracle scores. Existing artifacts
+without a label version use the old realized-noise definition and must not be
+pooled with v2 metrics. Regenerate saved datasets to export v2 oracle labels and
+retrain any oracle-supervised ranking/calibration heads before reporting a v2 run.
+
+A separate validation-only audit in
+`artifacts/expected-ground-truth-v2/frozen_prediction_audit.json` verifies the old
+scores against regenerated data, then rescores unchanged predictions from
+`ranking-hard-top1`. Accuracy is 76.02%, 81.02%, and 75.00% (77.35% pooled).
+879/2,940 labels change. New food counts for IDs 0–5 are
+730, 677, 0, 834, 166, 533. No class balancing is imposed: food 2 is never the
+expected winner in these validation states. Historical artifacts and the reserved
+test set are untouched. This is a target-definition change, not a model gain;
+the historical ~70.8% noisy-winner ceiling does not apply to this target.
+
 # Synthetic gut–brain mechanism benchmark
 
 This additive MVP coexists with Flaredown, IBS and AI4FoodDB. It changes no existing

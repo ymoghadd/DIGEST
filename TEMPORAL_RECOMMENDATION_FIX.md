@@ -58,7 +58,7 @@ python scripts/run_component_ablation.py \
   --recommendation-policy hierarchical_residual
 ```
 
-## Exact matching and future noise
+## Exact matching and future noise (historical v1)
 
 The existing oracle ranks foods using the same realized future GI/MH noise for
 each candidate. That noise is unavailable when making a recommendation. Even
@@ -77,3 +77,7 @@ result. Oracle parameters are excluded from all learned-policy predictions.
 Exact matching of realized noisy winners should therefore be accompanied by
 regret. A separately defined expected-outcome oracle could answer a different
 question, but must not replace this benchmark's labels to inflate accuracy.
+
+New runs now use the explicitly versioned expected-outcome oracle described in
+`SYNTHETIC_BENCHMARK.md`. The ceiling above applies only to the historical
+realized-noise target, retained as a separate diagnostic.
