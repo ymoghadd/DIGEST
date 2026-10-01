@@ -26,6 +26,230 @@ It still does not implement:
 - a deep recurrent network or fully Bayesian hierarchical model
 - microbiome, bile acid, or food-image infrastructure, which are intentionally framed as future work
 
+## Project abstract and supported contribution
+
+Personalized dietary recommendations require models that account for
+heterogeneous patient responses and competing gastrointestinal (GI) and
+mental-health (MH) outcomes. Gut-Brain Diet Twin (GBDT) combines structured
+food–compound and family/pathway representations with joint symptom prediction
+and hierarchical patient adaptation. A mechanistic population model supplies
+shared predictions, while an empirical-Bayes residual model updates
+patient-specific responses from previously observed outcomes. Candidate foods
+are ranked by predicted joint symptom burden, supporting inspectable
+recommendations and model-based attribution. In a semi-synthetic benchmark
+using real food identities and nutrient mappings, native GBDT achieved 53.16%
+optimal-food agreement and 0.018065 expected regret under independent nonlinear
+dynamics; a DoFlow adaptation achieved 58.74% and 0.008702, respectively. GBDT
+achieved 93.68% agreement when graph evidence aligned with simulated responses,
+although DoFlow retained lower regret. The results characterize the strengths
+and limitations of structured patient-adaptive dietary modeling and show why
+recommendation regret must be evaluated alongside factual prediction accuracy.
+The contribution is an interpretable integration of dietary structure, joint
+outcomes, and sequential personalization. Clinical effectiveness and causal
+validity remain to be established.
+
+### Architecture and longitudinal personalization
+
+The most defensible GBDT core among the evaluated architectures is the original
+mechanistic population model with hierarchical patient residual adaptation.
+The benchmark combines named compound and graph-derived effects, joint GI/MH
+heads, a population-fitted Gaussian coefficient prior, and patient posterior
+updates from earlier factual transitions. Patient corrections adjust compound
+responses and symptom-state interactions, rather than only a patient intercept.
+Native history/recurrence settings are selected on validation patients. This
+benchmark residual adapter is distinct from the optional native patient
+intercepts described later in this README and is not automatically the default
+application training workflow.
+
+Longitudinal personalization is central, but superior patient-history modeling
+is **not an established novelty claim**. DoFlow also models longitudinal history.
+The original six-food winner disables native history and recurrence while
+retaining sequential patient adaptation; richer lag features and a compact
+transformer do not consistently improve recommendations. The supported framing
+is learning interpretable patient-specific dietary responses from accumulated
+observations, with hierarchical shrinkage when observations are sparse.
+
+[DoFlow (ICLR 2026)](https://proceedings.iclr.cc/paper_files/paper/2026/hash/f2affea1fddbdf2e7b5542dac3614640-Abstract-Conference.html)
+uses causal-DAG-structured continuous normalizing flows for observational,
+interventional, and counterfactual time-series forecasting. Counterfactual
+forecasting itself is therefore not GBDT's novelty. GBDT's distinctive
+system-level contribution is the integration of explicit dietary representations,
+joint GI/MH objectives, inspectable patient-response adaptation, and food-level
+recommendation and attribution. These experiments do not establish a new causal
+identification method, validated biological mechanisms, or general superiority
+over the state of the art. DoFlow is a contemporary comparator, not a verified
+universal state-of-the-art winner.
+
+### Recommendation and prediction results
+
+The main comparison uses 12 real food identities and released nutrient mappings
+with fictional simulated patient responses. Each scenario includes three
+mechanism seeds, 60 held-out test patients, and 1,740 test decisions. Training
+uses observed factual outcomes; validation oracle regret selects configurations.
+All methods receive the same foods, observed data, and available evidence.
+Equal configuration counts do not imply equal compute or parameter budgets.
+
+| Scenario | Model | Optimal-food agreement ↑ | Expected regret ↓ | Factual symptom MSE ↓ |
+|---|---|---:|---:|---:|
+| Independent nonlinear — primary | Native GBDT | 53.16% | 0.018065 | 0.005927 |
+| Independent nonlinear — primary | DoFlow adaptation | 58.74% | 0.008702 | 0.004274 |
+| Independent nonlinear — primary | Food4healthKG adaptation | 48.68% | 0.022876 | 0.008723 |
+| Evidence aligned | Native GBDT | 93.68% | 0.001394 | 0.003779 |
+| Evidence aligned | DoFlow adaptation | 93.51% | 0.000716 | 0.003993 |
+| Evidence reversed | Native GBDT | 73.74% | 0.004765 | 0.003988 |
+| Evidence reversed | DoFlow adaptation | 76.09% | 0.003846 | 0.003358 |
+
+Agreement is the fraction selecting an oracle-optimal food; regret is excess
+expected joint symptom burden relative to that food. DoFlow reduces primary
+regret by approximately 51.8% relative to native GBDT. GBDT's slightly higher
+aligned-scenario agreement does not imply lower regret. Cold-start agreement is
+63.33% for all three primary-scenario models; their respective cold-start regrets
+are 0.010426 (GBDT), 0.010234 (DoFlow), and 0.010426 (FoodKG).
+See the [benchmark report](comparisons/biological_benchmark/README.md) for
+uncertainty, seed variation, and constant-food diagnostics. High agreement alone
+does not establish successful personalization.
+
+The earlier six-food study gives GBDT 81.67% agreement and 0.001677 regret,
+versus DoFlow's 38.54% and 0.015094 on 2,940 reused validation decisions.
+Its simulator closely matches GBDT's model family, splits overlap, and reserved
+test patients remain untouched. An internal direct hierarchical head achieves
+81.60% observed-only agreement, so this study does not isolate the mechanistic
+population component as the cause of GBDT's performance.
+See the [original comparison](comparisons/doflow/README.md).
+
+The strongest observed-only GBDT follow-up on the primary benchmark adds a shared
+residual correction: 55.40% agreement, 0.015946 regret, and 0.005300 MSE. It remains
+behind DoFlow and is exploratory because the tests had already been examined.
+Other extensions do not establish consistent improvements: population quadratic
+terms give 53.91% primary agreement but reduce six-food agreement to 44.42%;
+adding patient quadratic terms recovers six-food agreement to 81.05% but gives
+50.46% on the primary benchmark. The compact transformer gives 46.78% primary
+agreement and 68.30% on six-food validation. Additive symptom lags give 52.82%
+primary agreement; candidate-dependent lag arms give 52.76–53.10%.
+
+Oracle-assisted ranking experiments must remain separate from observed-only
+results: their training food-score margins are privileged synthetic supervision
+unavailable from ordinary patient logs. A shared oracle-assisted GBDT head gives
+58.85% agreement and 0.013430 primary regret; oracle-assisted native joint training
+gives 52.82% and 0.018234. These follow-ups do not establish native architectural
+superiority or independently confirmed gains. See
+[ranking corrections](comparisons/ranking_auxiliary/results/analysis.md),
+[native training stages](comparisons/staged_native/results/analysis.md),
+[quadratic exposures](comparisons/quadratic_exposure/README.md),
+[patient quadratics](comparisons/patient_quadratic/README.md),
+[compact history](comparisons/exposure_history/README.md),
+[additive lags](comparisons/learned_lags/README.md), and
+[candidate-dependent lags](comparisons/candidate_lags/README.md).
+
+### Efficiency and memory measurements
+
+The following profiles use the original observed-only architectures and frozen
+validation-selected winners on the three primary mechanism seeds, without
+retraining or changing selections. Each replay predicts two outcomes for
+20 patients × 29 decisions × 12 candidate foods. Times average the median of
+three warmed-up repetitions per seed. GBDT and FoodKG run on an AMD EPYC 7R32
+CPU; DoFlow runs on an NVIDIA A10G GPU. These are implementation-level serving
+comparisons, not equal-hardware compute comparisons.
+
+Here and throughout this comparison, Food4healthKG adaptation means the
+reconstructed evidence pipeline with explicit outcome calibration and patient
+updates. It is not the complete published system or its unavailable original
+scorer. The profile excludes full knowledge-graph construction and storage.
+
+| Metric | GBDT | DoFlow adaptation | Food4healthKG adaptation |
+|---|---:|---:|---:|
+| Inference time for 580 decisions ↓ | 1.971 s | 1.970 s | 0.125 s |
+| Amortized time per decision ↓ | 3.40 ms | 3.40 ms | 0.215 ms |
+| Throughput ↑ | 294 decisions/s | 294 decisions/s | 4,642 decisions/s |
+| Saved model plus prior size ↓ | 122–139 KiB | 222–654 KiB | 0.90 KiB |
+| Peak process RAM | 578–579 MiB | 1,086–1,102 MiB | 578 MiB |
+| Peak GPU tensor allocation | None | 52.8–80.9 MiB | None |
+
+Process RAM includes Python, libraries, input data, and runtime overhead. All
+adapters import PyTorch, including CPU models; these values are not intrinsic
+model-memory requirements or optimized deployment footprints. GPU allocation
+excludes CUDA context and driver overhead; peak allocator-reserved memory is
+76–118 MiB. Checkpoint formats differ (JSON, PyTorch, and compressed NumPy), so
+file size is not a direct parameter-memory comparison. Times exclude model
+loading, training, and graph preparation and are not individual request latency.
+Prediction replay agrees with saved outputs within the existing 1e-5 tolerance.
+
+| Computational aspect | GBDT | DoFlow adaptation | FoodKG adaptation |
+|---|---|---|---|
+| History processing | Native history features plus posterior updates from earlier observations | Six recurrent encoders, three LSTM layers each, plus ten explicit lags | Current symptoms, running history averages, ridge patient updates |
+| Patient state | 48 posterior coefficients; mean and covariance occupy 18.4 KiB | History-conditioned neural prediction; no separate fitted patient posterior in this adapter | 30 features per outcome; patient Gram/cross statistics occupy 7.5 KiB |
+| Shared fitted capacity | Structured population coefficients and hierarchical prior | 53,074–163,778 neural parameters | 60 calibration coefficients |
+| Candidate evaluation | Explicit equations and adapted coefficients | 64 samples per food, two flow heads, RK4 integration with grid 20 | Small feature matrix multiplied by patient coefficients |
+| Training procedure | Population optimization plus 30 empirical-Bayes iterations | Flow matching, backpropagation, Adam | Ridge linear solve |
+
+Patient-state sizes describe numeric arrays only, excluding history, temporaries,
+and object overhead. Training time and peak training memory were not profiled.
+GBDT's per-seed replay medians range from 1.00 to 3.90 seconds as selected native
+history settings differ; DoFlow ranges from 1.75 to 2.08 seconds and FoodKG from
+0.124 to 0.126 seconds. GBDT currently recomputes posteriors from observed prefixes,
+and DoFlow repeatedly encodes growing prefixes. Incremental updates and caching
+could improve both, but no such gains have been measured.
+
+FoodKG is approximately 15.8× faster in this implementation, with worse primary
+recommendation quality. GBDT offers CPU execution, compact artifacts, and
+inspectable patient adaptation. DoFlow achieves lower regret at similar measured
+throughput using GPU acceleration. This supports an efficiency–interpretability–
+accuracy tradeoff, not a universal speed advantage for GBDT. The
+[profiling script](comparisons/biological_benchmark/profile_efficiency.py),
+[aggregate measurements](comparisons/biological_benchmark/efficiency_results/summary.json),
+and per-model/per-seed records preserve the measurements.
+
+### Explainability and recommendation justification
+
+GBDT has a stronger architectural claim to model inspectability than DoFlow.
+Against Food4healthKG, the comparison depends on whether the goal is explaining
+a patient's predicted response or tracing the supporting biological evidence.
+Explanation quality has not been evaluated with users or clinicians.
+
+| Dimension | GBDT | DoFlow adaptation | Food4healthKG adaptation |
+|---|---|---|---|
+| Prediction transparency | Named population effects and patient response coefficients | Learned LSTM states and neural flow functions are difficult to interpret directly | Explicit evidence features and ridge calibration coefficients |
+| Patient-specific explanation | Inspect how prior observations change estimated compound responses | History acts through learned hidden representations | Inspect patient calibration changes, with aggregated evidence channels |
+| Food-choice justification | Compare GI/MH predictions and modeled contributions across foods | Compare predicted intervention outcomes; additional analysis is needed to explain learned mechanisms | Trace evidence features and calibrated contributions |
+| Structural transparency | Explicit food–compound–family/pathway structure | Explicit causal DAG exposes dependencies and intervention paths | Graph relationships support evidence provenance |
+| Main limitation | Inspectable coefficients do not establish biological causality | Visible graph structure does not make neural response functions transparent | Associations and provenance do not establish patient-specific causal effects |
+
+DoFlow is a **structured black box**: its causal DAG exposes assumed dependencies,
+but neural networks implement the response functions. It can predict an outcome
+under a candidate intervention more readily than provide an understandable
+coefficient-level account of that response. Its structure and counterfactual
+machinery provide more transparency than an unconstrained neural predictor.
+
+GBDT can support a checkable numerical explanation connecting modeled food
+composition, population contributions, the patient correction learned from
+earlier observations, and the comparison with alternative foods. For example,
+an explanation could state that Food A has lower predicted joint burden than
+Food B because an estimated patient-specific compound response offsets a
+population contribution. Such explanations must be generated from the actual
+fitted coefficients and predictions; this example is not a measured food claim
+or a claim of an already validated explanation interface.
+
+Naming a coefficient a pathway effect does not validate that pathway as a cause.
+Correlated compound, family, and pathway features can make coefficient
+interpretations unstable. Family-ablation attribution describes a change inside
+the fitted model, rather than proving a biological intervention effect. In the
+real-food benchmark, graph-derived association channels are computational
+families and are not asserted to be validated biological pathways.
+
+Food4healthKG can be stronger at evidence provenance by tracing why a relationship
+was included to underlying graph associations and sources. GBDT is better
+positioned to show how structured representations combine with observed patient
+responses. The benchmark FoodKG calibration head is itself transparent and
+should not be characterized as substantially more of a black box than GBDT.
+
+The supported claim is: **GBDT combines inspectable dietary structure with
+explicit patient-response adaptation, enabling personalized recommendation
+justifications that are harder to obtain directly from recurrent flow models
+such as DoFlow.** Demonstrating superior explanation quality would require
+evaluating fidelity to model behavior, stability, and clinician usefulness.
+Current evidence establishes architectural inspectability, not superior clinical
+justification or causal validity.
+
 ## Layout
 
 - `src/gbdt/schemas.py`: core domain data structures
