@@ -1,0 +1,68 @@
+{
+  "status": "factual-validation-selected GBDT phenotype experiment",
+  "selection": {
+    "selection": "reference",
+    "selection_criterion": "observed validation factual MSE",
+    "phenotype_validation_mse": 0.0031431897077709436,
+    "reference_validation_mse": 0.0028087670604387918,
+    "raw_feature_names": {
+      "gi": [
+        "abdominal_pain",
+        "bloating",
+        "constipation",
+        "diarrhea",
+        "nausea"
+      ],
+      "mh": [
+        "anxiety",
+        "concentration_difficulty",
+        "depressed_mood",
+        "sleep_disturbance",
+        "stress_level"
+      ],
+      "context": [
+        "activity_level",
+        "day_of_week_cos",
+        "day_of_week_sin",
+        "ibs_medication_use",
+        "policy_observational",
+        "policy_randomized",
+        "poor_sleep",
+        "recent_illness",
+        "sleep_hours",
+        "stress"
+      ]
+    },
+    "source_time_index": 0,
+    "normalization_fit_split": "pooled train only",
+    "additional_train_patient_count": 210,
+    "test_oracle_opened_at_selection": false
+  },
+  "test_candidate": {
+    "recommendations": {
+      "top1_pct": 77.77777777777779,
+      "optimal_with_ties_pct": 88.88888888888889,
+      "mean_regret": 0.0014962622935012874,
+      "choices": [
+        0,
+        45,
+        0
+      ]
+    },
+    "factual_mse": 0.004070957488794293
+  },
+  "test_reference": {
+    "top1_pct": 77.77777777777779,
+    "optimal_with_ties_pct": 88.88888888888889,
+    "mean_regret": 0.0014962622935012874,
+    "choices": [
+      0,
+      45,
+      0
+    ]
+  },
+  "candidate_promoted": false,
+  "same_recommender": true,
+  "benchmark_effects_or_weights_changed": false,
+  "limitation": "Uses baseline synthetic simulator fields from corrected_v2; GBDT-only extra data is exploratory, not a fair equal-training-budget comparison."
+}

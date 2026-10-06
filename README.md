@@ -884,6 +884,41 @@ Run shell scripts from the repository root after installing the package:
 python -m pip install -e .
 ```
 
+### Six-week strategy-response architecture knob
+
+The six-week MH-sensitive benchmark has a dataset-specific response model in
+[`src/gbdt/synthetic/strategy_response.py`](src/gbdt/synthetic/strategy_response.py).
+Choose its architecture with `--architecture` when training the GBDT-labelled
+adapter:
+
+- `factorized_nonlinear` (default): nonlinear patient/week state with separate
+  GI and MH background and candidate-response heads, plus an explicit GI-to-MH
+  path.
+- `linear_factorized`: a linear patient/week state with the same outcome heads,
+  used as a lower-capacity ablation.
+
+This benchmark adapter is a PyTorch response MLP, not gradient-boosted trees.
+Each run trains from scratch on the dataset's manifest train split, selects on
+validation, and scores the frozen policy on the manifest test split for seeds
+101, 202, and 303. To run either architecture from the repository root:
+
+```bash
+PYTHONPATH=src python comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06/run_gbdt_native.py \
+  --architecture factorized_nonlinear
+
+PYTHONPATH=src python comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06/run_gbdt_native.py \
+  --architecture linear_factorized
+```
+
+The default results are written under
+`comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06/six_week_models/native_gbdt/`;
+the linear ablation has a separate `architecture_sweeps/linear_factorized/`
+output directory. When the corresponding DoFlow and GENA results are available,
+regenerate the common Top-1/regret report with
+`per_model_data_adapters/report.py --gbdt-architecture <choice>`. The full
+protocol, comparator setup, and prerequisites are in
+[`comparisons/README.md`](comparisons/README.md).
+
 All scripts default to `ROOT_DATA_DIR=$HOME/data`. Override it, and any
 other environment variable shown in a script header, by prefixing the command:
 

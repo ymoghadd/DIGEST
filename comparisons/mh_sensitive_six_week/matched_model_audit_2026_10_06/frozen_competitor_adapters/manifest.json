@@ -1,0 +1,34 @@
+{
+  "status": "frozen exploratory six-week task adapters; no subsequent DoFlow or FoodKG development authorized",
+  "source_experiment": "six_week_models",
+  "competitors": [
+    "doflow",
+    "foodkg"
+  ],
+  "meaning": "DoFlow uses the released RNN/CNF classes in a new six-week adapter. FoodKG is a new static arm-outcome graph score, not the original nutrient graph.",
+  "changes_made_before_freeze": [
+    "DoFlow was adapted from 42 one-serving foods to three six-week strategies and two weekly outcomes.",
+    "DoFlow checkpoint selection was changed to open-loop validation rollout.",
+    "FoodKG original nutrient graph was replaced by a three-arm outcome graph for the new task.",
+    "FoodKG arm-outcome scores were changed to baseline-adjusted factual changes."
+  ],
+  "gbdt_only_improvement_trials_changed_competitor_artifacts": false,
+  "original_corrected_v2_reference_summary_sha256": "513289a0e9ae3a9a6c09e2c27bb33b1f3f428d52f356175849698efba732d1fb",
+  "sha256": {
+    "six_week_models/seed_101_frozen_models.pt": "975995b8ed285a7fc0b3379fb00bac4e79c03a1dc7dd804e4db5ae37d782d92e",
+    "six_week_models/seed_101_recommendations.npz": "c9e88f4002bd71cf4bce48efe83ad12fa23550281e898094f30ba96f79fd68f0",
+    "frozen_competitor_adapters/seed_101_doflow.pt": "d4c7ff7a92fa2454f1ead7729b2c1650f8a444a59a0a9cc5beb13fc55a956d4c",
+    "frozen_competitor_adapters/seed_101_foodkg_edges.npz": "c120a048cb6869f81aeb3d4999ad174e1e2b38b802dcf36366aed2e79f4c0f7c",
+    "frozen_competitor_adapters/seed_101_scores.npz": "1b96264ae563c8ea9619e4b371193e66cb05d2bdca7140348c99bb243e5188f8",
+    "six_week_models/seed_202_frozen_models.pt": "7b9b72a2337f8aa7627f4a3568289383a631b130913b1986a13dc9dce0007d92",
+    "six_week_models/seed_202_recommendations.npz": "840957b0052c7547b27ced215265802e1e92bb7809c5d0ac928621eb21d0535e",
+    "frozen_competitor_adapters/seed_202_doflow.pt": "c6dc8a447e3b69249939af28e2e5aeec96523204e1eb3c788bfd97d417434418",
+    "frozen_competitor_adapters/seed_202_foodkg_edges.npz": "2ab427da58aac3ed49e5aa7331c9c6353b9e3b7dad31aaade25ea4a30adbb42a",
+    "frozen_competitor_adapters/seed_202_scores.npz": "54447002c55e7889e0d3eaebe2a3e9fb22fe3f558f81e713a66c8423df686ca8",
+    "six_week_models/seed_303_frozen_models.pt": "fa5c0bdfe738d5aac301314fd3a6beb1d816b9f27544e03dfc24d1d224404014",
+    "six_week_models/seed_303_recommendations.npz": "9d79b8a32358cf0f53dddad2c00336b289b0b388e2054075e20c850b6c490123",
+    "frozen_competitor_adapters/seed_303_doflow.pt": "7a4a7856e5aa5df85c529a5ee83bf271d07d40130e55c27b2645d0ed4e639917",
+    "frozen_competitor_adapters/seed_303_foodkg_edges.npz": "dfe069dd8f0ddf194d42a000a28571cbda2d13a40e7c2ef0dc78996d5fabe4e2",
+    "frozen_competitor_adapters/seed_303_scores.npz": "339df5791eeb51bf4b56ccbf6c120b2aa3dfed4a682c40a275f0aed3c2bf2af3"
+  }
+}

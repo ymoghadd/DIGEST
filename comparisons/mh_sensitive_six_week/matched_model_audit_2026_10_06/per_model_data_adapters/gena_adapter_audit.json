@@ -1,0 +1,74 @@
+{
+  "source": "https://github.com/ddlinh/gena-db",
+  "source_archive": "gena_data/gena_data_final.zip",
+  "source_archive_sha256": "d1b1f7aff175a555e01916b4bffd86f700e0c8b3cdc46d6c330e304c1ceeef42",
+  "source_relation_rows": 43367,
+  "candidate_arm_entity_matches": {
+    "usual_care": {
+      "search_terms": [
+        "usual care",
+        "standard care"
+      ],
+      "exact_or_substring_entity_labels": [],
+      "label_count": 0
+    },
+    "low_fodmap_6w": {
+      "search_terms": [
+        "fodmap",
+        "low fodmap"
+      ],
+      "exact_or_substring_entity_labels": [],
+      "label_count": 0
+    },
+    "bl_ncc3001_6w": {
+      "search_terms": [
+        "ncc3001",
+        "bifidobacterium longum"
+      ],
+      "exact_or_substring_entity_labels": [
+        "bifidobacterium longum strains"
+      ],
+      "label_count": 1
+    }
+  },
+  "generic_bifidobacterium_entity": "bifidobacterium longum strains",
+  "generic_bifidobacterium_types": [
+    "CHEMICAL"
+  ],
+  "generic_bifidobacterium_incident_edges": [
+    {
+      "entity": "Bifidobacterium longum strains",
+      "entity_type": "CHEMICAL",
+      "relation": "have the secretions of",
+      "neighbor": "folic acid derivatives",
+      "neighbor_type": "BIOCHEMICAL",
+      "pmid": "34946095",
+      "sentence": "The high-fiber diet reduced the overall amount of metabolite secretions, but the secretions of folic acid derivatives by Bifidobacterium longum strains were increased and were significantly relevant to the observed weight loss."
+    }
+  ],
+  "generic_bifidobacterium_to_depression_or_mood_or_ibs_reachability": [
+    {
+      "hops": 1,
+      "depression_or_mood_target_count": 0,
+      "ibs_target_count": 0
+    },
+    {
+      "hops": 2,
+      "depression_or_mood_target_count": 0,
+      "ibs_target_count": 0
+    },
+    {
+      "hops": 3,
+      "depression_or_mood_target_count": 0,
+      "ibs_target_count": 0
+    }
+  ],
+  "common_recommender": "recommend_scores; requires a candidate utility score for each eligible arm",
+  "adapter_status": "not scoreable",
+  "reason": "GENA has no entity match for usual care or low-FODMAP, and NCC3001 only substring-matches one generic B. longum strains entity. That entity has one recorded edge to folic acid derivatives and no path within three undirected hops to a GENA depression/mood or IBS node. The graph supplies no patient-specific counterfactual GI/MH utility scores; filling missing-arm graph scores with zero would treat missing evidence as no effect.",
+  "recommendation": "Do not call the shared recommender with GENA-only arm scores until all three intervention arms have defensible candidate mappings and a validated mapping from KG evidence to the benchmark utility scale.",
+  "sources": [
+    "https://doi.org/10.1016/j.jbi.2023.104460",
+    "https://github.com/ddlinh/gena-db"
+  ]
+}

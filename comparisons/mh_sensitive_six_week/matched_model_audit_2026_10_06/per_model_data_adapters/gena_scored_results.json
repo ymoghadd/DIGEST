@@ -1,0 +1,415 @@
+{
+  "model": "GENA evidence-only policy + shared recommender",
+  "benchmark": "six-week synthetic v1",
+  "source_archive": "https://github.com/ddlinh/gena-db/blob/master/gena_data/gena_data_final.zip",
+  "source_archive_sha256": "d1b1f7aff175a555e01916b4bffd86f700e0c8b3cdc46d6c330e304c1ceeef42",
+  "source_relation_rows": 43367,
+  "fit_data": "None; GENA evidence only; no test oracle used to make choices",
+  "score_semantics": "candidate-to-IBS/mood graph evidence scalar risk; no direct or <=3-hop candidate-target path was found for any of the three arms, so all receive neutral 0 risk",
+  "recommender": "recommend_scores, same lexical tie-break used for other models",
+  "recommendation_policy": "All three scores tie; lexical arm order selects bl_ncc3001_6w for every patient",
+  "interpretation": "This is a scored KG evidence baseline, not a learned patient outcome model and not a causal effect estimate. The numeric Top-1/regret measure the neutral fallback policy against the synthetic oracle.",
+  "seeds": [
+    {
+      "seed": 101,
+      "test_n": 15,
+      "arms": [
+        "usual_care",
+        "low_fodmap_6w",
+        "bl_ncc3001_6w"
+      ],
+      "candidate_risk_scores": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "choices": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "choice_counts": [
+        0,
+        0,
+        15
+      ],
+      "top1_pct": 0.0,
+      "tie_optimal_pct": 13.333333333333334,
+      "mean_regret": 0.04806597933030119,
+      "test_patient_ids": [
+        "v2-101-evidence_prior-observational-primary-0003",
+        "v2-101-evidence_prior-observational-primary-0011",
+        "v2-101-evidence_prior-observational-primary-0024",
+        "v2-101-evidence_prior-observational-primary-0032",
+        "v2-101-evidence_prior-observational-primary-0036",
+        "v2-101-evidence_prior-observational-primary-0039",
+        "v2-101-evidence_prior-observational-primary-0045",
+        "v2-101-evidence_prior-observational-primary-0048",
+        "v2-101-evidence_prior-observational-primary-0056",
+        "v2-101-evidence_prior-observational-primary-0082",
+        "v2-101-evidence_prior-observational-primary-0098",
+        "v2-101-evidence_prior-observational-primary-0099",
+        "v2-101-evidence_prior-observational-primary-0106",
+        "v2-101-evidence_prior-observational-primary-0108",
+        "v2-101-evidence_prior-observational-primary-0109"
+      ]
+    },
+    {
+      "seed": 202,
+      "test_n": 15,
+      "arms": [
+        "usual_care",
+        "low_fodmap_6w",
+        "bl_ncc3001_6w"
+      ],
+      "candidate_risk_scores": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "choices": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "choice_counts": [
+        0,
+        0,
+        15
+      ],
+      "top1_pct": 6.666666666666667,
+      "tie_optimal_pct": 20.0,
+      "mean_regret": 0.03908892139987134,
+      "test_patient_ids": [
+        "v2-202-evidence_prior-observational-primary-0004",
+        "v2-202-evidence_prior-observational-primary-0007",
+        "v2-202-evidence_prior-observational-primary-0025",
+        "v2-202-evidence_prior-observational-primary-0049",
+        "v2-202-evidence_prior-observational-primary-0050",
+        "v2-202-evidence_prior-observational-primary-0052",
+        "v2-202-evidence_prior-observational-primary-0054",
+        "v2-202-evidence_prior-observational-primary-0056",
+        "v2-202-evidence_prior-observational-primary-0057",
+        "v2-202-evidence_prior-observational-primary-0060",
+        "v2-202-evidence_prior-observational-primary-0067",
+        "v2-202-evidence_prior-observational-primary-0082",
+        "v2-202-evidence_prior-observational-primary-0086",
+        "v2-202-evidence_prior-observational-primary-0094",
+        "v2-202-evidence_prior-observational-primary-0097"
+      ]
+    },
+    {
+      "seed": 303,
+      "test_n": 15,
+      "arms": [
+        "usual_care",
+        "low_fodmap_6w",
+        "bl_ncc3001_6w"
+      ],
+      "candidate_risk_scores": [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "choices": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "choice_counts": [
+        0,
+        0,
+        15
+      ],
+      "top1_pct": 26.666666666666668,
+      "tie_optimal_pct": 33.33333333333333,
+      "mean_regret": 0.030430176763389275,
+      "test_patient_ids": [
+        "v2-303-evidence_prior-observational-primary-0004",
+        "v2-303-evidence_prior-observational-primary-0011",
+        "v2-303-evidence_prior-observational-primary-0020",
+        "v2-303-evidence_prior-observational-primary-0024",
+        "v2-303-evidence_prior-observational-primary-0030",
+        "v2-303-evidence_prior-observational-primary-0033",
+        "v2-303-evidence_prior-observational-primary-0050",
+        "v2-303-evidence_prior-observational-primary-0052",
+        "v2-303-evidence_prior-observational-primary-0060",
+        "v2-303-evidence_prior-observational-primary-0066",
+        "v2-303-evidence_prior-observational-primary-0072",
+        "v2-303-evidence_prior-observational-primary-0074",
+        "v2-303-evidence_prior-observational-primary-0079",
+        "v2-303-evidence_prior-observational-primary-0094",
+        "v2-303-evidence_prior-observational-primary-0097"
+      ]
+    }
+  ],
+  "pooled": {
+    "test_n": 45,
+    "top1_pct": 11.111111111111112,
+    "tie_optimal_pct": 22.222222222222218,
+    "mean_regret": 0.03919502583118727,
+    "choice_counts": [
+      0,
+      0,
+      45
+    ]
+  },
+  "limits": [
+    "GENA has no usual-care or low-FODMAP candidate entity and only a generic B. longum strains match for NCC3001.",
+    "The generic B. longum node has one folic-acid-secretion edge and no path within three hops to depression/mood or IBS.",
+    "No patient-specific GI/MH counterfactual scores can be derived from these graph edges.",
+    "Missing graph evidence is treated as neutral for this explicit fallback; it is not evidence of no biological effect."
+  ]
+}

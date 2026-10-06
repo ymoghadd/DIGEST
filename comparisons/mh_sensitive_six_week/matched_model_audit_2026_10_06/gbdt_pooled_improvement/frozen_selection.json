@@ -1,0 +1,14 @@
+{
+  "selection": "per_seed",
+  "criterion": "observed validation factual MSE",
+  "pooled_validation_mse": 0.0028092446736991405,
+  "per_seed_validation_mse": 0.0028087670604387918,
+  "pooled_training": {
+    "best_epoch": 63,
+    "validation_open_loop_mse": 0.0028092446736991405
+  },
+  "patient_ids_disjoint_across_seeds": true,
+  "pooled_train_patients": 210,
+  "pooled_validation_patients": 45,
+  "test_oracle_opened_at_selection": false
+}

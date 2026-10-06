@@ -1,0 +1,128 @@
+{
+  "requested_dataset": "comparisons/mh_sensitive_six_week/dataset",
+  "requested_dataset_seed_101_observed_schema": {
+    "patient_ids": [
+      100
+    ],
+    "assigned_arm": [
+      100
+    ],
+    "week": [
+      6
+    ],
+    "outcomes": [
+      100,
+      6,
+      2
+    ],
+    "baseline_gi": [
+      100
+    ],
+    "baseline_hads_d": [
+      100
+    ]
+  },
+  "original_corrected_v2_seed_101_observed_schema": {
+    "raw": [
+      100,
+      13,
+      32
+    ],
+    "contexts": [
+      100,
+      13,
+      12
+    ],
+    "actions": [
+      100,
+      13
+    ],
+    "mask": [
+      100,
+      12
+    ],
+    "patient_ids": [
+      100
+    ],
+    "candidate_doses": [
+      100,
+      12,
+      42,
+      30
+    ],
+    "serving_multipliers": [
+      100,
+      13
+    ]
+  },
+  "requested_strategy_ids": [
+    "usual_care",
+    "low_fodmap_6w",
+    "bl_ncc3001_6w"
+  ],
+  "original_food_count": 42,
+  "missing_original_model_input_arrays": [
+    "raw",
+    "contexts",
+    "actions",
+    "candidate_doses"
+  ],
+  "foodkg_released_graph_term_counts": {
+    "fodmap": 0,
+    "ncc3001": 0,
+    "bifidobacterium longum": 4,
+    "usual care": 0
+  },
+  "foodkg_released_graph_term_examples": {
+    "fodmap": [],
+    "ncc3001": [],
+    "bifidobacterium longum": [
+      [
+        "MESH_Disease.jsonld",
+        "<http://id.nlm.nih.gov/mesh/C119733>",
+        "<http://www.w3.org/2000/01/rdf-schema#label>",
+        "\"BIF protein, Bifidobacterium longum\"@en"
+      ],
+      [
+        "MESH_Disease.jsonld",
+        "<http://id.nlm.nih.gov/mesh/C540259>",
+        "<http://www.w3.org/2000/01/rdf-schema#label>",
+        "\"galacto-N-biose-lacto-N-biose I phosphorylase, Bifidobacterium longum\"@en"
+      ],
+      [
+        "Bacteria_Ontology.trig",
+        "<http://nlp_microbe.ccnu.edu.cn/entity/216816>",
+        "<http://www.w3.org/2000/01/rdf-schema#label>",
+        "\"Bifidobacterium longum\""
+      ]
+    ],
+    "usual care": []
+  },
+  "foodkg_b_longum_species_node": "<http://nlp_microbe.ccnu.edu.cn/entity/216816>",
+  "foodkg_b_longum_species_edge_sources": [
+    "Bacteria_Ontology.trig",
+    "Disease_Bacteria.jsonld",
+    "KEGG_Compound_Bacteria.jsonld",
+    "MENDA_Depression.jsonld"
+  ],
+  "foodkg_b_longum_species_depression_edge_count": 1,
+  "foodkg_released_nutrient_food_name_counts": {
+    "fodmap": 0,
+    "ncc3001": 0,
+    "bifidobacterium": 0,
+    "probiotic": 67
+  },
+  "foodkg_input_limitation": "A B. longum species node exists, but no NCC3001 strain node, low-FODMAP diet-program node, or three-arm nutrient/food menu vectors are supplied. Generic probiotic foods cannot be identified with daily NCC3001.",
+  "original_gbdt_and_doflow_can_train_without_an_input_target_adapter": false,
+  "original_foodkg_can_score_probiotic_strategy_without_new_graph_node_and_edges": false,
+  "unmodified_architecture_results_on_requested_dataset": null,
+  "reason": "The requested data encode one three-arm six-week assignment and weekly GI/HADS-D proxies. The original training pipeline consumes 12 decisions among 42 foods with candidate compound-dose arrays and next-day GI/MH targets.",
+  "source_sha256": {
+    "comparisons/mh_sensitive_six_week/dataset/seed_101/observed.npz": "1d8e83421d523ef2b005ac2a8aa7f096fd436ab58becd58893906b69f8abb2e9",
+    "comparisons/mh_sensitive_six_week/dataset/seed_101/manifest.json": "14c38fa8d4a6f942bfcbf8e33eaf3722f0a7442506422caf71e2542e6b4deb39",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/with_exposure_descriptors/dataset/seed_101/observed.npz": "b76c8fa51d45475d01b93633a6a1f6df9c8146ba7e59db7db97a034048624a10",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/with_exposure_descriptors/dataset/food_catalog.json": "fbd4fe4a4c8809e3e048c5957ba50284e8d645e1ba655e7ee77aaa6e5bfd1990",
+    "comparisons/food4healthkg/reconstruction-v2/graph.sqlite": "4b9f24b3adede493094f94857f94b5f2934806a79a48d0aa4250242359a84b35",
+    "/tmp/food4healthkg-upstream/food_nutrient.csv.zip": "a7f620a84a0941655ccdb1a09d95e9259865d244508764b27700908eaa919ebc"
+  }
+}

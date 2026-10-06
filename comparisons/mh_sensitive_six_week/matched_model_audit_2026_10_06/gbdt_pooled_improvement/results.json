@@ -1,0 +1,43 @@
+{
+  "status": "validation-selected GBDT factual-pooling experiment",
+  "selection": {
+    "selection": "per_seed",
+    "criterion": "observed validation factual MSE",
+    "pooled_validation_mse": 0.0028092446736991405,
+    "per_seed_validation_mse": 0.0028087670604387918,
+    "pooled_training": {
+      "best_epoch": 63,
+      "validation_open_loop_mse": 0.0028092446736991405
+    },
+    "patient_ids_disjoint_across_seeds": true,
+    "pooled_train_patients": 210,
+    "pooled_validation_patients": 45,
+    "test_oracle_opened_at_selection": false
+  },
+  "test": {
+    "selected": {
+      "top1_pct": 77.77777777777779,
+      "optimal_with_ties_pct": 88.88888888888889,
+      "mean_regret": 0.0014962622935012874,
+      "choices": [
+        0,
+        45,
+        0
+      ]
+    },
+    "reference": {
+      "top1_pct": 77.77777777777779,
+      "optimal_with_ties_pct": 88.88888888888889,
+      "mean_regret": 0.0014962622935012874,
+      "choices": [
+        0,
+        45,
+        0
+      ]
+    },
+    "factual_mse_selected": 0.003621970220572419
+  },
+  "same_shared_recommender": true,
+  "benchmark_utility_or_effects_changed": false,
+  "comparison_note": "GBDT-only extra pooled training is exploratory and does not equalize model-training budgets with DoFlow or FoodKG."
+}

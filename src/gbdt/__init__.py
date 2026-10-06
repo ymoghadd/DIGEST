@@ -84,6 +84,11 @@ from .schemas import (
     RiskVector,
     SymptomState,
 )
+from .synthetic.strategy_response import (
+    ARCHITECTURES as STRATEGY_RESPONSE_ARCHITECTURES,
+    StrategyResponseModel,
+    build_strategy_response_model,
+)
 
 __all__ = [
     "AnalysisArtifacts",
@@ -126,6 +131,9 @@ __all__ = [
     "SymbolicSCM",
     "TestRecommendationRecord",
     "TrainingCurve",
+    "STRATEGY_RESPONSE_ARCHITECTURES",
+    "StrategyResponseModel",
+    "build_strategy_response_model",
     "AccessMode",
     "EvaluationSummary",
     "ablate_joint_model",

@@ -1,0 +1,42 @@
+{
+  "version": "mh_sensitive_six_week_v1",
+  "status": "separate exploratory synthetic benchmark; corrected_v2 remains unchanged",
+  "decision": "Choose one initial six-week strategy among usual care, a low-FODMAP diet program, and daily Bifidobacterium longum NCC3001. Combination treatment is outside this first-strategy decision and is not assumed inferior.",
+  "population": "The 100 primary observational corrected_v2 benchmark patients per seed, seeds 101, 202, 303; original 70/15/15 patient splits retained. Cross-trial transport to this synthetic cohort is an assumption.",
+  "horizon_days": 42,
+  "primary_objective": "Mean of daily 0.60*(IBS-SSS proxy/500) + 0.40*(HADS-D proxy/21) over days 1-42; lower is better. Weights are inherited engineering choices from corrected_v2, not elicited clinical utilities.",
+  "secondary_objective": "Week-six average, days 36-42, with the same weights.",
+  "effect_sources": {
+    "low_fodmap_gi": {
+      "url": "https://www.sciencedirect.com/science/article/pii/S001650851735744X",
+      "trial": "Four-week randomized low-FODMAP versus sham diet, 104 nonconstipated IBS patients",
+      "reported": "Week-four mean IBS-SSS 173 versus 224, a 51-point contrast on a 0-500 scale",
+      "implementation": "Fit one scale on training patients so the mean day-28 GI benefit after the severity floor is exactly 51/500. Individual GI effects are proportional to the inherited corrected_v2 FODMAP-response parameter; this mapping is an assumption."
+    },
+    "bl_ncc3001_direct_mh": {
+      "url": "https://pubmed.ncbi.nlm.nih.gov/28483500/",
+      "trial": "Six-week randomized placebo-controlled pilot, 44 IBS-D/mixed adults with mild or moderate anxiety/depression",
+      "reported": "At least two HADS-D points of improvement in 14/22 active versus 7/22 placebo; no significant anxiety or IBS symptom effect",
+      "implementation": "A 7/22 excess-responder probability, each with the minimum reported two-point HADS-D benefit by day 42. Treating an excess response contrast as an individual effect distribution is an explicit unidentifiable assumption and conservative effect-size construction."
+    }
+  },
+  "assumptions": {
+    "direct_low_fodmap_mh": "Zero in primary scenario because a GI-independent HADS-D effect cannot be separated from published low-FODMAP results; zero is not a claim of no effect.",
+    "direct_bl_gi": "Zero in primary scenario because the cited pilot found no significant IBS symptom effect; zero is not proof of no effect.",
+    "gi_to_mh_mediation": "A 0.05 HADS-D-normalized change per unit GI-normalized change, applied equally to all strategies. Assumed, not estimated from either trial; sensitivity runs at 0 and 0.10.",
+    "onset": "Linear buildup of low-FODMAP GI benefit to day 28 and BL depression benefit to day 42, then plateau; assumed because the trials report endpoints rather than daily causal curves.",
+    "effect_heterogeneity": "Use each corrected_v2 patient's hidden nonnegative FODMAP sensitivity times its null-responder indicator, calibrated to the trial mean using only the corresponding training patients. This transports single-food simulator heterogeneity to a multiweek diet and is an assumption.",
+    "psych_response": "Independent Bernoulli 7/22 excess-response draw, fixed before outcome calculation and independent of GI sensitivity; joint response covariance is unknown.",
+    "baseline": "GI baseline is the corrected_v2 boundary mean of five GI items. HADS-D baseline is independently sampled from a truncated normal with pooled pilot mean 6.4 and assumed SD 3.5 points, then divided by 21. These scales are not interchangeable clinical measurements.",
+    "observation_noise": "Weekly factual GI and HADS-D reports receive independent Gaussian noise with assumed SD 0.02 and 1.5/21 respectively; oracle means remain noise-free.",
+    "eligibility": "All three initial strategies available to every patient. Combination therapy and treatment burden/cost are not scored."
+  },
+  "precommitted_diagnostics": [
+    "Oracle GI-only, MH-only, and joint choices by train/validation/test and seed",
+    "MH-driven change frequency; strict GI-MH tradeoffs versus GI ties",
+    "Direct versus GI-mediated MH utility decomposition",
+    "Zero-direct-MH negative control and mediation 0/0.05/0.10 sensitivity",
+    "Six-week cumulative and final-week objectives",
+    "No selection or adjustment to hit a desired MH-flip percentage"
+  ]
+}

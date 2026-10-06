@@ -1,0 +1,166 @@
+{
+  "patients": 45,
+  "model_comparison_status": "non-discriminating for recommendation ranking on this split",
+  "all_three_score_matrices_different": true,
+  "all_three_choose_low_fodmap_on_every_patient": true,
+  "model_predicted_diet_advantage_over_best_alternative": {
+    "gbdt": {
+      "min": 0.010021291673183441,
+      "p25": 0.022896558046340942,
+      "median": 0.044978171586990356,
+      "p75": 0.05634945631027222,
+      "max": 0.07348036766052246,
+      "mean": 0.03962466004821989
+    },
+    "doflow": {
+      "min": 0.004883468151092529,
+      "p25": 0.03300902247428894,
+      "median": 0.04375499486923218,
+      "p75": 0.05148082971572876,
+      "max": 0.06637725234031677,
+      "mean": 0.040698289705647366
+    },
+    "foodkg": {
+      "min": 0.03530254272947292,
+      "p25": 0.03530254272947292,
+      "median": 0.03973162687431134,
+      "p75": 0.04275346761497771,
+      "max": 0.04275346761497771,
+      "mean": 0.03926254573958732
+    }
+  },
+  "oracle_diet_advantage_over_best_alternative": {
+    "min": -0.019501133786848035,
+    "p25": 0.005698760907554945,
+    "median": 0.03684823629458672,
+    "p75": 0.055926398769860136,
+    "max": 0.11685415345541339,
+    "mean": 0.03769876353768599
+  },
+  "oracle_diet_ties": 5,
+  "oracle_diet_strictly_suboptimal": 5,
+  "mh_changes_gi_only_choice": 5,
+  "direct_probiotic_mh_responders": 16,
+  "mh_changes_with_direct_probiotic_response": 5,
+  "direct_probiotic_response_flag_available_to_models": false,
+  "baseline_by_hidden_response": {
+    "responders": {
+      "mean_gi": 0.41035703481230357,
+      "mean_hads_d_normalized": 0.34168910499986865
+    },
+    "others": {
+      "mean_gi": 0.38806610089918314,
+      "mean_hads_d_normalized": 0.35075038696335925
+    }
+  },
+  "true_diet_vs_probiotic_components_on_mh_flips": {
+    "gi_utility_difference_mean": -0.005840103043874003,
+    "mh_utility_difference_mean": 0.01930646368538559,
+    "joint_difference_mean": 0.013466360641511587
+  },
+  "per_seed": [
+    {
+      "seed": 101,
+      "mh_changes_gi_choice": 0,
+      "direct_probiotic_mh_responders": 4,
+      "flips_with_direct_probiotic_response": 0,
+      "diet_tied_for_best": 2,
+      "diet_strictly_suboptimal": 0,
+      "model_diet_advantage": {
+        "gbdt": {
+          "min": 0.010021291673183441,
+          "p25": 0.03878175467252731,
+          "median": 0.05185455083847046,
+          "p75": 0.05907890200614929,
+          "max": 0.07348036766052246,
+          "mean": 0.047250546514987946
+        },
+        "doflow": {
+          "min": 0.004883468151092529,
+          "p25": 0.018313288688659668,
+          "median": 0.041197508573532104,
+          "p75": 0.048054806888103485,
+          "max": 0.05744344741106033,
+          "mean": 0.03554287205139796
+        },
+        "foodkg": {
+          "min": 0.03973162687431134,
+          "p25": 0.03973162687431134,
+          "median": 0.03973162687431134,
+          "p75": 0.03973162687431134,
+          "max": 0.03973162687431134,
+          "mean": 0.039731626874311324
+        }
+      }
+    },
+    {
+      "seed": 202,
+      "mh_changes_gi_choice": 1,
+      "direct_probiotic_mh_responders": 5,
+      "flips_with_direct_probiotic_response": 1,
+      "diet_tied_for_best": 2,
+      "diet_strictly_suboptimal": 1,
+      "model_diet_advantage": {
+        "gbdt": {
+          "min": 0.012819498777389526,
+          "p25": 0.020338743925094604,
+          "median": 0.021155953407287598,
+          "p75": 0.02307020127773285,
+          "max": 0.028472304344177246,
+          "mean": 0.021909213066101073
+        },
+        "doflow": {
+          "min": 0.016865134239196777,
+          "p25": 0.029189735651016235,
+          "median": 0.035348981618881226,
+          "p75": 0.048050642013549805,
+          "max": 0.06637725234031677,
+          "mean": 0.03894883692264557
+        },
+        "foodkg": {
+          "min": 0.03530254272947292,
+          "p25": 0.03530254272947292,
+          "median": 0.03530254272947292,
+          "p75": 0.03530254272947292,
+          "max": 0.03530254272947292,
+          "mean": 0.035302542729472926
+        }
+      }
+    },
+    {
+      "seed": 303,
+      "mh_changes_gi_choice": 4,
+      "direct_probiotic_mh_responders": 7,
+      "flips_with_direct_probiotic_response": 4,
+      "diet_tied_for_best": 1,
+      "diet_strictly_suboptimal": 4,
+      "model_diet_advantage": {
+        "gbdt": {
+          "min": 0.0265771746635437,
+          "p25": 0.048551857471466064,
+          "median": 0.05182501673698425,
+          "p75": 0.05789175629615784,
+          "max": 0.06174197793006897,
+          "mean": 0.04971422056357066
+        },
+        "doflow": {
+          "min": 0.0324346125125885,
+          "p25": 0.04321858286857605,
+          "median": 0.05045902729034424,
+          "p75": 0.05167001485824585,
+          "max": 0.05727267265319824,
+          "mean": 0.04760316014289856
+        },
+        "foodkg": {
+          "min": 0.04275346761497771,
+          "p25": 0.04275346761497771,
+          "median": 0.04275346761497771,
+          "p75": 0.04275346761497771,
+          "max": 0.04275346761497771,
+          "mean": 0.042753467614977704
+        }
+      }
+    }
+  ],
+  "interpretation": "The score functions differ, but all rank diet first. Five exact errors are strict diet losses and five are oracle ties. The independent probiotic response draw is hidden from observed.npz and all five MH-driven oracle changes occur in true direct responders."
+}

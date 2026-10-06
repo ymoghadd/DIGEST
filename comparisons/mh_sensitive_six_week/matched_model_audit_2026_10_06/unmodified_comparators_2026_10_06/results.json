@@ -1,0 +1,132 @@
+{
+  "scope": "Unmodified frozen prediction artifacts, shared-recommender replay only",
+  "corrected_v2": {
+    "decisions": 540,
+    "test_patients": 45,
+    "same_recommender": true,
+    "pooled": {
+      "gbdt": {
+        "before": {
+          "recommendation_top1_pct": 50.18518518518519,
+          "recommendation_optimal_with_ties_pct": 61.85185185185185,
+          "recommendation_regret": 0.002022425244769386
+        },
+        "after": {
+          "recommendation_top1_pct": 60.74074074074074,
+          "recommendation_optimal_with_ties_pct": 70.37037037037037,
+          "recommendation_regret": 0.0017148775098842634
+        }
+      },
+      "doflow": {
+        "before": {
+          "recommendation_top1_pct": 49.25925925925926,
+          "recommendation_optimal_with_ties_pct": 59.44444444444444,
+          "recommendation_regret": 0.0038453189742934505
+        },
+        "after": {
+          "recommendation_top1_pct": 57.77777777777777,
+          "recommendation_optimal_with_ties_pct": 65.55555555555556,
+          "recommendation_regret": 0.003284258605446967
+        }
+      },
+      "foodkg": {
+        "before": {
+          "recommendation_top1_pct": 46.85185185185185,
+          "recommendation_optimal_with_ties_pct": 51.2962962962963,
+          "recommendation_regret": 0.010302814112233206
+        },
+        "after": {
+          "recommendation_top1_pct": 46.85185185185185,
+          "recommendation_optimal_with_ties_pct": 51.2962962962963,
+          "recommendation_regret": 0.010302814112233206
+        }
+      }
+    },
+    "frozen_policy": {
+      "family": "role",
+      "global": {
+        "tolerance": 0.01,
+        "history_decay": false
+      },
+      "by_role": {
+        "beverage": {
+          "tolerance": 0.0,
+          "history_decay": false
+        },
+        "dairy": {
+          "tolerance": 0.3,
+          "history_decay": false
+        },
+        "fruit": {
+          "tolerance": 0.0,
+          "history_decay": false
+        },
+        "legume": {
+          "tolerance": 0.025,
+          "history_decay": false
+        },
+        "mixed_meal": {
+          "tolerance": 1.0,
+          "history_decay": false
+        },
+        "nuts": {
+          "tolerance": 0.0,
+          "history_decay": false
+        },
+        "protein": {
+          "tolerance": 1.0,
+          "history_decay": true
+        },
+        "starch_side": {
+          "tolerance": 0.0,
+          "history_decay": false
+        },
+        "vegetable": {
+          "tolerance": 0.025,
+          "history_decay": false
+        }
+      },
+      "validation": {
+        "gbdt": {
+          "recommendation_top1_pct": 57.407407407407405,
+          "recommendation_optimal_with_ties_pct": 73.88888888888889,
+          "recommendation_regret": 0.001446371092022354
+        },
+        "doflow": {
+          "recommendation_top1_pct": 50.37037037037037,
+          "recommendation_optimal_with_ties_pct": 63.70370370370371,
+          "recommendation_regret": 0.0033958624739879213
+        },
+        "foodkg": {
+          "recommendation_top1_pct": 41.85185185185185,
+          "recommendation_optimal_with_ties_pct": 50.37037037037037,
+          "recommendation_regret": 0.01042366999009879
+        }
+      },
+      "frozen_at": 1791172677.4214885
+    },
+    "all_saved_choices_verified": true
+  },
+  "six_week_synthetic": {
+    "gbdt": {
+      "status": "not evaluated: frozen 42-food next-day architecture has no three-strategy six-week input/target interface",
+      "top1_pct": null,
+      "regret": null
+    },
+    "doflow": {
+      "status": "not evaluated: frozen 42-food next-day architecture has no three-strategy six-week input/target interface",
+      "top1_pct": null,
+      "regret": null
+    },
+    "foodkg": {
+      "status": "not evaluated: frozen food-compound graph has no strain-specific probiotic strategy node or six-week target",
+      "top1_pct": null,
+      "regret": null
+    }
+  },
+  "source_sha256": {
+    "replay_results.json": "3bf3d7a1510d96e892846c78ef5c9d3807517aea3c01d239b444d9912f061080"
+  },
+  "competitor_training_or_architecture_changed_in_this_run": false,
+  "only_comparator_operation": "Apply the original frozen common recommender to saved corrected_v2 predictions and graph scores"
+}

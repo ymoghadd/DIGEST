@@ -1,0 +1,354 @@
+{
+  "benchmark": "six-week synthetic v1",
+  "model": "GBDT six-week task-specific head",
+  "architecture": "linear_factorized",
+  "architecture_source": "src/gbdt/synthetic/strategy_response.py",
+  "input_fields": [
+    "baseline_gi",
+    "baseline_hads_d",
+    "assigned_arm",
+    "weekly outcomes"
+  ],
+  "fit_data": "observed training rows; validation for early stopping; no oracle during fitting",
+  "same_recommender": "recommend_scores",
+  "seeds": [
+    {
+      "seed": 101,
+      "test_n": 15,
+      "fit": {
+        "best_epoch": 71,
+        "validation_open_loop_mse": 0.002381521975621581
+      },
+      "factual_mse": 0.0033367016113110986,
+      "top1_pct": 86.66666666666667,
+      "tie_optimal_pct": 100.0,
+      "mean_regret": 0.0,
+      "choices": [
+        0,
+        15,
+        0
+      ],
+      "test_patient_ids": [
+        "v2-101-evidence_prior-observational-primary-0003",
+        "v2-101-evidence_prior-observational-primary-0011",
+        "v2-101-evidence_prior-observational-primary-0024",
+        "v2-101-evidence_prior-observational-primary-0032",
+        "v2-101-evidence_prior-observational-primary-0036",
+        "v2-101-evidence_prior-observational-primary-0039",
+        "v2-101-evidence_prior-observational-primary-0045",
+        "v2-101-evidence_prior-observational-primary-0048",
+        "v2-101-evidence_prior-observational-primary-0056",
+        "v2-101-evidence_prior-observational-primary-0082",
+        "v2-101-evidence_prior-observational-primary-0098",
+        "v2-101-evidence_prior-observational-primary-0099",
+        "v2-101-evidence_prior-observational-primary-0106",
+        "v2-101-evidence_prior-observational-primary-0108",
+        "v2-101-evidence_prior-observational-primary-0109"
+      ],
+      "scores": [
+        [
+          0.5265079140663147,
+          0.43467745184898376,
+          0.5019069910049438
+        ],
+        [
+          0.2543982267379761,
+          0.20997434854507446,
+          0.24914942681789398
+        ],
+        [
+          0.12144466489553452,
+          0.09701459854841232,
+          0.1211630329489708
+        ],
+        [
+          0.33966758847236633,
+          0.27415892481803894,
+          0.3263225257396698
+        ],
+        [
+          0.40372225642204285,
+          0.32878804206848145,
+          0.3850439488887787
+        ],
+        [
+          0.39150407910346985,
+          0.3281767666339874,
+          0.37441790103912354
+        ],
+        [
+          0.368382066488266,
+          0.3082810342311859,
+          0.35390496253967285
+        ],
+        [
+          0.3860476016998291,
+          0.3131547272205353,
+          0.3691750764846802
+        ],
+        [
+          0.45778021216392517,
+          0.3767455518245697,
+          0.4346254765987396
+        ],
+        [
+          0.17012345790863037,
+          0.13597340881824493,
+          0.16930101811885834
+        ],
+        [
+          0.4756244719028473,
+          0.39877596497535706,
+          0.44990476965904236
+        ],
+        [
+          0.13091446459293365,
+          0.11099433898925781,
+          0.1279323846101761
+        ],
+        [
+          0.5585157871246338,
+          0.4749406576156616,
+          0.5272268056869507
+        ],
+        [
+          0.3522050678730011,
+          0.2848086357116699,
+          0.33937355875968933
+        ],
+        [
+          0.5418849587440491,
+          0.45750245451927185,
+          0.5118892788887024
+        ]
+      ]
+    },
+    {
+      "seed": 202,
+      "test_n": 15,
+      "fit": {
+        "best_epoch": 53,
+        "validation_open_loop_mse": 0.0032492822501808405
+      },
+      "factual_mse": 0.003404438080149201,
+      "top1_pct": 80.0,
+      "tie_optimal_pct": 93.33333333333333,
+      "mean_regret": 0.001300075585789869,
+      "choices": [
+        0,
+        15,
+        0
+      ],
+      "test_patient_ids": [
+        "v2-202-evidence_prior-observational-primary-0004",
+        "v2-202-evidence_prior-observational-primary-0007",
+        "v2-202-evidence_prior-observational-primary-0025",
+        "v2-202-evidence_prior-observational-primary-0049",
+        "v2-202-evidence_prior-observational-primary-0050",
+        "v2-202-evidence_prior-observational-primary-0052",
+        "v2-202-evidence_prior-observational-primary-0054",
+        "v2-202-evidence_prior-observational-primary-0056",
+        "v2-202-evidence_prior-observational-primary-0057",
+        "v2-202-evidence_prior-observational-primary-0060",
+        "v2-202-evidence_prior-observational-primary-0067",
+        "v2-202-evidence_prior-observational-primary-0082",
+        "v2-202-evidence_prior-observational-primary-0086",
+        "v2-202-evidence_prior-observational-primary-0094",
+        "v2-202-evidence_prior-observational-primary-0097"
+      ],
+      "scores": [
+        [
+          0.4124477207660675,
+          0.36061081290245056,
+          0.4019811153411865
+        ],
+        [
+          0.34005770087242126,
+          0.2934025824069977,
+          0.3237835466861725
+        ],
+        [
+          0.3336290419101715,
+          0.2856750190258026,
+          0.31667396426200867
+        ],
+        [
+          0.33353257179260254,
+          0.28584393858909607,
+          0.31628844141960144
+        ],
+        [
+          0.3013732135295868,
+          0.25647711753845215,
+          0.2839840054512024
+        ],
+        [
+          0.3448275625705719,
+          0.2964542806148529,
+          0.32799264788627625
+        ],
+        [
+          0.36287721991539,
+          0.31250450015068054,
+          0.34625133872032166
+        ],
+        [
+          0.47686493396759033,
+          0.41893741488456726,
+          0.47035345435142517
+        ],
+        [
+          0.2996688187122345,
+          0.25483939051628113,
+          0.2824414074420929
+        ],
+        [
+          0.37148138880729675,
+          0.33117973804473877,
+          0.36315974593162537
+        ],
+        [
+          0.44035348296165466,
+          0.38448938727378845,
+          0.429478257894516
+        ],
+        [
+          0.35001280903816223,
+          0.30091094970703125,
+          0.3331853747367859
+        ],
+        [
+          0.3149624764919281,
+          0.26992809772491455,
+          0.30147871375083923
+        ],
+        [
+          0.5915282368659973,
+          0.5435829162597656,
+          0.5816948413848877
+        ],
+        [
+          0.5391325354576111,
+          0.48478737473487854,
+          0.5282899737358093
+        ]
+      ]
+    },
+    {
+      "seed": 303,
+      "test_n": 15,
+      "fit": {
+        "best_epoch": 60,
+        "validation_open_loop_mse": 0.002819278510287404
+      },
+      "factual_mse": 0.0041410693867855,
+      "top1_pct": 66.66666666666666,
+      "tie_optimal_pct": 73.33333333333333,
+      "mean_regret": 0.0031887112947139935,
+      "choices": [
+        0,
+        15,
+        0
+      ],
+      "test_patient_ids": [
+        "v2-303-evidence_prior-observational-primary-0004",
+        "v2-303-evidence_prior-observational-primary-0011",
+        "v2-303-evidence_prior-observational-primary-0020",
+        "v2-303-evidence_prior-observational-primary-0024",
+        "v2-303-evidence_prior-observational-primary-0030",
+        "v2-303-evidence_prior-observational-primary-0033",
+        "v2-303-evidence_prior-observational-primary-0050",
+        "v2-303-evidence_prior-observational-primary-0052",
+        "v2-303-evidence_prior-observational-primary-0060",
+        "v2-303-evidence_prior-observational-primary-0066",
+        "v2-303-evidence_prior-observational-primary-0072",
+        "v2-303-evidence_prior-observational-primary-0074",
+        "v2-303-evidence_prior-observational-primary-0079",
+        "v2-303-evidence_prior-observational-primary-0094",
+        "v2-303-evidence_prior-observational-primary-0097"
+      ],
+      "scores": [
+        [
+          0.434517502784729,
+          0.3672346770763397,
+          0.4140060842037201
+        ],
+        [
+          0.3993200361728668,
+          0.3388063907623291,
+          0.3819739818572998
+        ],
+        [
+          0.4707396924495697,
+          0.4027867019176483,
+          0.4497721195220947
+        ],
+        [
+          0.3615435063838959,
+          0.3043020963668823,
+          0.34447145462036133
+        ],
+        [
+          0.3378088176250458,
+          0.29935774207115173,
+          0.32890239357948303
+        ],
+        [
+          0.36847102642059326,
+          0.31059956550598145,
+          0.3538273274898529
+        ],
+        [
+          0.427994966506958,
+          0.36136552691459656,
+          0.4077412188053131
+        ],
+        [
+          0.2563624978065491,
+          0.21476109325885773,
+          0.24484258890151978
+        ],
+        [
+          0.5249366164207458,
+          0.44712328910827637,
+          0.5073104500770569
+        ],
+        [
+          0.3745378255844116,
+          0.31628546118736267,
+          0.36012232303619385
+        ],
+        [
+          0.23273621499538422,
+          0.19891320168972015,
+          0.22258777916431427
+        ],
+        [
+          0.3668905198574066,
+          0.30848321318626404,
+          0.3497487008571625
+        ],
+        [
+          0.46199870109558105,
+          0.39060279726982117,
+          0.44086363911628723
+        ],
+        [
+          0.43697917461395264,
+          0.369047611951828,
+          0.4162839353084564
+        ],
+        [
+          0.3987528383731842,
+          0.3368871510028839,
+          0.3804156482219696
+        ]
+      ]
+    }
+  ],
+  "pooled": {
+    "test_n": 45,
+    "top1_pct": 77.77777777777779,
+    "mean_regret": 0.0014962622935012874
+  }
+}

@@ -1,0 +1,197 @@
+{
+  "status": "verified corrected_v2 frozen-prediction replay; not a six-week-model experiment",
+  "decisions": 540,
+  "test_patients": 45,
+  "common_recommender": "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/shared_recommender.py",
+  "frozen_policy": {
+    "family": "role",
+    "global": {
+      "tolerance": 0.01,
+      "history_decay": false
+    },
+    "by_role": {
+      "beverage": {
+        "tolerance": 0.0,
+        "history_decay": false
+      },
+      "dairy": {
+        "tolerance": 0.3,
+        "history_decay": false
+      },
+      "fruit": {
+        "tolerance": 0.0,
+        "history_decay": false
+      },
+      "legume": {
+        "tolerance": 0.025,
+        "history_decay": false
+      },
+      "mixed_meal": {
+        "tolerance": 1.0,
+        "history_decay": false
+      },
+      "nuts": {
+        "tolerance": 0.0,
+        "history_decay": false
+      },
+      "protein": {
+        "tolerance": 1.0,
+        "history_decay": true
+      },
+      "starch_side": {
+        "tolerance": 0.0,
+        "history_decay": false
+      },
+      "vegetable": {
+        "tolerance": 0.025,
+        "history_decay": false
+      }
+    },
+    "validation": {
+      "gbdt": {
+        "recommendation_top1_pct": 57.407407407407405,
+        "recommendation_optimal_with_ties_pct": 73.88888888888889,
+        "recommendation_regret": 0.001446371092022354
+      },
+      "doflow": {
+        "recommendation_top1_pct": 50.37037037037037,
+        "recommendation_optimal_with_ties_pct": 63.70370370370371,
+        "recommendation_regret": 0.0033958624739879213
+      },
+      "foodkg": {
+        "recommendation_top1_pct": 41.85185185185185,
+        "recommendation_optimal_with_ties_pct": 50.37037037037037,
+        "recommendation_regret": 0.01042366999009879
+      }
+    },
+    "frozen_at": 1791172677.4214885
+  },
+  "same_final_policy_for_all_models": true,
+  "identical_saved_choices_for_every_seed_and_model": true,
+  "pooled": {
+    "gbdt": {
+      "before": {
+        "recommendation_top1_pct": 50.18518518518519,
+        "recommendation_optimal_with_ties_pct": 61.85185185185185,
+        "recommendation_regret": 0.002022425244769386
+      },
+      "after": {
+        "recommendation_top1_pct": 60.74074074074074,
+        "recommendation_optimal_with_ties_pct": 70.37037037037037,
+        "recommendation_regret": 0.0017148775098842634
+      }
+    },
+    "doflow": {
+      "before": {
+        "recommendation_top1_pct": 49.25925925925926,
+        "recommendation_optimal_with_ties_pct": 59.44444444444444,
+        "recommendation_regret": 0.0038453189742934505
+      },
+      "after": {
+        "recommendation_top1_pct": 57.77777777777777,
+        "recommendation_optimal_with_ties_pct": 65.55555555555556,
+        "recommendation_regret": 0.003284258605446967
+      }
+    },
+    "foodkg": {
+      "before": {
+        "recommendation_top1_pct": 46.85185185185185,
+        "recommendation_optimal_with_ties_pct": 51.2962962962963,
+        "recommendation_regret": 0.010302814112233206
+      },
+      "after": {
+        "recommendation_top1_pct": 46.85185185185185,
+        "recommendation_optimal_with_ties_pct": 51.2962962962963,
+        "recommendation_regret": 0.010302814112233206
+      }
+    }
+  },
+  "by_seed": [
+    {
+      "seed": 101,
+      "model": "gbdt",
+      "recommendation_top1_pct": 54.44444444444444,
+      "recommendation_optimal_with_ties_pct": 60.55555555555555,
+      "recommendation_regret": 0.002600983519299362
+    },
+    {
+      "seed": 101,
+      "model": "doflow",
+      "recommendation_top1_pct": 58.333333333333336,
+      "recommendation_optimal_with_ties_pct": 63.888888888888886,
+      "recommendation_regret": 0.003337081954750856
+    },
+    {
+      "seed": 101,
+      "model": "foodkg",
+      "recommendation_top1_pct": 44.44444444444444,
+      "recommendation_optimal_with_ties_pct": 48.333333333333336,
+      "recommendation_regret": 0.012299130945841775
+    },
+    {
+      "seed": 202,
+      "model": "gbdt",
+      "recommendation_top1_pct": 66.66666666666666,
+      "recommendation_optimal_with_ties_pct": 78.33333333333333,
+      "recommendation_regret": 0.0016355750729673364
+    },
+    {
+      "seed": 202,
+      "model": "doflow",
+      "recommendation_top1_pct": 60.55555555555555,
+      "recommendation_optimal_with_ties_pct": 68.33333333333333,
+      "recommendation_regret": 0.0035426267414104657
+    },
+    {
+      "seed": 202,
+      "model": "foodkg",
+      "recommendation_top1_pct": 48.888888888888886,
+      "recommendation_optimal_with_ties_pct": 54.44444444444444,
+      "recommendation_regret": 0.010021254892133655
+    },
+    {
+      "seed": 303,
+      "model": "gbdt",
+      "recommendation_top1_pct": 61.111111111111114,
+      "recommendation_optimal_with_ties_pct": 72.22222222222221,
+      "recommendation_regret": 0.0009080739373860913
+    },
+    {
+      "seed": 303,
+      "model": "doflow",
+      "recommendation_top1_pct": 54.44444444444444,
+      "recommendation_optimal_with_ties_pct": 64.44444444444444,
+      "recommendation_regret": 0.0029730671201795805
+    },
+    {
+      "seed": 303,
+      "model": "foodkg",
+      "recommendation_top1_pct": 47.22222222222222,
+      "recommendation_optimal_with_ties_pct": 51.11111111111111,
+      "recommendation_regret": 0.00858805649872419
+    }
+  ],
+  "source_sha256": {
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/all_recommenders_frozen.json": "7a1a0ec631ea1b6cadeaa6b887e6d95246b5ec32a0ae99db489526f411938549",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/with_exposure_descriptors/dataset/food_catalog.json": "fbd4fe4a4c8809e3e048c5957ba50284e8d645e1ba655e7ee77aaa6e5bfd1990",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/native_exposure_foodkg_graph_recommender/foodkg_menu_scores.npz": "7476bb9a9ebf158f7a8e166a7f16853052a6de811dcac7b1d6973946a60af7e6",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/with_exposure_descriptors/dataset/seed_101/test_oracle.npz": "994560abe8eff27315bd5ace16f1b1ca4f18b5befe49bffe02f4234045ec5083",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/compact_gbdt_improvements_2026_10_05/results/patient_nonlinear/seed_101/test_predictions.npz": "7826d9fd239689ca6bd0fe430cbc2890348980cbc87eda75fa04eb36f4fe25ad",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/decision_aligned_shared_policy/results/seed_101/doflow/test_decisions.npz": "1e1d46859e4f59f718c1a5f780f51e33e09483f72cb14dae475ba10aea3884ce",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_101/gbdt_recommendations.npz": "0604085b495fab06927690e3c9e7f3614cecffd507bcd2694fb87a6e552bf9fa",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_101/doflow_recommendations.npz": "6786d1dc898190c4ae893ebbb0c95645d0fd1cc400e1ff33dcf032a99788b01c",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_101/foodkg_recommendations.npz": "2573d3bb3105a9687d2c5a3352af28c3322e1e4c166bd018595e1dd796dced61",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/with_exposure_descriptors/dataset/seed_202/test_oracle.npz": "bdb1439b0949a4d96cb284886519bfa120c75e7693a87ec291a26c44083f4b42",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/compact_gbdt_improvements_2026_10_05/results/patient_nonlinear/seed_202/test_predictions.npz": "eae618f3858a446b1072eeed816f0d539dedfc4f55699e950167c9ab7ebae4c9",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/decision_aligned_shared_policy/results/seed_202/doflow/test_decisions.npz": "acd2c68aae6eac30863a01028f68bd3074afe46c47c85f66818d4a29a28dc669",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_202/gbdt_recommendations.npz": "5a2d346cb5523e503413bc2f6dc0dad31f7b7ab869de7f7e30b562680c8e473c",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_202/doflow_recommendations.npz": "4f95a760070ca65cca34f6eb26676815a3dfd5f7ef932b8e06da325eb866d089",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_202/foodkg_recommendations.npz": "a3224300028c6ce6d27834904e0e295c7f190abcee81bc4eb3cc5ee95865172b",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/with_exposure_descriptors/dataset/seed_303/test_oracle.npz": "c100306876125ff985dd52ae8bd9b6e65477edabd9df6873aee2d6c9a097ec05",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/compact_gbdt_improvements_2026_10_05/results/patient_nonlinear/seed_303/test_predictions.npz": "e4149634cb9a0b8b30bcf709cfacb7911aa7f6af78ff5a6cad036ebd9565a00a",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/decision_aligned_shared_policy/results/seed_303/doflow/test_decisions.npz": "3fafdcff40cb893bd004cf14c21dbaf98866dcb0e202bfd716ceb7e8812b1d1f",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_303/gbdt_recommendations.npz": "83acc47857127f77dab38562221243e1475242f2aa89d7da3ec8f91db798660e",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_303/doflow_recommendations.npz": "4d23cd0c0450ce2c48e98adbc2018416149b802d05e5b5360cb352e89b29c190",
+    "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/runs/fair_common_target_recommender_2026_10_05/results/seed_303/foodkg_recommendations.npz": "7965fa6bba98a6d71447840e7306dc99ea959170866187eb3443dfc268f44ce7"
+  }
+}

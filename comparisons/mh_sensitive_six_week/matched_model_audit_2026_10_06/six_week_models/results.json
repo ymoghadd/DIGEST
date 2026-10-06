@@ -1,0 +1,571 @@
+{
+  "benchmark": "synthetic six-week v1",
+  "comparison_status": "withdrawn: DoFlow and FoodKG architectures were modified beyond the recommender",
+  "valid_as_unchanged_architecture_comparison": false,
+  "models": [
+    "gbdt",
+    "doflow",
+    "foodkg"
+  ],
+  "patients": 45,
+  "decisions": 45,
+  "seeds": [
+    101,
+    202,
+    303
+  ],
+  "same_recommender_all_models": true,
+  "recommender_source": "comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure/shared_recommender.py",
+  "recommender_function": "recommend_scores",
+  "fit_uses": "observed train rows; validation rows for GBDT/DoFlow early stopping",
+  "oracle_use": "test evaluation only; read after choices and model files freeze",
+  "fixed_utility": {
+    "gi": 0.6,
+    "mh": 0.4
+  },
+  "prediction_grid": "six observed week endpoints (days 7,14,21,28,35,42)",
+  "primary_oracle_grid": "daily cumulative days 1-42",
+  "foodkg_status": "new empirical arm-outcome graph-score adapter, not original nutrient graph",
+  "pooled": {
+    "gbdt": {
+      "cumulative_42d": {
+        "top1_pct": 77.77777777777779,
+        "optimal_with_ties_pct": 88.88888888888889,
+        "mean_regret": 0.0014962622935012874,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 77.77777777777779,
+        "optimal_with_ties_pct": 88.88888888888889,
+        "mean_regret": 0.001728023310936586,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 75.55555555555556,
+        "optimal_with_ties_pct": 86.66666666666667,
+        "mean_regret": 0.0030061706942920157,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "factual_mse": 0.003621970129646001,
+      "accuracy_when_joint_differs_from_gi_pct": 0.0,
+      "accuracy_when_joint_equals_gi_pct": 87.5
+    },
+    "doflow": {
+      "cumulative_42d": {
+        "top1_pct": 77.77777777777779,
+        "optimal_with_ties_pct": 88.88888888888889,
+        "mean_regret": 0.0014962622935012874,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 77.77777777777779,
+        "optimal_with_ties_pct": 88.88888888888889,
+        "mean_regret": 0.001728023310936586,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 75.55555555555556,
+        "optimal_with_ties_pct": 86.66666666666667,
+        "mean_regret": 0.0030061706942920157,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "factual_mse": 0.004154977463452713,
+      "accuracy_when_joint_differs_from_gi_pct": 0.0,
+      "accuracy_when_joint_equals_gi_pct": 87.5
+    },
+    "foodkg": {
+      "cumulative_42d": {
+        "top1_pct": 77.77777777777779,
+        "optimal_with_ties_pct": 88.88888888888889,
+        "mean_regret": 0.0014962622935012874,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 77.77777777777779,
+        "optimal_with_ties_pct": 88.88888888888889,
+        "mean_regret": 0.001728023310936586,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 75.55555555555556,
+        "optimal_with_ties_pct": 86.66666666666667,
+        "mean_regret": 0.0030061706942920157,
+        "choices": [
+          0,
+          45,
+          0
+        ]
+      },
+      "factual_mse": null,
+      "accuracy_when_joint_differs_from_gi_pct": 0.0,
+      "accuracy_when_joint_equals_gi_pct": 87.5
+    }
+  },
+  "oracle_choice_diagnostics": {
+    "joint": [
+      5,
+      35,
+      5
+    ],
+    "gi_only": [
+      7,
+      38,
+      0
+    ],
+    "mh_only": [
+      5,
+      24,
+      16
+    ],
+    "mh_changes_from_gi_only_count": 5,
+    "low_fodmap_for_all_top1_pct": 77.77777777777779
+  },
+  "by_seed": [
+    {
+      "seed": 101,
+      "model": "gbdt",
+      "cumulative_42d": {
+        "top1_pct": 86.66666666666667,
+        "optimal_with_ties_pct": 100.0,
+        "mean_regret": 0.0,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 86.66666666666667,
+        "optimal_with_ties_pct": 100.0,
+        "mean_regret": 0.0,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0001915788290515974,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": 0.0032907263366529884,
+      "training": {
+        "best_epoch": 45,
+        "validation_open_loop_mse": 0.0024102304596453905
+      }
+    },
+    {
+      "seed": 101,
+      "model": "doflow",
+      "cumulative_42d": {
+        "top1_pct": 86.66666666666667,
+        "optimal_with_ties_pct": 100.0,
+        "mean_regret": 0.0,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 86.66666666666667,
+        "optimal_with_ties_pct": 100.0,
+        "mean_regret": 0.0,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0001915788290515974,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": 0.004163124825190716,
+      "training": {
+        "best_epoch": 163,
+        "validation_open_loop_mse": 0.004507528617978096
+      }
+    },
+    {
+      "seed": 101,
+      "model": "foodkg",
+      "cumulative_42d": {
+        "top1_pct": 86.66666666666667,
+        "optimal_with_ties_pct": 100.0,
+        "mean_regret": 0.0,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 86.66666666666667,
+        "optimal_with_ties_pct": 100.0,
+        "mean_regret": 0.0,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0001915788290515974,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": null,
+      "training": {
+        "train_arm_counts": [
+          19,
+          32,
+          19
+        ],
+        "arm_outcome_edges": [
+          [
+            -0.0005239540707184946,
+            0.010524260775965034
+          ],
+          [
+            -0.07641389261299324,
+            -0.011785603398175545
+          ],
+          [
+            -0.00223476639595196,
+            -0.023725225537959103
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 202,
+      "model": "gbdt",
+      "cumulative_42d": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.001300075585789869,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0014814814814814836,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0023582766439909308,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": 0.0032960566489441344,
+      "training": {
+        "best_epoch": 23,
+        "validation_open_loop_mse": 0.0032030122820287943
+      }
+    },
+    {
+      "seed": 202,
+      "model": "doflow",
+      "cumulative_42d": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.001300075585789869,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0014814814814814836,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0023582766439909308,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": 0.0035713151329329123,
+      "training": {
+        "best_epoch": 190,
+        "validation_open_loop_mse": 0.0033486017491668463
+      }
+    },
+    {
+      "seed": 202,
+      "model": "foodkg",
+      "cumulative_42d": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.001300075585789869,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0014814814814814836,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 80.0,
+        "optimal_with_ties_pct": 93.33333333333333,
+        "mean_regret": 0.0023582766439909308,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": null,
+      "training": {
+        "train_arm_counts": [
+          22,
+          21,
+          27
+        ],
+        "arm_outcome_edges": [
+          [
+            -0.0005763298913710422,
+            0.00818345944125931
+          ],
+          [
+            -0.07205036468773734,
+            -0.0033156987454024244
+          ],
+          [
+            -0.001560885903155789,
+            -0.020793560098592456
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 303,
+      "model": "gbdt",
+      "cumulative_42d": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.0031887112947139935,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.003702588451328274,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.006468656609833519,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": 0.004279127403340879,
+      "training": {
+        "best_epoch": 33,
+        "validation_open_loop_mse": 0.002813058439642191
+      }
+    },
+    {
+      "seed": 303,
+      "model": "doflow",
+      "cumulative_42d": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.0031887112947139935,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.003702588451328274,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.006468656609833519,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": 0.00473049243223451,
+      "training": {
+        "best_epoch": 192,
+        "validation_open_loop_mse": 0.0030638850294053555
+      }
+    },
+    {
+      "seed": 303,
+      "model": "foodkg",
+      "cumulative_42d": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.0031887112947139935,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "observed_week_grid": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.003702588451328274,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "final_week": {
+        "top1_pct": 66.66666666666666,
+        "optimal_with_ties_pct": 73.33333333333333,
+        "mean_regret": 0.006468656609833519,
+        "choices": [
+          0,
+          15,
+          0
+        ]
+      },
+      "factual_mse": null,
+      "training": {
+        "train_arm_counts": [
+          26,
+          21,
+          23
+        ],
+        "arm_outcome_edges": [
+          [
+            0.003660872144923905,
+            0.005791098730558932
+          ],
+          [
+            -0.08619964486856133,
+            -0.0053422810466703455
+          ],
+          [
+            -0.0012898957435621575,
+            -0.02582323569672483
+          ]
+        ]
+      }
+    }
+  ],
+  "source_sha256": {
+    "comparisons/mh_sensitive_six_week/dataset/seed_101/manifest.json": "14c38fa8d4a6f942bfcbf8e33eaf3722f0a7442506422caf71e2542e6b4deb39",
+    "comparisons/mh_sensitive_six_week/dataset/seed_101/observed.npz": "1d8e83421d523ef2b005ac2a8aa7f096fd436ab58becd58893906b69f8abb2e9",
+    "comparisons/mh_sensitive_six_week/dataset/seed_101/test_oracle.npz": "696fe02f59a040f4321a0be4c7bf096d94f908132e821da32abad0b5fcdcd2c6",
+    "comparisons/mh_sensitive_six_week/dataset/seed_202/manifest.json": "afe60cd5c6067d98c3351ca85977fe2976eac5c26e3caec28e7aa655591e6c7a",
+    "comparisons/mh_sensitive_six_week/dataset/seed_202/observed.npz": "03a9194daab4ed8a502dd1af49395bedd5a13368955f87c884072d5faef7ed2d",
+    "comparisons/mh_sensitive_six_week/dataset/seed_202/test_oracle.npz": "0c7aab79aa9e83959c9ae48906e1ea224bf683cd5cd98bcb5a17422a28a04042",
+    "comparisons/mh_sensitive_six_week/dataset/seed_303/manifest.json": "1c7f527ffb618aeccb3e7640608fc44d9ea08d35aec7876e8fa6c07c2d4a8dbb",
+    "comparisons/mh_sensitive_six_week/dataset/seed_303/observed.npz": "5cc4fd94c8524ca331bad89432e65c24e29b02b87751618d7806f7b8e6727b03",
+    "comparisons/mh_sensitive_six_week/dataset/seed_303/test_oracle.npz": "af8491ea7acce7b09a76e2f31b6ca547efba9884dbd821c6a89619dad4e3d6c2"
+  },
+  "upstream_doflow_sha256": "eecf3ae683f266af99098f50672b8d3fcf75e89edd67926e87d0c53dddb95bdb"
+}

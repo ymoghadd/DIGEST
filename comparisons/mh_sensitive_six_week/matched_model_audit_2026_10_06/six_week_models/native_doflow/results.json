@@ -1,0 +1,392 @@
+{
+  "benchmark": "six-week synthetic v1",
+  "model": "DoFlow original RNN/CNF core and repository Adapter architecture",
+  "status": "task-specific data interface; no new predictor layers",
+  "seeds": [
+    {
+      "seed": 101,
+      "test_n": 15,
+      "hidden": 15,
+      "epochs": 300,
+      "validation_factual_mse": 0.003445196262258479,
+      "top1_pct": 20.0,
+      "tie_optimal_pct": 33.33333333333333,
+      "mean_regret": 0.042896077843294786,
+      "choices": [
+        0,
+        4,
+        11
+      ],
+      "patient_ids": [
+        "v2-101-evidence_prior-observational-primary-0003",
+        "v2-101-evidence_prior-observational-primary-0011",
+        "v2-101-evidence_prior-observational-primary-0024",
+        "v2-101-evidence_prior-observational-primary-0032",
+        "v2-101-evidence_prior-observational-primary-0036",
+        "v2-101-evidence_prior-observational-primary-0039",
+        "v2-101-evidence_prior-observational-primary-0045",
+        "v2-101-evidence_prior-observational-primary-0048",
+        "v2-101-evidence_prior-observational-primary-0056",
+        "v2-101-evidence_prior-observational-primary-0082",
+        "v2-101-evidence_prior-observational-primary-0098",
+        "v2-101-evidence_prior-observational-primary-0099",
+        "v2-101-evidence_prior-observational-primary-0106",
+        "v2-101-evidence_prior-observational-primary-0108",
+        "v2-101-evidence_prior-observational-primary-0109"
+      ],
+      "scores": [
+        [
+          0.5180764198303223,
+          0.4794158935546875,
+          0.4735855162143707
+        ],
+        [
+          0.2732393741607666,
+          0.22629915177822113,
+          0.24497447907924652
+        ],
+        [
+          0.13669531047344208,
+          0.06776873022317886,
+          0.11877185106277466
+        ],
+        [
+          0.3503958284854889,
+          0.3198668658733368,
+          0.3111453354358673
+        ],
+        [
+          0.4146071672439575,
+          0.37770333886146545,
+          0.36846891045570374
+        ],
+        [
+          0.3803356885910034,
+          0.34351983666419983,
+          0.3267722427845001
+        ],
+        [
+          0.33518505096435547,
+          0.3150593936443329,
+          0.3042895495891571
+        ],
+        [
+          0.39655622839927673,
+          0.36184632778167725,
+          0.353403240442276
+        ],
+        [
+          0.4658522307872772,
+          0.4269649088382721,
+          0.4167185127735138
+        ],
+        [
+          0.16766320168972015,
+          0.11885764449834824,
+          0.15898719429969788
+        ],
+        [
+          0.48354199528694153,
+          0.4459322690963745,
+          0.42900028824806213
+        ],
+        [
+          0.1564192771911621,
+          0.07005108147859573,
+          0.1155112013220787
+        ],
+        [
+          0.5557640790939331,
+          0.5208659768104553,
+          0.5045164227485657
+        ],
+        [
+          0.3611982762813568,
+          0.33130183815956116,
+          0.32503458857536316
+        ],
+        [
+          0.5411420464515686,
+          0.5048536062240601,
+          0.4900907576084137
+        ]
+      ],
+      "source_sha256": "eecf3ae683f266af99098f50672b8d3fcf75e89edd67926e87d0c53dddb95bdb",
+      "mapping": {
+        "usual_care": [
+          0,
+          0
+        ],
+        "low_fodmap": [
+          1,
+          0
+        ],
+        "bifidobacterium_longum_ncc3001": [
+          0,
+          1
+        ]
+      },
+      "missing_context_policy": "constant zero; field absent from dataset",
+      "oracle_use": "test evaluation after policy freeze"
+    },
+    {
+      "seed": 202,
+      "test_n": 15,
+      "hidden": 32,
+      "epochs": 300,
+      "validation_factual_mse": 0.004498108816421364,
+      "top1_pct": 66.66666666666666,
+      "tie_optimal_pct": 80.0,
+      "mean_regret": 0.014307287847429684,
+      "choices": [
+        0,
+        13,
+        2
+      ],
+      "patient_ids": [
+        "v2-202-evidence_prior-observational-primary-0004",
+        "v2-202-evidence_prior-observational-primary-0007",
+        "v2-202-evidence_prior-observational-primary-0025",
+        "v2-202-evidence_prior-observational-primary-0049",
+        "v2-202-evidence_prior-observational-primary-0050",
+        "v2-202-evidence_prior-observational-primary-0052",
+        "v2-202-evidence_prior-observational-primary-0054",
+        "v2-202-evidence_prior-observational-primary-0056",
+        "v2-202-evidence_prior-observational-primary-0057",
+        "v2-202-evidence_prior-observational-primary-0060",
+        "v2-202-evidence_prior-observational-primary-0067",
+        "v2-202-evidence_prior-observational-primary-0082",
+        "v2-202-evidence_prior-observational-primary-0086",
+        "v2-202-evidence_prior-observational-primary-0094",
+        "v2-202-evidence_prior-observational-primary-0097"
+      ],
+      "scores": [
+        [
+          0.3993546962738037,
+          0.38168883323669434,
+          0.4055468738079071
+        ],
+        [
+          0.35715165734291077,
+          0.32544606924057007,
+          0.3501705229282379
+        ],
+        [
+          0.35716190934181213,
+          0.33503803610801697,
+          0.3365556299686432
+        ],
+        [
+          0.3577023446559906,
+          0.3307250738143921,
+          0.34084007143974304
+        ],
+        [
+          0.3330642879009247,
+          0.30778801441192627,
+          0.3130280673503876
+        ],
+        [
+          0.36392512917518616,
+          0.3372598886489868,
+          0.3512444496154785
+        ],
+        [
+          0.3785441815853119,
+          0.35577377676963806,
+          0.361845999956131
+        ],
+        [
+          0.44502055644989014,
+          0.43305647373199463,
+          0.4525628387928009
+        ],
+        [
+          0.3308217525482178,
+          0.30750247836112976,
+          0.3107011020183563
+        ],
+        [
+          0.3550677001476288,
+          0.3002471625804901,
+          0.3641904890537262
+        ],
+        [
+          0.42414534091949463,
+          0.4118557870388031,
+          0.4260963499546051
+        ],
+        [
+          0.3684583008289337,
+          0.34346625208854675,
+          0.35415974259376526
+        ],
+        [
+          0.32834845781326294,
+          0.29135861992836,
+          0.3078337013721466
+        ],
+        [
+          0.5564709305763245,
+          0.5543281435966492,
+          0.5343603491783142
+        ],
+        [
+          0.5126673579216003,
+          0.5120441317558289,
+          0.4981297552585602
+        ]
+      ],
+      "source_sha256": "eecf3ae683f266af99098f50672b8d3fcf75e89edd67926e87d0c53dddb95bdb",
+      "mapping": {
+        "usual_care": [
+          0,
+          0
+        ],
+        "low_fodmap": [
+          1,
+          0
+        ],
+        "bifidobacterium_longum_ncc3001": [
+          0,
+          1
+        ]
+      },
+      "missing_context_policy": "constant zero; field absent from dataset",
+      "oracle_use": "test evaluation after policy freeze"
+    },
+    {
+      "seed": 303,
+      "test_n": 15,
+      "hidden": 32,
+      "epochs": 300,
+      "validation_factual_mse": 0.0029948130852024708,
+      "top1_pct": 66.66666666666666,
+      "tie_optimal_pct": 73.33333333333333,
+      "mean_regret": 0.0031887112947139935,
+      "choices": [
+        0,
+        15,
+        0
+      ],
+      "patient_ids": [
+        "v2-303-evidence_prior-observational-primary-0004",
+        "v2-303-evidence_prior-observational-primary-0011",
+        "v2-303-evidence_prior-observational-primary-0020",
+        "v2-303-evidence_prior-observational-primary-0024",
+        "v2-303-evidence_prior-observational-primary-0030",
+        "v2-303-evidence_prior-observational-primary-0033",
+        "v2-303-evidence_prior-observational-primary-0050",
+        "v2-303-evidence_prior-observational-primary-0052",
+        "v2-303-evidence_prior-observational-primary-0060",
+        "v2-303-evidence_prior-observational-primary-0066",
+        "v2-303-evidence_prior-observational-primary-0072",
+        "v2-303-evidence_prior-observational-primary-0074",
+        "v2-303-evidence_prior-observational-primary-0079",
+        "v2-303-evidence_prior-observational-primary-0094",
+        "v2-303-evidence_prior-observational-primary-0097"
+      ],
+      "scores": [
+        [
+          0.4359857141971588,
+          0.3727225065231323,
+          0.4067133665084839
+        ],
+        [
+          0.399758905172348,
+          0.3442735970020294,
+          0.3881400525569916
+        ],
+        [
+          0.4621509611606598,
+          0.3883242905139923,
+          0.42976292967796326
+        ],
+        [
+          0.383160263299942,
+          0.31800684332847595,
+          0.3568611443042755
+        ],
+        [
+          0.3287970721721649,
+          0.254728764295578,
+          0.3376888334751129
+        ],
+        [
+          0.38629961013793945,
+          0.3024444282054901,
+          0.3685363829135895
+        ],
+        [
+          0.43121322989463806,
+          0.3687650263309479,
+          0.40298745036125183
+        ],
+        [
+          0.2948257625102997,
+          0.22368687391281128,
+          0.28011953830718994
+        ],
+        [
+          0.47688785195350647,
+          0.4223994016647339,
+          0.475909024477005
+        ],
+        [
+          0.39048829674720764,
+          0.30715522170066833,
+          0.37371814250946045
+        ],
+        [
+          0.2702586352825165,
+          0.22056113183498383,
+          0.25360405445098877
+        ],
+        [
+          0.3884192705154419,
+          0.31787922978401184,
+          0.3614983856678009
+        ],
+        [
+          0.44885310530662537,
+          0.3933882415294647,
+          0.43159985542297363
+        ],
+        [
+          0.43655872344970703,
+          0.3767373561859131,
+          0.41053032875061035
+        ],
+        [
+          0.4052894413471222,
+          0.34778234362602234,
+          0.3864176571369171
+        ]
+      ],
+      "source_sha256": "eecf3ae683f266af99098f50672b8d3fcf75e89edd67926e87d0c53dddb95bdb",
+      "mapping": {
+        "usual_care": [
+          0,
+          0
+        ],
+        "low_fodmap": [
+          1,
+          0
+        ],
+        "bifidobacterium_longum_ncc3001": [
+          0,
+          1
+        ]
+      },
+      "missing_context_policy": "constant zero; field absent from dataset",
+      "oracle_use": "test evaluation after policy freeze"
+    }
+  ],
+  "pooled": {
+    "test_n": 45,
+    "top1_pct": 51.11111111111111,
+    "mean_regret": 0.02013069232847949
+  },
+  "foodkg": "not scoreable: no intervention menu/nutrient vectors or NCC3001 strain edge",
+  "recommender": "same recommend_scores function as other six-week runs"
+}
