@@ -6,6 +6,7 @@ constant because this dataset has no context field. Test oracle is read only
 after fitting, validation selection, and recommendations are frozen.
 """
 import ast
+import argparse
 import copy
 import hashlib
 import json
@@ -134,6 +135,13 @@ def choose(scores, arms):
 
 
 def main():
+    global DATA, OUT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset-root", type=Path, default=DATA)
+    parser.add_argument("--output-dir", type=Path, default=None)
+    args = parser.parse_args()
+    DATA = args.dataset_root.resolve()
+    OUT = args.output_dir or OUT
     torch.set_num_threads(2)
     classes, Adapter = classes_and_adapter()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -184,7 +192,8 @@ def main():
         torch.save({"state_dict": model.cpu().state_dict(), "selected": best},
                    OUT / f"seed_{seed}_doflow.pt")
         print(json.dumps(rows[-1] | {"scores": "stored"}, sort_keys=True), flush=True)
-    summary = {"benchmark": "six-week synthetic v1",
+    summary = {"benchmark": "six-week synthetic v1 response heterogeneity scenario",
+               "dataset_root": str(DATA), "scenario": DATA.name,
                "model": "DoFlow original RNN/CNF core and repository Adapter architecture",
                "status": "task-specific data interface; no new predictor layers",
                "seeds": rows,

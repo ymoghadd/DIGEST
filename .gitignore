@@ -1,4 +1,3 @@
 artifacts/*
 comparisons/*
-!comparisons/mh_sensitive_six_week/
-comparisons/mh_sensitive_six_week/dataset/
+comparsions/mh_sensitive_six_week

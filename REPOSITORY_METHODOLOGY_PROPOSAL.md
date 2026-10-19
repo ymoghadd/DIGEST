@@ -2,11 +2,79 @@
 
 ## Executive Summary
 
-This repository implements a population-first temporal joint GI/MH risk model
-with mechanistic food features, engineered patient-history state, distributed
-lag exposure summaries, optional signed cross-domain coupling, optional
-Gaussian-partial-pooled patient intercepts, and a separate observational
-treatment model for offline recommendation analysis.
+The repository contains a general food/compound/family/pathway modeling
+library and a benchmark-specific longitudinal recommender. The official GBDT
+architecture for the serving-scaled v4 recommendation benchmark is **Selected
+2D**, implemented in [`src/gbdt/synthetic/selected2d.py`](src/gbdt/synthetic/selected2d.py).
+The larger `JointSymptomRiskModel` described below remains a separate general
+application model; it is not the architecture evaluated in the current
+Selected 2D confirmatory comparison.
+
+### Official serving-scaled benchmark architecture
+
+Selected 2D is a two-head action-centered Bayesian transition model. At each
+decision it predicts GI and mental-health outcomes for every candidate food
+from the current observed symptom state, decision-time context, baseline
+drivers, decaying nutrient exposures, and a population food-effect block. The
+food-dependent terms are centered across the candidate menu, so the model
+separates shared transition risk from candidate-specific contrasts. The
+population transition is fitted on factual training transitions. A Bayesian
+filter updates five food-response directions per outcome from each held-out
+patient's factual prefix; it scores a decision before using that decision's
+next observed outcome in the filter update.
+
+The exposure memory follows
+
+\[
+e_{t+1}=\rho e_t+(1-\rho)\,[y_t-0.5,\ d_{a_t}],
+\]
+
+where \(a_t\) is the action that causes the transition to \(t+1\). The
+confirmatory grid selected \(\rho\in\{0.45,0.7\}\), ridge strength in
+\{10,100\}, and patient-prior variance multiplier in \{1,50\}, using logged
+food probability MSE on validation patients only. The selected exposure decay
+was 0.7 in all 45 cohorts. This exposure-memory AR(1) is distinct from the
+separately tested post-fit AR(1) innovation correction. That correction was
+not included in the fresh confirmatory run; its older-cohort diagnostic
+improved factual MSE without improving recommendation agreement or regret.
+
+Reproduction entry point:
+
+```bash
+./scripts/run_selected2d_confirmatory_v4.sh
+```
+
+To recreate the synthetic confirmatory cohorts from a clean checkout, run:
+
+```bash
+python scripts/generate_selected2d_confirmatory_v4.py
+```
+
+The generator and canonical simulator are outside `comparisons`; the required
+food catalog and train-only baseline templates are bundled in
+`scripts/data/selected2d_confirmatory_v4/`. The generated cohorts default to
+the `comparisons/food_recommendation_augmented/` output location (ignored by
+Git) and can be redirected with `--output PATH`.
+
+The script compares Selected 2D with DoFlow on the saved confirmatory cohorts.
+Its frozen report is in
+[`comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4`](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/README.md).
+That evaluation used 15 fresh simulator seeds and 675 held-out patients. The
+agreement difference was +2.62 percentage points with a seed-cluster 95%
+interval of [-5.01, +10.55], so the result supports comparability, not a
+reliable advantage. The saved cohorts have already been evaluated; rerunning
+the command reproduces that examined benchmark, not an independent final test.
+The package refit has been checked against the frozen Selected 2D predictions
+on those same splits: all 45 cohorts matched exactly without loading oracle
+outcomes ([audit script](scripts/audit_selected2d_source_replication_v4.py), [audit report](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/source_replication_check.json)).
+It is a synthetic benchmark, not clinical efficacy evidence.
+
+The general application library also implements a population-first temporal
+joint GI/MH risk model with mechanistic food features, engineered
+patient-history state, distributed lag exposure summaries, optional signed
+cross-domain coupling, optional Gaussian-partial-pooled patient intercepts,
+and a separate observational treatment model for offline recommendation
+analysis.
 
 The implemented feature hierarchy is
 
@@ -51,11 +119,10 @@ The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/
 - `patient_effect_prior_scale=0.5`
 - `constrain_positive_coupling=False`
 
-The default scientific claim is now a multi-resolution compound, family, and
-pathway cold-start population logistic model with engineered temporal history
-and distributed lag features.
-Patient effects and coupling are controlled additions that must earn their place
-through held-out predictive improvement.
+That broader model remains available for real-data workflows, but it is not
+the model behind the current serving-scaled confirmatory recommendation
+numbers. Claims about either implementation should cite its own protocol and
+evaluation rather than combining their metrics.
 
 ## Current Execution Methodology
 
@@ -465,6 +532,72 @@ Methodologically, the implemented workflow emphasizes:
 - cohort offsets to absorb systematic dataset-specific calibration shifts.
 
 Resources such as FooDB and FoodAtlas are used through the mechanistic graph construction layer, not as supervised outcome cohorts.
+
+## Six-Week Strategy Benchmark: Native Population-Model Adaptation
+
+The exploratory six-week benchmark is a separate synthetic task with three
+initial strategies (usual care, a low-FODMAP program, and *B. longum* NCC3001),
+six weekly IBS-SSS and HADS-D proxy measurements, and a 42-day simulated oracle.
+It does not contain per-meal foods, compound measurements, family/pathway
+exposures, or symptom-item vectors. The repository model therefore receives a
+task adapter, while retaining its implemented population architecture.
+
+The current run in
+[`comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06`](comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06)
+uses `JointSymptomRiskModel` and `PatientParameters`, not the separate PyTorch
+strategy-response network. Its two scalar proxy outcomes enter as one GI and
+one MH soft-label head. Each strategy is encoded as a one-hot categorical
+intervention indicator through the model's existing compound-feature input;
+these indicators are not chemical compound claims. The model uses its
+population logistic symptom/burden heads and same-domain recurrence. Family,
+pathway, context, and cross-domain coupling blocks are disabled because the
+benchmark has no corresponding measured inputs. Gaussian partial-pooling
+patient intercepts are fitted for training patients; for a new validation or
+test patient their random effect is zero, giving a cold-start population
+prediction.
+
+For each of the fixed seeds 101, 202, and 303, the existing 70/15/15
+patient-level split is retained. Only randomized-arm factual weekly outcomes
+from training patients enter model fitting. At each epoch, validation selects
+the checkpoint by open-loop six-week rollout error, repeatedly applying a
+candidate strategy and feeding predicted outcomes forward. All three
+candidate predictions are reduced with the benchmark's fixed 0.60 GI / 0.40 MH
+utility weights and passed to the same `recommend_scores` selector. The model
+and choices are frozen before the held-out test oracle is read. The 42-day
+oracle evaluates these choices, but it does not train the model or choose its
+checkpoint.
+
+The saved native run obtains 77.78% exact Top-1 and 0.001496 mean regret over
+45 held-out patients. It chooses low-FODMAP for all 45, so these figures measure
+the population policy produced by this fitted model and equal the constant
+low-FODMAP policy on this benchmark. The fit can learn population-level arm
+response associations and condition forecasts on baseline/history; this result
+does not show that the model learned individual causal treatment effects or
+used MH outcomes to personalize strategy selection. The runner,
+selected parameters, per-seed metrics, and updated charts are documented in
+[`per_model_data_adapters/README.md`](comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06/per_model_data_adapters/README.md).
+The reproducible fit uses up to 500 epochs, learning rate 0.03, and prior
+strength 0.02; the checkpoint minimizes validation open-loop six-week rollout
+MSE. Coupling auxiliary losses and cross-domain L1 shrinkage are zero for this
+adapter. Candidate scores are the six-week mean of the fixed 0.60 GI / 0.40 MH
+proxy utility.
+
+A supplementary six-week adaptation of
+[`comparisons/joint_nonlinear_calibrated`](comparisons/joint_nonlinear_calibrated)
+uses explicit native and natural-spline strategy-by-state coefficients fitted
+jointly from zero with L-BFGS-B. It retains both GI and MH outcome heads and
+uses the same 0.60 GI / 0.40 MH decision utility. Unlike the native population
+fit above, it uses the training split's complete counterfactual outcome oracle
+alongside factual reports, so it is privileged oracle-assisted supervision and
+must not be treated as a like-for-like result. The best active validation-ranked
+fit also recommends low-FODMAP for all 45 held-out patients (77.78% Top-1,
+0.001496 mean regret); however, every active fit fails the source method's
+validation factual-MSE guardrail, and the guarded policy therefore falls back
+to baseline persistence. The implementation uses PyTorch tensor operations as
+the numerical backend for the explicit-coefficient optimizer, but does not
+construct or train a PyTorch neural-network model. Its active and guarded
+results are saved separately under
+[`six_week_models/joint_nonlinear`](comparisons/mh_sensitive_six_week/matched_model_audit_2026_10_06/six_week_models/joint_nonlinear).
 
 ## Mechanistic Representation Layer
 

@@ -2,6 +2,8 @@
 
 from .config import SCENARIOS, SimulatorConfig
 from .simulator import generate_dataset
+from . import selected2d
+from .serving_scaled_v4_simulator import Simulator as ServingScaledV4Simulator
 from .strategy_response import (
     ARCHITECTURES as STRATEGY_RESPONSE_ARCHITECTURES,
     StrategyResponseModel,
@@ -15,4 +17,6 @@ __all__ = [
     "StrategyResponseModel",
     "build_strategy_response_model",
     "generate_dataset",
+    "selected2d",
+    "ServingScaledV4Simulator",
 ]

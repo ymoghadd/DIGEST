@@ -1,0 +1,1233 @@
+{
+  "foods": [
+    {
+      "fdc_id": "170860",
+      "food_id": "FDC:170860",
+      "name": "Cream, whipped, cream topping, pressurized",
+      "amounts_grams": [
+        0.0,
+        0.076,
+        7.000000000000001e-05,
+        6.500000000000001e-05
+      ],
+      "normalized_doses": [
+        0.0,
+        0.014492753623188406,
+        0.00018060041899297207,
+        0.002331754914621897
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "lactose"
+        ],
+        "note": "Dairy-based whipped topping; lactose is the assigned family exposure. Product lactose content varies and the 100 g simulator dose is not a tested serving.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 3.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.076,
+        7.000000000000001e-05,
+        6.500000000000001e-05
+      ],
+      "serving_size_g": 3.0,
+      "serving_label": "1 tbsp",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.00228,
+        2.1000000000000002e-06,
+        1.95e-06
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "174801",
+      "food_id": "FDC:174801",
+      "name": "Snacks, granola bar, GENERAL MILLS NATURE VALLEY, SWEET&SALTY NUT, peanut",
+      "amounts_grams": [
+        0.0003,
+        0.0,
+        0.003413,
+        0.000528
+      ],
+      "normalized_doses": [
+        0.0013187972569017057,
+        0.0,
+        0.10273153833716894,
+        0.22097861960109055
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "excess_fructose",
+          "lactose"
+        ],
+        "note": "The matching product ingredient list includes fructose and whey; ingredient quantities and exact current recipe are product-specific.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 35.0
+      },
+      "amounts_grams_per_100g": [
+        0.0003,
+        0.0,
+        0.003413,
+        0.000528
+      ],
+      "serving_size_g": 35.0,
+      "serving_label": "1 bar",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.00010499999999999999,
+        0.0,
+        0.00119455,
+        0.0001848
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "172066",
+      "food_id": "FDC:172066",
+      "name": "McDONALD'S, DOUBLE QUARTER POUNDER with Cheese",
+      "amounts_grams": [
+        0.0006,
+        0.057,
+        0.004213000000000001,
+        0.000303
+      ],
+      "normalized_doses": [
+        0.020799316737421185,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "fructans",
+          "lactose",
+          "excess_fructose"
+        ],
+        "note": "The sandwich includes a wheat bun, cheese, and ketchup; these indicate fructan, lactose, and excess-fructose family exposures. Exact recipe and tested serving rating are unavailable.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 276.0
+      },
+      "amounts_grams_per_100g": [
+        0.0006,
+        0.057,
+        0.004213000000000001,
+        0.000303
+      ],
+      "serving_size_g": 276.0,
+      "serving_label": "1 sandwich",
+      "serving_source": "McDonald's Canada nutrition table; cross-market proxy",
+      "nutrient_amounts_per_serving": [
+        0.0016559999999999997,
+        0.15732,
+        0.01162788,
+        0.0008362799999999999
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "168667",
+      "food_id": "FDC:168667",
+      "name": "Beef, chuck, arm pot roast, separable lean and fat, trimmed to 1/8\" fat, all grades, cooked, braised",
+      "amounts_grams": [
+        0.0,
+        0.12,
+        0.004273,
+        0.000178
+      ],
+      "normalized_doses": [
+        0.0,
+        0.6483600305110603,
+        0.31235702466829723,
+        0.18092026593963745
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "animal_protein"
+        ],
+        "note": "Plain beef protein is generally low in FODMAPs; added braising ingredients are not modeled.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 85.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.12,
+        0.004273,
+        0.000178
+      ],
+      "serving_size_g": 85.0,
+      "serving_label": "3 oz",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.102,
+        0.00363205,
+        0.0001513
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "167832",
+      "food_id": "FDC:167832",
+      "name": "Pork, fresh, loin, center rib (roasts), bone-in, separable lean and fat, cooked, roasted",
+      "amounts_grams": [
+        0.0,
+        0.078,
+        0.00949,
+        0.000295
+      ],
+      "normalized_doses": [
+        0.0,
+        0.4214340198321892,
+        0.6937206094318139,
+        0.2998397665853542
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "animal_protein"
+        ],
+        "note": "Plain pork protein is generally low in FODMAPs; added seasonings are not modeled.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 85.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.078,
+        0.00949,
+        0.000295
+      ],
+      "serving_size_g": 85.0,
+      "serving_label": "3 oz",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.0663,
+        0.0080665,
+        0.00025075
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "466067",
+      "food_id": "FDC:466067",
+      "name": "WHITE HAMBURGER BUNS",
+      "amounts_grams": [
+        0.0,
+        0.0,
+        0.0036360000000000003,
+        0.00023200000000000003
+      ],
+      "normalized_doses": [
+        0.0,
+        0.0,
+        0.13758655920081736,
+        0.12206438035107861
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "fructans"
+        ],
+        "note": "Wheat-based buns are assigned the fructan family. Monash notes wheat content and serving size affect rating; exact tested serving is unavailable.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 44.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.0,
+        0.0036360000000000003,
+        0.00023200000000000003
+      ],
+      "serving_size_g": 44.0,
+      "serving_label": "1 bun",
+      "serving_source": "USDA FDC Branded servingSize",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.0,
+        0.0015998400000000002,
+        0.00010208000000000001
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "529326",
+      "food_id": "FDC:529326",
+      "name": "SOUR DOUGH ENGLISH MUFFINS",
+      "amounts_grams": [
+        0.0,
+        0.0,
+        0.002807,
+        0.00023899999999999998
+      ],
+      "normalized_doses": [
+        0.0,
+        0.0,
+        0.1375994592307454,
+        0.162899985650739
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "fructans"
+        ],
+        "note": "Wheat sourdough is assigned the fructan family; traditional fermentation can reduce FODMAP content, but flour and fermentation details determine the serving rating.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 57.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.0,
+        0.002807,
+        0.00023899999999999998
+      ],
+      "serving_size_g": 57.0,
+      "serving_label": "1 muffin",
+      "serving_source": "USDA FDC Branded servingSize",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.0,
+        0.00159999,
+        0.00013623
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "169373",
+      "food_id": "FDC:169373",
+      "name": "Peppers, sweet, red, freeze-dried",
+      "amounts_grams": [
+        1.9000000000000001,
+        0.0,
+        0.0074,
+        0.0012
+      ],
+      "normalized_doses": [
+        0.381823205807732,
+        0.0,
+        0.010182423623222806,
+        0.022958817620892524
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "excess_fructose"
+        ],
+        "note": "Monash identifies red capsicum as a higher-FODMAP example; freeze-drying concentrates it, so no tested dried serving is inferred.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 1.6
+      },
+      "amounts_grams_per_100g": [
+        1.9000000000000001,
+        0.0,
+        0.0074,
+        0.0012
+      ],
+      "serving_size_g": 1.6,
+      "serving_label": "1/4 cup",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.030400000000000003,
+        0.0,
+        0.0001184,
+        1.92e-05
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "168286",
+      "food_id": "FDC:168286",
+      "name": "Pork, fresh, loin, center loin (chops), boneless, separable lean and fat, raw",
+      "amounts_grams": [
+        0.0,
+        0.059000000000000004,
+        0.007413,
+        0.00020300000000000003
+      ],
+      "normalized_doses": [
+        0.0,
+        0.4237859140605136,
+        0.7203970113210661,
+        0.2742980819821113
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "animal_protein"
+        ],
+        "note": "Plain pork protein is generally low in FODMAPs; preparation ingredients are not modeled.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 113.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.059000000000000004,
+        0.007413,
+        0.00020300000000000003
+      ],
+      "serving_size_g": 113.0,
+      "serving_label": "4 oz",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.06667,
+        0.00837669,
+        0.00022939
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "172168",
+      "food_id": "FDC:172168",
+      "name": "Beef, rib, back ribs, bone-in, separable lean and fat, trimmed to 0\" fat, select, cooked, braised",
+      "amounts_grams": [
+        0.0,
+        0.085,
+        0.005184,
+        0.000317
+      ],
+      "normalized_doses": [
+        0.0,
+        0.4592550216120011,
+        0.3789512791669677,
+        0.3222006983307027
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "animal_protein"
+        ],
+        "note": "Plain beef protein is generally low in FODMAPs; added braising ingredients are not modeled.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 85.0
+      },
+      "amounts_grams_per_100g": [
+        0.0,
+        0.085,
+        0.005184,
+        0.000317
+      ],
+      "serving_size_g": 85.0,
+      "serving_label": "3 oz",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.0,
+        0.07225000000000001,
+        0.0044064,
+        0.00026945
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "171351",
+      "food_id": "FDC:171351",
+      "name": "Babyfood, apple-banana juice",
+      "amounts_grams": [
+        0.027899999999999998,
+        0.0,
+        0.00014000000000000001,
+        1e-05
+      ],
+      "normalized_doses": [
+        0.4380290888994951,
+        0.0,
+        0.015050034916081007,
+        0.014947146888601905
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "excess_fructose",
+          "sorbitol"
+        ],
+        "note": "Apple/apple juice is listed among higher-FODMAP examples; exact blend and serving are not tested here.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 125.0
+      },
+      "amounts_grams_per_100g": [
+        0.027899999999999998,
+        0.0,
+        0.00014000000000000001,
+        1e-05
+      ],
+      "serving_size_g": 125.0,
+      "serving_label": "1 bottle (4 fl oz)",
+      "serving_source": "USDA FDC SR Legacy foodPortion; representative listed bottle",
+      "nutrient_amounts_per_serving": [
+        0.034874999999999996,
+        0.0,
+        0.00017500000000000003,
+        1.25e-05
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    },
+    {
+      "fdc_id": "174136",
+      "food_id": "FDC:174136",
+      "name": "Beverages, OCEAN SPRAY, Light Cranberry and Raspberry Flavored Juice",
+      "amounts_grams": [
+        0.0329,
+        0.0,
+        2.6e-05,
+        0.0
+      ],
+      "normalized_doses": [
+        1.0,
+        0.0,
+        0.0054111325538275246,
+        0.0
+      ],
+      "fodmap_annotation": {
+        "status": "simulator_inference_only",
+        "families": [
+          "excess_fructose"
+        ],
+        "note": "Fruit nectar/juice blend assigned the excess-fructose family as an ingredient-family inference. The exact historical formulation and tested serving rating are unavailable.",
+        "evidence_level": "ingredient-family inference informed by Monash guidance; not exact-product app data or certification",
+        "candidate_portion_g": 100,
+        "portion_is_clinically_validated": false,
+        "family_vector": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0
+        ],
+        "classification_scope": "synthetic simulator feature; not a tested product rating",
+        "serving_size_g": 242.0
+      },
+      "amounts_grams_per_100g": [
+        0.0329,
+        0.0,
+        2.6e-05,
+        0.0
+      ],
+      "serving_size_g": 242.0,
+      "serving_label": "8 fl oz",
+      "serving_source": "USDA FDC SR Legacy foodPortion",
+      "nutrient_amounts_per_serving": [
+        0.079618,
+        0.0,
+        6.292e-05,
+        0.0
+      ],
+      "dose_basis": "one documented/selected menu serving; normalized within this catalog by nutrient"
+    }
+  ],
+  "nutrients": [
+    {
+      "nutrient_id": "1162",
+      "name": "Vitamin C, total ascorbic acid",
+      "unit": "MG",
+      "compound_uri": "https://www.kegg.jp/entry/C00072",
+      "scale_grams": 1.9000000000000001
+    },
+    {
+      "nutrient_id": "1253",
+      "name": "Cholesterol",
+      "unit": "MG",
+      "compound_uri": "https://www.kegg.jp/entry/C00187",
+      "scale_grams": 0.12
+    },
+    {
+      "nutrient_id": "1167",
+      "name": "Niacin",
+      "unit": "MG",
+      "compound_uri": "https://www.kegg.jp/entry/C00253",
+      "scale_grams": 0.00949
+    },
+    {
+      "nutrient_id": "1166",
+      "name": "Riboflavin",
+      "unit": "MG",
+      "compound_uri": "https://www.kegg.jp/entry/C00255",
+      "scale_grams": 0.0012
+    }
+  ],
+  "recovered_weights": [
+    [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    [
+      1.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      1.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      1.0,
+      0.0,
+      1.0,
+      4.0
+    ]
+  ],
+  "transformed_weights": [
+    [
+      0.25,
+      0.33333333333333337,
+      0.5,
+      0.3010299956639812
+    ],
+    [
+      0.25,
+      0.33333333333333337,
+      0.0,
+      0.0
+    ],
+    [
+      0.25,
+      0.33333333333333337,
+      0.0,
+      0.0
+    ],
+    [
+      0.25,
+      0.0,
+      0.5,
+      0.6989700043360189
+    ]
+  ],
+  "raw_evidence": [
+    [
+      0.004251277239200818,
+      0.00489111801406046,
+      0.0011658774573109485,
+      0.0016298267427838006
+    ],
+    [
+      0.0812572387987903,
+      0.034683445198023556,
+      0.11114870842899613,
+      0.1548544242332685
+    ],
+    [
+      0.7551998291843554,
+      0.6735997722458071,
+      0.5103996583687106,
+      0.7052312225632985
+    ],
+    [
+      0.28540933027974874,
+      0.3202390183931192,
+      0.09046013296981872,
+      0.12645783906830207
+    ],
+    [
+      0.35374859896233934,
+      0.37171820975466774,
+      0.1499198832926771,
+      0.20957900295027593
+    ],
+    [
+      0.064912734887974,
+      0.04586218640027246,
+      0.061032190175539305,
+      0.08531934046326688
+    ],
+    [
+      0.0751248612203711,
+      0.04586648641024847,
+      0.0814499928253695,
+      0.11386220367663444
+    ],
+    [
+      0.10374111176296183,
+      0.13066854314365162,
+      0.20239101171431226,
+      0.13098776284073407
+    ],
+    [
+      0.3546202518409227,
+      0.38139430846052663,
+      0.13714904099105565,
+      0.191726131552398
+    ],
+    [
+      0.29010174977741787,
+      0.2794021002596563,
+      0.16110034916535135,
+      0.22520862350927956
+    ],
+    [
+      0.1170065676760445,
+      0.15102637460519205,
+      0.2264881178940485,
+      0.14230750205764983
+    ],
+    [
+      0.2513527831384569,
+      0.3351370441846092,
+      0.5,
+      0.3010299956639812
+    ]
+  ],
+  "propagated_evidence": [
+    [
+      0.4905603371773764,
+      0.5619078265585482,
+      0.31371958873932776,
+      0.2989155360771195
+    ],
+    [
+      -0.7251137280743638,
+      -0.3145654518918676,
+      0.22806515356716367,
+      -0.6413636126123261
+    ],
+    [
+      0.10739138999998384,
+      0.40970508194250543,
+      1.125654654816466,
+      0.3595388228051294
+    ],
+    [
+      0.264945518833349,
+      0.26738110292744893,
+      0.13727231690365121,
+      0.18517094292015912
+    ],
+    [
+      0.38699404592174685,
+      0.3500464535445486,
+      0.09345748207612377,
+      0.25437620053139093
+    ],
+    [
+      0.45901167618912636,
+      0.3817815130071064,
+      0.15445416307986182,
+      0.3678486979068845
+    ],
+    [
+      0.42679173531891296,
+      0.33489275082225095,
+      0.15603858682466273,
+      0.37349294514710557
+    ],
+    [
+      1.023571954982771,
+      0.6602830570995104,
+      0.016061852570364087,
+      0.8506919929838821
+    ],
+    [
+      0.3995239755159017,
+      0.3591124125386047,
+      0.0958497209400128,
+      0.26493798960432513
+    ],
+    [
+      0.284254836625466,
+      0.27065664388560245,
+      0.11550396794195526,
+      0.19889048489976152
+    ],
+    [
+      1.0363029980491243,
+      0.6793410213312927,
+      0.05546262806714963,
+      0.8719266097357061
+    ],
+    [
+      2.6568651783986876,
+      2.1131072752544613,
+      0.8167804435885745,
+      2.1981728529943028
+    ]
+  ],
+  "evidence_features": [
+    [
+      0.0042512516277672385,
+      0.004891079010970512,
+      0.0011658769290637232,
+      0.001629825299663279,
+      0.45466105204923835,
+      0.5093915896239796,
+      0.30381715388709396,
+      0.29031986619474215
+    ],
+    [
+      0.0810788697642962,
+      0.034669544502970134,
+      0.11069324731741215,
+      0.15362838550997626,
+      -0.6200668744771048,
+      -0.3045847423133478,
+      0.22419155386406495,
+      -0.5658273057589026
+    ],
+    [
+      0.638240857288298,
+      0.5873428217263452,
+      0.4702565348635803,
+      0.6076777462489644,
+      0.10698044057146161,
+      0.38822223985931315,
+      0.8095268272756837,
+      0.3448077520324096
+    ],
+    [
+      0.27790411066642473,
+      0.3097230269589516,
+      0.09021419179209136,
+      0.12578803612980308,
+      0.2589153957490649,
+      0.26118626862262745,
+      0.13641652786550826,
+      0.18308317504241428
+    ],
+    [
+      0.3396957927472398,
+      0.35549369810587006,
+      0.1488066919089701,
+      0.20656350105354254,
+      0.3687659319949272,
+      0.33641674108791497,
+      0.09318633409362362,
+      0.24902792529013634
+    ],
+    [
+      0.06482171482970774,
+      0.045830058837535805,
+      0.060956522739651,
+      0.08511291724926505,
+      0.42927835797127456,
+      0.3642536098968899,
+      0.15323754718020932,
+      0.35210855913695677
+    ],
+    [
+      0.0749838510277454,
+      0.04583434981494976,
+      0.08127035367277338,
+      0.11337268273484095,
+      0.40263663305484393,
+      0.32291025553792624,
+      0.15478438903219868,
+      0.3570431707473162
+    ],
+    [
+      0.10337054543142861,
+      0.12992989755141,
+      0.1996720969680172,
+      0.1302437152257258,
+      0.7713174168898146,
+      0.5785517555062116,
+      0.01606047148400062,
+      0.6914308100190971
+    ],
+    [
+      0.3404666343443559,
+      0.3639177325620477,
+      0.13629554401823882,
+      0.18941095247920467,
+      0.37954158359373147,
+      0.34443198347351484,
+      0.09555726642952347,
+      0.25890837124464494
+    ],
+    [
+      0.28222846047074057,
+      0.2723516204691002,
+      0.15972097073991706,
+      0.2214768671710006,
+      0.27683843792370216,
+      0.2642357380459619,
+      0.1149930417492712,
+      0.19630879540173496
+    ],
+    [
+      0.11647551473654506,
+      0.14988850314154042,
+      0.2226932544320933,
+      0.141354577305939,
+      0.7764239529944723,
+      0.5910908232381785,
+      0.05540582836721838,
+      0.7023516697534747
+    ],
+    [
+      0.24618987668457298,
+      0.323129058914384,
+      0.46211715726000974,
+      0.29225491648198393,
+      0.990201192861067,
+      0.9712054541288226,
+      0.6733137217367495,
+      0.9756554070851645
+    ]
+  ],
+  "similarity": [
+    [
+      0.0,
+      -0.16363727109639925,
+      0.1025493172463972,
+      0.6710748490650821,
+      -0.09849445406777628,
+      -0.2600916509468744,
+      -0.2334901064097649,
+      0.13928271274155798,
+      -0.1005908596566592,
+      0.3135692780377816,
+      0.13764452813762598,
+      0.09677215702695025
+    ],
+    [
+      -0.16363727109639925,
+      0.0,
+      0.6374791752318276,
+      -0.16283075609950143,
+      -0.0025594652502282547,
+      0.40347066427261963,
+      0.4951642288109247,
+      -0.6084743729626704,
+      -0.035641129459152994,
+      0.10091568948645402,
+      -0.6252560975328058,
+      -0.41486799179367684
+    ],
+    [
+      0.1025493172463972,
+      0.6374791752318276,
+      0.0,
+      0.1737579857261123,
+      0.204973404610602,
+      0.28764897610810614,
+      0.28665028414198257,
+      -0.9055736093537036,
+      0.19672595004243087,
+      0.24006054929640563,
+      -0.9083841768437402,
+      -0.8321178187411947
+    ],
+    [
+      0.6710748490650821,
+      -0.16283075609950143,
+      0.1737579857261123,
+      0.0,
+      0.16661908100804732,
+      -0.0649629366606896,
+      -0.10436672446934571,
+      0.03882987777362205,
+      0.17570279688700471,
+      0.3653540679825061,
+      0.04501571727958594,
+      -0.016168460574603187
+    ],
+    [
+      -0.09849445406777628,
+      -0.0025594652502282547,
+      0.204973404610602,
+      0.16661908100804732,
+      0.0,
+      0.33316925800347863,
+      0.21898324272279293,
+      -0.17138606854629404,
+      0.5144290167328208,
+      0.22972115970888074,
+      -0.15781419921225448,
+      -0.19414061518761822
+    ],
+    [
+      -0.2600916509468744,
+      0.40347066427261963,
+      0.28764897610810614,
+      -0.0649629366606896,
+      0.33316925800347863,
+      0.0,
+      0.4847676024937713,
+      -0.27252889085239645,
+      0.3243725485448164,
+      0.18242735890963435,
+      -0.27404359124982086,
+      -0.1586906708233411
+    ],
+    [
+      -0.2334901064097649,
+      0.4951642288109247,
+      0.28665028414198257,
+      -0.10436672446934571,
+      0.21898324272279293,
+      0.4847676024937713,
+      0.0,
+      -0.2659014707498337,
+      0.2006852646284599,
+      0.15853643102279638,
+      -0.2731317962651829,
+      -0.11746611900297604
+    ],
+    [
+      0.13928271274155798,
+      -0.6084743729626704,
+      -0.9055736093537036,
+      0.03882987777362205,
+      -0.17138606854629404,
+      -0.27252889085239645,
+      -0.2659014707498337,
+      0.0,
+      -0.16576248619343575,
+      -0.09723316155728808,
+      0.8977647916105258,
+      0.831816952460189
+    ],
+    [
+      -0.1005908596566592,
+      -0.035641129459152994,
+      0.19672595004243087,
+      0.17570279688700471,
+      0.5144290167328208,
+      0.3243725485448164,
+      0.2006852646284599,
+      -0.16576248619343575,
+      0.0,
+      0.22927484746306434,
+      -0.15075639350754494,
+      -0.19997913112467874
+    ],
+    [
+      0.3135692780377816,
+      0.10091568948645402,
+      0.24006054929640563,
+      0.3653540679825061,
+      0.22972115970888074,
+      0.18242735890963435,
+      0.15853643102279638,
+      -0.09723316155728808,
+      0.22927484746306434,
+      0.0,
+      -0.09533471665962033,
+      -0.07245961641524458
+    ],
+    [
+      0.13764452813762598,
+      -0.6252560975328058,
+      -0.9083841768437402,
+      0.04501571727958594,
+      -0.15781419921225448,
+      -0.27404359124982086,
+      -0.2731317962651829,
+      0.8977647916105258,
+      -0.15075639350754494,
+      -0.09533471665962033,
+      0.0,
+      0.8277895923947685
+    ],
+    [
+      0.09677215702695025,
+      -0.41486799179367684,
+      -0.8321178187411947,
+      -0.016168460574603187,
+      -0.19414061518761822,
+      -0.1586906708233411,
+      -0.11746611900297604,
+      0.831816952460189,
+      -0.19997913112467874,
+      -0.07245961641524458,
+      0.8277895923947685,
+      0.0
+    ]
+  ],
+  "eligible_complete_foods": 8662,
+  "coverage_counts": {
+    "1009": 2159,
+    "1010": 2168,
+    "1011": 2176,
+    "1109": 5862,
+    "1125": 2172,
+    "1126": 2170,
+    "1127": 2154,
+    "1162": 56506,
+    "1165": 10823,
+    "1166": 10880,
+    "1167": 11190,
+    "1170": 7312,
+    "1177": 8130,
+    "1180": 4690,
+    "1186": 6500,
+    "1187": 6722,
+    "1190": 6482,
+    "1194": 79,
+    "1195": 79,
+    "1196": 79,
+    "1197": 79,
+    "1198": 2170,
+    "1199": 79,
+    "1211": 5230,
+    "1213": 5233,
+    "1214": 5247,
+    "1216": 5021,
+    "1224": 5181,
+    "1225": 5175,
+    "1228": 1499,
+    "1242": 4616,
+    "1253": 39882
+  },
+  "source_sha256": "a7f620a84a0941655ccdb1a09d95e9259865d244508764b27700908eaa919ebc",
+  "evidence_sha256": "c30fc6274194f910c60b704a1e2882dbfa9b8bcec50deb88c02c5176457ab552",
+  "selection": "Four distinct supported compounds with greatest measured nutrient coverage; 12 complete foods by lowest SHA256 of FDC ID. No outcome-based selection.",
+  "missingness": "All four selected nutrients explicitly measured for every chosen food; duplicate records averaged. Unselected nutrients not modeled.",
+  "evidence_weighting": "log1p(recovered signed binary/path-count channels), column L1 scale; reconstructed replacement weights, not published numerical weights.",
+  "fodmap_family_names": [
+    "fructans",
+    "galacto_oligosaccharides",
+    "lactose",
+    "excess_fructose",
+    "sorbitol",
+    "mannitol",
+    "unknown"
+  ],
+  "food_family_mapping_source": "Synthetic simulator assignments retained from family-label v3; not exact-product FODMAP test results.",
+  "food_identity_and_composition_source": "USDA FoodData Central; see clinical_sources.md and original FDC IDs.",
+  "outcome_source": "Synthetic simulator only; no clinical food-response outcomes.",
+  "food_catalog_augmented_sha256_input": "e7e1193a028461d2bfdede87b03bca68711f5c231bc2419dec66d41816dec70a",
+  "fodmap_context_channel_start": 8,
+  "dose_basis": "documented single serving per candidate; nutrient amounts scaled from FDC per 100 g"
+}

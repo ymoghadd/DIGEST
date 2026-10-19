@@ -96,6 +96,8 @@ class ModelComponentConfig:
     use_meta_coupling_policy: bool = False
     use_latent_patient_state: bool = True
     use_distributed_lag_features: bool = True
+    # Zero disables explicit observation-by-observation history features.
+    rolling_history_window: int = 0
     use_patient_effects: bool = False
     patient_effect_prior_scale: float = 0.5
     fixed_coupling_coefficient: float | None = None
@@ -149,6 +151,7 @@ class ModelComponentConfig:
             "use_meta_coupling_policy": self.use_meta_coupling_policy,
             "use_latent_patient_state": self.use_latent_patient_state,
             "use_distributed_lag_features": self.use_distributed_lag_features,
+            "rolling_history_window": self.rolling_history_window,
             "use_patient_effects": self.use_patient_effects,
             "patient_effect_prior_scale": self.patient_effect_prior_scale,
             "fixed_coupling_coefficient": self.fixed_coupling_coefficient,
@@ -186,6 +189,7 @@ class ModelComponentConfig:
             use_meta_coupling_policy=bool(payload.get("use_meta_coupling_policy", False)),
             use_latent_patient_state=bool(payload.get("use_latent_patient_state", True)),
             use_distributed_lag_features=bool(payload.get("use_distributed_lag_features", True)),
+            rolling_history_window=max(int(payload.get("rolling_history_window", 0)), 0),
             use_patient_effects=bool(payload.get("use_patient_effects", False)),
             patient_effect_prior_scale=max(float(payload.get("patient_effect_prior_scale", 0.5)), 1e-6),
             fixed_coupling_coefficient=(
@@ -643,6 +647,7 @@ def _history_family_feature_values(
     *,
     include_distributed_lags: bool = True,
     include_exposure_history: bool = True,
+    rolling_history_window: int = 0,
 ) -> dict[str, float]:
     if not history:
         return {}
@@ -704,6 +709,33 @@ def _history_family_feature_values(
                     if age_days <= window
                 ]
                 features[f"lag_pathway::{pathway}::mean_{int(window)}d"] = _mean(values) if values else 0.0
+    features.update(_rolling_history_feature_values(history, rolling_history_window))
+    return features
+
+
+def _rolling_history_feature_values(
+    history: Sequence[PatientObservation], window: int
+) -> dict[str, float]:
+    """Expose recent observed doses, symptoms, and context as named lag features."""
+    if window <= 0:
+        return {}
+    recent = list(history[-window:])
+    features: dict[str, float] = {}
+    # lag_0 is the most recent observation. Missing early lags are zero-filled
+    # and accompanied by a mask so absence is distinguishable from a zero dose.
+    for lag in range(window):
+        observed = lag < len(recent)
+        features[f"roll_lag_{lag}::observed"] = float(observed)
+        if not observed:
+            continue
+        observation = recent[-1 - lag]
+        for name, value in observation.food.compounds.items():
+            features[f"roll_lag_{lag}::food_dose::{name}"] = float(value)
+        for domain, symptoms in (("gi", observation.symptoms.gi), ("mh", observation.symptoms.mh)):
+            for name, value in symptoms.items():
+                features[f"roll_lag_{lag}::symptom_{domain}::{name}"] = float(value)
+        for name, value in observation.context.values.items():
+            features[f"roll_lag_{lag}::context::{name}"] = float(value)
     return features
 
 
@@ -2083,6 +2115,7 @@ class PatientParameters:
                     knowledge_graph,
                     include_distributed_lags=config.use_distributed_lag_features,
                     include_exposure_history=config.use_exposure_history,
+                    rolling_history_window=config.rolling_history_window,
                 )
                 if config.use_symptom_history
                 else {}
@@ -2884,7 +2917,8 @@ class JointSymptomRiskModel:
                 self.parameters,
                 self.knowledge_graph,
                 include_distributed_lags=self.component_config.use_distributed_lag_features,
-                    include_exposure_history=self.component_config.use_exposure_history,
+                include_exposure_history=self.component_config.use_exposure_history,
+                rolling_history_window=self.component_config.rolling_history_window,
             )
             if self.component_config.use_symptom_history
             else {}
@@ -3574,7 +3608,8 @@ class JointSymptomRiskModel:
                 self.parameters,
                 self.knowledge_graph,
                 include_distributed_lags=self.component_config.use_distributed_lag_features,
-                    include_exposure_history=self.component_config.use_exposure_history,
+                include_exposure_history=self.component_config.use_exposure_history,
+                rolling_history_window=self.component_config.rolling_history_window,
             )
             if self.component_config.use_symptom_history
             else {}

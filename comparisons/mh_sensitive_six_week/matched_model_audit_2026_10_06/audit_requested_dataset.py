@@ -1,5 +1,6 @@
 """Read-only schema check for training the frozen original-task architectures."""
 import hashlib
+import argparse
 import json
 import csv
 import io
@@ -23,6 +24,12 @@ def digest(path):
 
 
 def main():
+    global NEW, OUT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset-root", type=Path, default=NEW)
+    parser.add_argument("--output", type=Path, default=OUT)
+    args = parser.parse_args()
+    NEW, OUT = args.dataset_root.resolve(), args.output
     new_path = NEW / "seed_101/observed.npz"
     old_path = ORIGINAL / "seed_101/observed.npz"
     with np.load(new_path, allow_pickle=False) as arrays:

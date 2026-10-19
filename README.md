@@ -28,46 +28,68 @@ It still does not implement:
 
 ## Project abstract and supported contribution
 
-Personalized dietary recommendations require models that account for
-heterogeneous patient responses and competing gastrointestinal (GI) and
-mental-health (MH) outcomes. Gut-Brain Diet Twin (GBDT) combines structured
-food–compound and family/pathway representations with joint symptom prediction
-and hierarchical patient adaptation. A mechanistic population model supplies
-shared predictions, while an empirical-Bayes residual model updates
-patient-specific responses from previously observed outcomes. Candidate foods
-are ranked by predicted joint symptom burden, supporting inspectable
-recommendations and model-based attribution. In a semi-synthetic benchmark
-using real food identities and nutrient mappings, native GBDT achieved 53.16%
-optimal-food agreement and 0.018065 expected regret under independent nonlinear
-dynamics; a DoFlow adaptation achieved 58.74% and 0.008702, respectively. GBDT
-achieved 93.68% agreement when graph evidence aligned with simulated responses,
-although DoFlow retained lower regret. The results characterize the strengths
-and limitations of structured patient-adaptive dietary modeling and show why
-recommendation regret must be evaluated alongside factual prediction accuracy.
-The contribution is an interpretable integration of dietary structure, joint
-outcomes, and sequential personalization. Clinical effectiveness and causal
-validity remain to be established.
+The current official GBDT architecture for the serving-scaled longitudinal
+food benchmark is **Selected 2D**: an action-centered Bayesian population
+transition with joint GI/MH heads, menu-centered food effects, decaying
+nutrient-exposure memory, and a factual-prefix filter over patient food-response
+directions. Its implementation is in
+[`src/gbdt/synthetic/selected2d.py`](src/gbdt/synthetic/selected2d.py), and the
+confirmatory comparison script imports that package implementation directly.
+The confirmatory run selects the exposure-memory decay, ridge strength, and
+patient-prior scale on factual validation MSE only.
 
-### Architecture and longitudinal personalization
+On 15 fresh simulator seeds, Selected 2D reached 56.5% oracle-optimal-food
+agreement, 0.01518 expected regret, and 0.008775 factual symptom MSE; DoFlow
+reached 53.9%, 0.01607, and 0.008797 on the same patients. The agreement
+difference was +2.62 percentage points, with a seed-cluster 95% interval of
+[-5.01, +10.55], so the evidence supports comparable performance, not a
+reliable advantage. These are synthetic benchmark results, not clinical
+efficacy or causal-effect evidence.
 
-The most defensible GBDT core among the evaluated architectures is the original
-mechanistic population model with hierarchical patient residual adaptation.
-The benchmark combines named compound and graph-derived effects, joint GI/MH
-heads, a population-fitted Gaussian coefficient prior, and patient posterior
-updates from earlier factual transitions. Patient corrections adjust compound
-responses and symptom-state interactions, rather than only a patient intercept.
-Native history/recurrence settings are selected on validation patients. This
-benchmark residual adapter is distinct from the optional native patient
-intercepts described later in this README and is not automatically the default
-application training workflow.
+The repository also retains a broader food/compound/family/pathway modeling
+library for other datasets. Its `JointSymptomRiskModel` API is not the same
+architecture as the serving-scaled Selected 2D benchmark model; older benchmark
+results below are labeled by their own protocol and should not be substituted
+for this confirmatory comparison.
 
-Longitudinal personalization is central, but superior patient-history modeling
-is **not an established novelty claim**. DoFlow also models longitudinal history.
-The original six-food winner disables native history and recurrence while
-retaining sequential patient adaptation; richer lag features and a compact
-transformer do not consistently improve recommendations. The supported framing
-is learning interpretable patient-specific dietary responses from accumulated
-observations, with hierarchical shrinkage when observations are sparse.
+### Official serving-scaled architecture
+
+Selected 2D fits two joint GI/MH logits from decision-time symptoms, context,
+baseline drivers, decaying exposures, and action-centered food features. The
+food-dependent feature block is centered over the candidate menu at each
+decision, keeping food-invariant transition effects separate from food
+contrasts. A Bayesian patient filter updates five food-response directions per
+head from factual transitions; each recommendation is computed before the
+corresponding next outcome is used for that update. The confirmatory fit uses a
+70/15/15 patient split, a fixed eight-setting grid, and factual validation MSE
+for selection. Details and the frozen report are in
+[`results_selected2d_confirmatory_v4`](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/README.md).
+
+The experiment runner is [`scripts/run_selected2d_confirmatory_v4.py`](scripts/run_selected2d_confirmatory_v4.py); it imports the canonical model from `gbdt.selected2d`. Invoke it with `./scripts/run_selected2d_confirmatory_v4.sh`. The saved confirmatory cohorts have already been evaluated, so rerunning this command reproduces the examined benchmark rather than creating a new independent test.
+
+After moving the model into the package, a separate oracle-free refit on those same cohort splits exactly reproduced all 45 frozen Selected 2D prediction arrays (maximum absolute difference 0.0). See [`scripts/audit_selected2d_source_replication_v4.py`](scripts/audit_selected2d_source_replication_v4.py) and its [report](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/source_replication_check.json).
+
+The confirmatory synthetic cohorts can be recreated with
+[`scripts/generate_selected2d_confirmatory_v4.py`](scripts/generate_selected2d_confirmatory_v4.py).
+It uses the canonical simulator in `src/gbdt/synthetic/` and the small,
+train-only template/catalog bundle under `scripts/data/selected2d_confirmatory_v4/`;
+it does not import code or data from `comparisons/`. Run
+`python scripts/generate_selected2d_confirmatory_v4.py` from the repository
+root, or pass `--output PATH`. The default destination is
+`comparisons/food_recommendation_augmented/dataset_serving_scaled_v4_selected2d_confirmatory/`.
+The script refuses to overwrite an existing cohort. The generated outcomes are
+synthetic benchmark data, not clinical observations.
+
+Here the name “AR(1)” refers to the selected nutrient-exposure decay in the
+population transition. A **separate AR(1) innovation correction** was tested
+only as an older-cohort development diagnostic; it improved factual MSE but
+left food agreement and regret effectively unchanged, and it was not part of
+the fresh confirmatory run. See
+[`results_innovation_ar_v4`](comparisons/food_recommendation_augmented/results_innovation_ar_v4/README.md).
+
+The broader graph/compound `JointSymptomRiskModel` remains available for other
+data workflows. It is a separate implementation and should not be described as
+the Selected 2D serving-scaled model.
 
 [DoFlow (ICLR 2026)](https://proceedings.iclr.cc/paper_files/paper/2026/hash/f2affea1fddbdf2e7b5542dac3614640-Abstract-Conference.html)
 uses causal-DAG-structured continuous normalizing flows for observational,
@@ -80,9 +102,11 @@ identification method, validated biological mechanisms, or general superiority
 over the state of the art. DoFlow is a contemporary comparator, not a verified
 universal state-of-the-art winner.
 
-### Recommendation and prediction results
+### Historical recommendation results from separate protocols
 
-The main comparison uses 12 real food identities and released nutrient mappings
+The following comparisons use earlier benchmarks and protocols; they are not
+the current Selected 2D confirmatory result above. The primary historical
+comparison uses 12 real food identities and released nutrient mappings
 with fictional simulated patient responses. Each scenario includes three
 mechanism seeds, 60 held-out test patients, and 1,740 test decisions. Training
 uses observed factual outcomes; validation oracle regret selects configurations.

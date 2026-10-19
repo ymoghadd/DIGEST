@@ -89,6 +89,7 @@ from .synthetic.strategy_response import (
     StrategyResponseModel,
     build_strategy_response_model,
 )
+from .synthetic import selected2d
 
 __all__ = [
     "AnalysisArtifacts",
@@ -134,6 +135,7 @@ __all__ = [
     "STRATEGY_RESPONSE_ARCHITECTURES",
     "StrategyResponseModel",
     "build_strategy_response_model",
+    "selected2d",
     "AccessMode",
     "EvaluationSummary",
     "ablate_joint_model",

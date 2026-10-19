@@ -15,16 +15,10 @@ ROOT = HERE.parents[3]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gbdt-architecture",
-                        choices=("factorized_nonlinear", "linear_factorized"),
-                        default="factorized_nonlinear",
-                        help="which freshly trained GBDT adapter run to compare")
-    args = parser.parse_args()
-    gbdt_path = (AUDIT / "six_week_models/native_gbdt/results.json"
-                 if args.gbdt_architecture == "factorized_nonlinear" else
-                 AUDIT / "six_week_models/architecture_sweeps" /
-                 args.gbdt_architecture / "native_gbdt/results.json")
+    parser.parse_args()
+    gbdt_path = AUDIT / "six_week_models/native_population_gbdt/results.json"
     gbdt = json.loads(gbdt_path.read_text())
+    nonlinear = json.loads((AUDIT / "six_week_models/joint_nonlinear/results.json").read_text())
     doflow = json.loads((AUDIT / "six_week_models/native_doflow/results.json").read_text())
     gena_audit = json.loads((HERE / "gena_adapter_audit.json").read_text())
     gena_run = json.loads((HERE / "gena_scored_results.json").read_text())
@@ -50,17 +44,33 @@ def main():
         },
     }
     models = {
-        "gbdt_six_week_adapter": {
-            "status": "scored; task-specific GBDT fitted on six-week data",
+        "gbdt_population_model": {
+            "status": "scored; repository JointSymptomRiskModel population fit",
             "top1_pct": gbdt["pooled"]["top1_pct"],
             "mean_regret": gbdt["pooled"]["mean_regret"],
-            "training_mse": float(np.mean([r["factual_mse"] for r in gbdt["seeds"]])),
-            "architecture": gbdt.get("architecture", "factorized_nonlinear"),
-            "architecture_source": gbdt.get("architecture_source", "src/gbdt/synthetic/strategy_response.py"),
-            "estimator_kind": gbdt.get("estimator_kind", "PyTorch factorized response MLP; not gradient-boosted trees"),
-            "architecture_knob": "run_gbdt_native.py --architecture {factorized_nonlinear|linear_factorized}",
-            "inputs": ["baseline GI", "baseline HADS-D", "assigned strategy", "weekly outcomes"],
-            "source": "run_gbdt_native.py; fresh task-specific model head",
+            "test_factual_rollout_mse": gbdt["pooled"]["test_factual_rollout_mse"],
+            "architecture": gbdt["architecture"],
+            "estimator_kind": gbdt["estimator_kind"],
+            "inputs": gbdt["input_fields"],
+            "strategy_encoding": gbdt["strategy_encoding"],
+            "source": "run_population_gbdt.py; JointSymptomRiskModel / PatientParameters",
+        },
+        "joint_nonlinear_active": {
+            "status": "best validation-ranked active fit; oracle-assisted training; fails factual-MSE fallback guardrail",
+            "top1_pct": nonlinear["pooled_best_active"]["top1_pct"],
+            "mean_regret": nonlinear["pooled_best_active"]["mean_regret"],
+            "factual_mse": float(np.mean([r["best_active_test"]["factual_mse"] for r in nonlinear["seeds"]])),
+            "estimator_kind": nonlinear["estimator_kind"],
+            "supervision": nonlinear["supervision"],
+            "outcome_weights": nonlinear["outcomes"],
+            "source": "run_joint_nonlinear_six_week.py; explicit coefficients fit with joint_nonlinear_calibrated/models.py",
+        },
+        "joint_nonlinear_guarded": {
+            "status": "source-method factual-MSE guardrail selection; persistence fallback selected on all seeds",
+            "top1_pct": nonlinear["pooled"]["top1_pct"],
+            "mean_regret": nonlinear["pooled"]["mean_regret"],
+            "used_fallback_seeds": sum(bool(r["used_fallback"]) for r in nonlinear["seeds"]),
+            "supervision": nonlinear["supervision"],
         },
         "doflow": {
             "status": "scored; released RNN/CNF and repository DoFlow Adapter architecture",
@@ -87,44 +97,48 @@ def main():
         },
     }
     per_seed = {
-        "gbdt": gbdt["seeds"],
+        "gbdt_population_model": gbdt["seeds"],
+        "joint_nonlinear": nonlinear["seeds"],
         "doflow": doflow["seeds"],
     }
     report = {
         "dataset": "comparisons/mh_sensitive_six_week/dataset",
         "evaluation": "45 held-out patients pooled across seeds 101, 202, 303; 70/15/15 patient splits per seed",
         "objective": "Daily cumulative 42-day oracle utility, GI weight 0.60 and MH weight 0.40",
-        "selected_gbdt_architecture": gbdt.get("architecture", args.gbdt_architecture),
+        "selected_gbdt_architecture": gbdt["architecture"],
+        "joint_nonlinear_results_source": "six_week_models/joint_nonlinear/results.json",
         "gbdt_results_source": str(gbdt_path.relative_to(ROOT)),
         "recommender": "same recommend_scores function for scored models",
         "models": models,
         "per_seed": per_seed,
         "gena_comparability": gena,
         "gena_scored_run": gena_run,
-        "interpretation": "GENA was run through the shared recommend_scores selector as a graph-evidence-only neutral fallback. No intervention arm has a supported path to IBS or mood/depression utility evidence, so each receives zero risk and the selector's lexical tie break recommends NCC3001 for all patients. Its scored Top-1/regret therefore measure this neutral fallback policy, not a learned outcome model or evidence of NCC3001 benefit. GBDT and DoFlow use task-specific data interfaces; the GBDT result is not the original corrected_v2 food-model architecture.",
+        "interpretation": "The GBDT result uses the repository's native JointSymptomRiskModel / PatientParameters population model, adapted with categorical strategy indicators and no food-family or pathway priors. The supplementary joint nonlinear explicit-coefficient fit uses training split counterfactual oracle labels and must be interpreted as oracle-assisted, unlike factual-only population fitting; it trains both GI and MH outcomes and scores candidates at 0.60 GI / 0.40 MH. Every active nonlinear fit violates the source-method factual-MSE guardrail, so the guarded policy falls back to baseline persistence. Its best active fit is reported separately. Neither method uses a PyTorch neural-network model. DoFlow uses its native released RNN/CNF core and adapter. GENA is an evidence-only neutral fallback: no strategy has graph support to IBS or mood/depression, so its scores tie and the lexical selector chooses NCC3001. Top-1/regret are evaluated against the synthetic oracle and do not estimate clinical treatment effects.",
     }
     (HERE / "results.json").write_text(json.dumps(report, indent=2) + "\n")
-    names = ["GBDT\nsix-week fit", "DoFlow\noriginal core", "GENA KG\nneutral fallback"]
-    values = [models["gbdt_six_week_adapter"]["top1_pct"], models["doflow"]["top1_pct"], models["gena"]["top1_pct"]]
-    colors = ["#3273b9", "#dc8d2f", "#49a284"]
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.6), layout="constrained")
+    names = ["Native GBDT", "Joint NL\nactive*", "Joint NL\nguarded", "DoFlow", "GENA KG"]
+    values = [models["gbdt_population_model"]["top1_pct"], models["joint_nonlinear_active"]["top1_pct"], models["joint_nonlinear_guarded"]["top1_pct"], models["doflow"]["top1_pct"], models["gena"]["top1_pct"]]
+    colors = ["#3273b9", "#6c65aa", "#b1a9d2", "#dc8d2f", "#49a284"]
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5), layout="constrained")
     bars = axes[0].bar(names, values, color=colors)
     axes[0].bar_label(bars, labels=[f"{x:.2f}%" for x in values], padding=3)
-    axes[0].set_xticks(range(3), names)
+    axes[0].set_xticks(range(5), names)
+    axes[0].tick_params(axis="x", labelsize=10)
     axes[0].set_ylim(0, 100)
     axes[0].set_ylabel("Exact Top-1 (%)")
     axes[0].set_title("42-day oracle agreement")
-    regrets = [models["gbdt_six_week_adapter"]["mean_regret"], models["doflow"]["mean_regret"], models["gena"]["mean_regret"]]
+    regrets = [models["gbdt_population_model"]["mean_regret"], models["joint_nonlinear_active"]["mean_regret"], models["joint_nonlinear_guarded"]["mean_regret"], models["doflow"]["mean_regret"], models["gena"]["mean_regret"]]
     bars = axes[1].bar(names, regrets, color=colors)
     axes[1].bar_label(bars, labels=[f"{x:.5f}" for x in regrets], padding=3)
-    axes[1].set_xticks(range(3), names)
+    axes[1].set_xticks(range(5), names)
+    axes[1].tick_params(axis="x", labelsize=10)
     axes[1].set_ylabel("Mean regret")
     axes[1].set_title("Lower is better")
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="y", alpha=.2)
         ax.set_axisbelow(True)
-    fig.suptitle(f"Six-week dataset · GBDT {gbdt.get('architecture', args.gbdt_architecture)} · GENA neutral fallback")
+    fig.suptitle("Six-week synthetic strategies · both GI and MH outcomes included")
     for ext in ("png", "svg"):
         fig.savefig(HERE / f"recommendation_results.{ext}", dpi=180, facecolor="white")
     plt.close(fig)
@@ -132,7 +146,9 @@ def main():
         "# Six-week model-specific data adapters\n\n"
         "This report uses each model only with information represented in its supported inputs. "
         "GBDT and DoFlow score the three strategies through the same recommender. GENA was run through that selector as an evidence-only neutral fallback: its released 43,367-relation graph has no arm-to-IBS or arm-to-mood/depression paths, so all candidate risks are tied at zero and the shared lexical tie-break selects NCC3001 for every patient. The resulting Top-1/regret measure this fallback policy, not a learned patient outcome model or a treatment effect estimate. See the [GENA paper](https://doi.org/10.1016/j.jbi.2023.104460), [source database](https://github.com/ddlinh/gena-db), [adapter coverage audit](gena_adapter_audit.json), and [scored run](gena_scored_results.json).\n\n"
-        f"DoFlow uses the official RNN/CNF source and the repository's existing four-node Adapter architecture. The three categorical strategies map to two binary intervention indicators; absent context is held at its neutral constant. The comparison's GBDT-labelled six-week adapter is technically a PyTorch MLP, not gradient-boosted trees; it was refit from scratch with the {gbdt.get('architecture', args.gbdt_architecture)} response architecture in [src/gbdt/synthetic/strategy_response.py](../../../../src/gbdt/synthetic/strategy_response.py). Select it with `run_gbdt_native.py --architecture {gbdt.get('architecture', args.gbdt_architecture)}`. To compare a freshly trained architecture to the fixed DoFlow and GENA runs, regenerate this report with `report.py --gbdt-architecture {gbdt.get('architecture', args.gbdt_architecture)}`. Non-default runs write to a separate `architecture_sweeps/` directory. This is task-specific and should not be read as corrected_v2 GBDT. Per-seed metrics, GENA comparability details, and provenance are in [results.json](results.json).\n\n"
+        "GBDT uses the repository's native `JointSymptomRiskModel` and `PatientParameters` population implementation, with logistic symptom and burden heads, categorical strategy indicators, and same-domain recurrence. Training includes Gaussian partial-pooling patient intercepts for the training patients; unseen validation and test patients receive the population prediction with their random effect set to zero. Strategy identities are categorical intervention indicators, not fabricated chemical compounds. Food-family and pathway priors, cross-domain coupling, and context effects are disabled because this dataset has no matching inputs for those components. Training uses factual weekly outcomes from training patients only; validation selects the epoch by open-loop six-week forecast error; choices are frozen before the test oracle is read. This run does not use a PyTorch model. Across 45 held-out patients, it scores 77.78% exact Top-1 with 0.001496 mean regret and chooses low-FODMAP for every patient. It can learn population-level arm-response associations and condition predictions on patient baseline/history; this run does not show that it learned individual causal treatment effects or used MH outcomes to personalize strategy selection. See [runner](../run_population_gbdt.py) and [saved native model parameters](../six_week_models/native_population_gbdt/).\n\n"
+        "The supplementary joint nonlinear fit adapts [joint_nonlinear_calibrated](../../../joint_nonlinear_calibrated/) by using categorical strategies as the exposure axis and baseline GI, baseline MH, and week as state inputs with natural-spline interactions. It jointly optimizes explicit native and nonlinear correction coefficients from zero with L-BFGS-B, using factual training outcomes plus the training split's expected outcome oracle for all strategies. This is privileged oracle-assisted supervision, so it is not a like-for-like factual-only comparison. GI and MH are both present in the fitting loss; strategy scores use 0.60 GI + 0.40 MH. The best active validation-ranked fit reaches 77.78% Top-1 and 0.001496 regret, choosing low-FODMAP for all patients. The source method's factual-MSE guardrail rejects all active fits, so its guarded selection falls back to baseline persistence; both are shown separately in the chart and results. The implementation optimizes explicit coefficients and uses no PyTorch neural-network model. See [adapter](../run_joint_nonlinear_six_week.py) and [fit artifacts](../six_week_models/joint_nonlinear/).\n\n"
+        "DoFlow uses the official RNN/CNF source and the repository's existing four-node Adapter architecture. The three strategies map to two binary intervention indicators; absent context is held at its neutral constant. Top-1 and regret compare recommendations with the synthetic 42-day oracle; they are not clinical treatment-effect estimates. Per-seed metrics and provenance are in [results.json](results.json).\n\n"
         "For GENA only, missing graph paths are represented by neutral zero scores to define a transparent fallback policy; this does not claim a zero biological effect. The shared recommender's lexical tie-break then picks NCC3001.\n\n"
         "![Recommendation results](recommendation_results.png)\n"
     )

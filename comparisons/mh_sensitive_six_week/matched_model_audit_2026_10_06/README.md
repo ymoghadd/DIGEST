@@ -6,7 +6,7 @@ The released Food4HealthKG graph contains a **Bifidobacterium longum species** n
 
 ## Model-specific data adapter run
 
-The new [per-model report](per_model_data_adapters/README.md) scores GBDT and DoFlow from the six-week data each can use and sends both candidate score matrices through the same `recommend_scores` function. GBDT is the existing six-week task fit. DoFlow uses the official RNN/CNF core and the repository's existing four-node Adapter architecture. Its factual strategy is represented by two binary intervention indicators; the missing context feature is constant. On 45 held-out patients pooled across three seeds, GBDT obtains 77.78% Top-1 and 0.001496 mean regret; DoFlow obtains 51.11% and 0.020131. Food4HealthKG is explicitly not scored because the graph lacks candidate-level inputs for this diet program, the NCC3001 strain, and usual care. Full per-seed outputs and the chart are in [per_model_data_adapters](per_model_data_adapters/). [Sources: [DoFlow fit and evaluation](run_doflow_native.py), [saved DoFlow outputs](six_week_models/native_doflow/results.json), [GBDT outputs](six_week_models/results.json), and [FoodKG coverage audit](unmodified_comparators_2026_10_06/compatibility_audit.json).]
+The current [per-model report](per_model_data_adapters/README.md) compares DoFlow with a fresh fit of the repository's native `JointSymptomRiskModel` / `PatientParameters` population model. This run uses the fixed patient splits and only factual weekly outcomes for fitting; it encodes strategy identity categorically, uses Gaussian partial-pooling patient intercepts in training, and predicts unseen patients with zero random effect. Validation chooses the open-loop six-week checkpoint; the test oracle is opened after choices are frozen. On 45 held-out patients pooled across three seeds, this native GBDT model obtains 77.78% Top-1 and 0.001496 mean regret; DoFlow obtains 51.11% and 0.020131. Test factual-arm open-loop rollout MSE is 0.021494. A supplementary adaptation of [`joint_nonlinear_calibrated`](../../joint_nonlinear_calibrated/) fits explicit nonlinear strategy-by-state coefficients with training-oracle supervision and retains GI and MH at 0.60/0.40 utility weights. Its best active fit also obtains 77.78% / 0.001496, but all active fits fail its validation factual-MSE guardrail, so the guarded method falls back to persistence (11.11% / 0.039195); both results are shown separately. Food4HealthKG is not scored because the graph lacks candidate-level inputs for this diet program, the NCC3001 strain, and usual care. [Sources: [native GBDT runner](run_population_gbdt.py), [native GBDT outputs](six_week_models/native_population_gbdt/results.json), [joint nonlinear runner](run_joint_nonlinear_six_week.py), [joint nonlinear outputs](six_week_models/joint_nonlinear/results.json), [DoFlow fit and evaluation](run_doflow_native.py), [saved DoFlow outputs](six_week_models/native_doflow/results.json), and [FoodKG coverage audit](unmodified_comparators_2026_10_06/compatibility_audit.json).]
 
 ## Comparator architecture clarification
 
@@ -90,6 +90,24 @@ These are 540 corrected_v2 food decisions from 45 held-out simulated patients; t
 Charts: [pooled PNG](corrected_v2_replay.png) · [pooled SVG](corrected_v2_replay.svg) · [seed-level PNG](corrected_v2_by_seed.png) · [seed-level SVG](corrected_v2_by_seed.svg). These show corrected_v2 results, separate from the new six-week benchmark. [Source: plot code](replay_baseline.py).
 
 ## Reproduce
+
+## Moderate-heterogeneity GBDT architecture and history comparison
+
+Freshly fit models use the unchanged moderate-heterogeneity train/validation/test patients. The native GBDT uses factual training outcomes and validation rollout MSE for epoch selection. The joint nonlinear spline adapter is separately oracle-assisted: its fit uses training-oracle expected outcomes, and validation oracle agreement selects among ridge fits that pass a factual-MSE guardrail, with persistence fallback when none pass. Its guarded and best-active diagnostic results are reported separately. No held-out test labels informed fitting or model selection; the spline validation-oracle selection makes its results less directly comparable to factual-only GBDT.
+
+| Model | Exact accuracy | Tie-optimal | Mean regret | Predicted strategies (usual care / low-FODMAP / probiotic) |
+| --- | ---: | ---: | ---: | ---: |
+| Native personalized GBDT | 66.7% | 75.6% | 0.009732 | 6 / 36 / 3 |
+| Joint nonlinear spline, guarded | 8.9% | 17.8% | 0.039632 | 0 / 0 / 45 |
+| Joint nonlinear spline, best active diagnostic | 82.2% | 91.1% | 0.001500 | 0 / 45 / 0 |
+| GBDT + symptom history | 82.2% | 91.1% | 0.001500 | 0 / 45 / 0 |
+| GBDT + symptom and exposure history | 82.2% | 91.1% | 0.001500 | 0 / 45 / 0 |
+
+The two history variants make the same recommendation for every test patient: low-FODMAP. Their higher pooled accuracy follows the majority oracle strategy and does not improve minority-strategy recall (0% for usual care and probiotic), MH-driven accuracy (0/4), or strict-tradeoff accuracy (0/1). Exposure history adds no observed gain over symptom history alone. The spline best-active diagnostic also recommends low-FODMAP for everyone and is not the guardrail-selected result. These scores are descriptive on 45 held-out patients.
+
+Charts: [moderate-scenario architecture and history comparison](six_week_models/response_heterogeneity_gbdt_architecture_comparison/gbdt_architecture_history_comparison.png) and [cross-scenario model comparison without Food4HealthKG](six_week_models/all_model_response_heterogeneity_comparison.png). Food4HealthKG remains documented as not scoreable and is omitted from charts.
+
+DoFlow and GENA received no new predictor layers. The DoFlow runner only gained dataset/output-path arguments and scenario metadata; it retains its pinned RNN/CNF core and existing task adapter. The GENA runner only gained dataset/output-path arguments; it still reads the released graph and uses neutral zero scores when it finds no supported candidate-to-target path, so the shared selector applies its tie-break. This GENA result is an evidence-only fallback, not a trained recommender.
 
 From the repository root, with the existing comparison dependencies:
 

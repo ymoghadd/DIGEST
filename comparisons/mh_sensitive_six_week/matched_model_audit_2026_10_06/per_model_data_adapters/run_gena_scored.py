@@ -6,6 +6,7 @@ other two arms are unmapped. All GENA arm risks are therefore tied at zero;
 the common selector's documented lexical tie break determines the choice.
 """
 import csv
+import argparse
 import hashlib
 import io
 import json
@@ -33,6 +34,14 @@ def load_graph_rows():
 
 
 def main():
+    global DATA, OUT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset-root", type=Path, default=DATA)
+    parser.add_argument("--output-path", type=Path, default=OUT)
+    args = parser.parse_args()
+    DATA = args.dataset_root.resolve()
+    OUT = args.output_path
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     rows = load_graph_rows()
     archive_sha256 = hashlib.sha256(ARCHIVE.read_bytes()).hexdigest()
     # Score only direct, graph-supported candidate-to-target paths. The audit
@@ -69,7 +78,8 @@ def main():
         })
     result = {
         "model": "GENA evidence-only policy + shared recommender",
-        "benchmark": "six-week synthetic v1",
+        "benchmark": "six-week synthetic v1 response heterogeneity scenario",
+        "dataset_root": str(DATA), "scenario": DATA.name,
         "source_archive": "https://github.com/ddlinh/gena-db/blob/master/gena_data/gena_data_final.zip",
         "source_archive_sha256": archive_sha256,
         "source_relation_rows": len(rows),
