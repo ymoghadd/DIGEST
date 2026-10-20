@@ -337,18 +337,19 @@
   "code_freeze": {
     "runner_sha256": "ab5c2ecd4aa1b1ed1d4e40e437da53a5c824bfbaa4a0ac72b60d2316929b4df1",
     "generator_sha256": "5bede3d9f8c249f4117eba2df5b5dfac7ff713aa2228cef97fc8e831e457ac2f",
-    "freeze_tag": "v5-fresh-confirmatory-2026-10-20",
+    "freeze_tag": "v5-fresh-confirmatory-2026-10-20-v2",
     "source_sha256": {
       "scripts/run_nutrition_fodmap_v5_comparison.py": "ab5c2ecd4aa1b1ed1d4e40e437da53a5c824bfbaa4a0ac72b60d2316929b4df1",
       "scripts/generate_nutrition_fodmap_v5.py": "5bede3d9f8c249f4117eba2df5b5dfac7ff713aa2228cef97fc8e831e457ac2f",
       "scripts/data/nutrition_fodmap_v5/food_catalog.json": "f08f14b5a65f20449b363602408b7a98d156f7a10adf55b533fac65dab748d41",
       "comparisons/food_recommendation_augmented/models.py": "808e1b3d9954ff2148ebd980bfde8be65901440a70103d9c51bfbf7662a0b4f1",
-      "src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py": "27e3735beff567e2343b97c37947cb48174416ee7d1c77adf000029091fd313b",
+      "src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py": "52dedbcb90ddf9fb790ad260e4fe08fc93307df3501bd60e8ebc1a42482976a3",
       "src/gbdt/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py": "558b2e35e1fe535b9ac6e72b5b794aad694d8fda331a27c38d9685a0fdb7c292",
       "src/gbdt/synthetic/g_transformer.py": "79e3dd7d795e0a42fd36593750be73bd33cc2541f97b72efbbaf8b4e157b5e8e",
       "src/gbdt/synthetic/g_net.py": "54982eb969898ce8319c62fd1ead4cfbe054a990bd5864f60a76eebeb19046ee",
       "src/gbdt/synthetic/causal_transformer.py": "452263cbc945a8cc36065fe4a05f509d77be569cca27fd74d5420bf835476482"
-    }
+    },
+    "implementation_note": "Before any confirmatory model fitting, candidate food design construction was vectorized and verified bit-for-bit against the original feature-block construction on fixed random inputs; this changes runtime only."
   },
   "development_choice_disclosure": "The primary endpoints and population-only comparator were chosen after examining v5 development results, including the observed uncertainty in top1 personalization effects. They are fixed before fresh seed generation and scoring."
 }

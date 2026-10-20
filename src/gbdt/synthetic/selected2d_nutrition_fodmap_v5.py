@@ -50,8 +50,18 @@ def _design_all(state, context, drivers, memory, foods):
     centered_state = state - 0.5
     common = np.r_[1.0, state_logit, np.tanh(state_logit),
                    state_logit[0] * state_logit[1], context, memory, drivers]
-    blocks = np.asarray([_food_block(food, centered_state, context, memory)
-                         for food in foods])
+    # Vectorize across candidate foods. This is algebraically the same basis
+    # as _food_block, but avoids 36 Python calls for every patient-time step.
+    foods = np.asarray(foods, dtype=float)
+    pair_i, pair_j = np.triu_indices(foods.shape[1], 1)
+    food_state = (foods[:, :, None] * centered_state[None, None, :]).reshape(len(foods), -1)
+    food_memory = (foods[:, :, None] * np.asarray(memory)[None, None, :]).reshape(len(foods), -1)
+    fodmap_state = (foods[:, 9:, None] * centered_state[None, None, :]).reshape(len(foods), -1)
+    blocks = np.concatenate([
+        foods, np.maximum(foods, 0.0), foods * foods, food_state,
+        foods * context, food_memory,
+        foods[:, pair_i] * foods[:, pair_j], fodmap_state,
+    ], axis=1)
     blocks -= blocks.mean(axis=0, keepdims=True)
     return np.c_[np.broadcast_to(common, (len(foods), len(common))), blocks]
 
