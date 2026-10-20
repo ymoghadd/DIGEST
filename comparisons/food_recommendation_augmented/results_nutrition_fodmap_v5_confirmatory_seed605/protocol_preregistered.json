@@ -1,0 +1,354 @@
+{
+  "title": "Nutrition/FODMAP v5 fresh-seed confirmation protocol",
+  "status": "Frozen before fresh cohort generation, model fitting, or oracle scoring.",
+  "confirmatory_seed_clusters": [
+    605101,
+    605102,
+    605103,
+    605104,
+    605105,
+    605106,
+    605107,
+    605108,
+    605109,
+    605110,
+    605111,
+    605112,
+    605113,
+    605114,
+    605115,
+    605116,
+    605117,
+    605118,
+    605119,
+    605120,
+    605121,
+    605122,
+    605123,
+    605124,
+    605125,
+    605126,
+    605127,
+    605128,
+    605129,
+    605130,
+    605131,
+    605132,
+    605133,
+    605134,
+    605135,
+    605136,
+    605137,
+    605138,
+    605139,
+    605140,
+    605141,
+    605142,
+    605143,
+    605144,
+    605145
+  ],
+  "reserve_seed_clusters": [
+    615101,
+    615102,
+    615103,
+    615104,
+    615105,
+    615106,
+    615107,
+    615108,
+    615109,
+    615110,
+    615111,
+    615112,
+    615113,
+    615114,
+    615115
+  ],
+  "scenarios": [
+    "no_predictive",
+    "weak",
+    "moderate"
+  ],
+  "generator": {
+    "version": "nutrition_fodmap_v5",
+    "catalog": "scripts/data/nutrition_fodmap_v5/food_catalog.json",
+    "n_foods": 36,
+    "n_patients_per_scenario_seed": 200,
+    "observations_per_patient": 30,
+    "transitions_per_patient": 29,
+    "split_counts": {
+      "train": 140,
+      "validation": 30,
+      "test": 30
+    },
+    "split_rule": "Seeded random patient-disjoint split in generator manifest; 30 test patients per scenario and 90 per seed cluster. Fresh seed list only."
+  },
+  "primary_comparison": {
+    "model": "Selected 2D with factual-prefix EKF patient filter",
+    "reference": "same fitted population coefficients, selected decay/ridge, and factual exposure memory, with all patient EKF means/covariances disabled; no refitting or additional test information.",
+    "co_primary": [
+      "top1_agreement",
+      "expected_top1_regret"
+    ],
+    "tests": "Directional paired seed-cluster tests; Holm correction over the two co-primary p-values; paired percentile-bootstrap two-sided 95% intervals.",
+    "claim_rule": {
+      "both_positive_and_adjusted_p_below_0.05": "Personalized Selected 2D is reliably better than population-only on the co-primary endpoints.",
+      "regret_only": "Evidence of lower expected burden, without reliable top-1 improvement.",
+      "top1_only": "Evidence of better optimal-action agreement, without reliable regret reduction.",
+      "neither": "No evidence of a reliable personalization advantage; report all null estimates and intervals."
+    }
+  },
+  "sample_size": {
+    "development_sd": {
+      "top1_selected_minus_population_only": 0.1162313,
+      "regret_population_only_minus_selected": 0.0128783
+    },
+    "minimum_effects": {
+      "top1_absolute": 0.05,
+      "regret_absolute": 0.01
+    },
+    "formula": "n=ceil((2.8*SD/Delta)^2)",
+    "calculated_n": {
+      "top1": 43,
+      "regret": 13
+    },
+    "planned_n": 45,
+    "note": "Powered for the primary population-only contrast only; baseline contrasts are secondary and not separately powered."
+  },
+  "secondary_endpoints": [
+    "top3_inclusion_of_oracle_optimum",
+    "top3_set_overlap",
+    "top5_shortlist_inclusion_of_oracle_optimum",
+    "factual_next_outcome_mse"
+  ],
+  "secondary_comparisons": {
+    "references": [
+      "DoFlow",
+      "G-Transformer adaptation",
+      "G-Net adaptation",
+      "Causal Transformer adaptation"
+    ],
+    "pairing": "Paired across seed clusters and all three scenarios. Report every per-seed difference and 95% cluster-bootstrap interval. Holm-adjust the 8 directional top1/regret tests across the four baselines."
+  },
+  "inputs": {
+    "food_descriptors": [
+      "fat_g",
+      "protein_g",
+      "carbohydrate_g",
+      "fiber_g",
+      "sugars_g",
+      "vitamin_c_mg",
+      "cholesterol_mg",
+      "niacin_mg",
+      "riboflavin_mg",
+      "excess_fructose_g",
+      "fructan_g",
+      "gos_g",
+      "lactose_g",
+      "sorbitol_g",
+      "mannitol_g",
+      "polyols_unresolved_g"
+    ],
+    "food_preprocessing": "Same standardized values, centered over all 36 menu foods for all model inputs; aggregate quantified FODMAP load is excluded. No learned item identity embedding.",
+    "context": "All methods receive time-varying scalar context and the same four Selected 2D phenotype drivers (GI abdominal pain, GI bloating, MH depressed mood, MH stress); other 16 baseline columns are zeroed.",
+    "history": "All methods receive the same observed factual symptom/action sequence and candidate descriptors; encoders differ by architecture."
+  },
+  "selection": {
+    "criterion": "Factual logged-action probability-scale MSE on validation patients only. No oracle outcomes are used for grid selection, stopping, or checkpoint selection.",
+    "selected2d_grid": [
+      {
+        "decay": 0.45,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.01
+      },
+      {
+        "decay": 0.45,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.05
+      },
+      {
+        "decay": 0.45,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.2
+      },
+      {
+        "decay": 0.45,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.5
+      },
+      {
+        "decay": 0.45,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.01
+      },
+      {
+        "decay": 0.45,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.05
+      },
+      {
+        "decay": 0.45,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.2
+      },
+      {
+        "decay": 0.45,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.5
+      },
+      {
+        "decay": 0.7,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.01
+      },
+      {
+        "decay": 0.7,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.05
+      },
+      {
+        "decay": 0.7,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.2
+      },
+      {
+        "decay": 0.7,
+        "ridge": 10.0,
+        "patient_prior_variance": 0.5
+      },
+      {
+        "decay": 0.7,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.01
+      },
+      {
+        "decay": 0.7,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.05
+      },
+      {
+        "decay": 0.7,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.2
+      },
+      {
+        "decay": 0.7,
+        "ridge": 100.0,
+        "patient_prior_variance": 0.5
+      }
+    ],
+    "doflow_grid": [
+      {
+        "hidden": 15,
+        "epochs": 50
+      },
+      {
+        "hidden": 15,
+        "epochs": 150
+      },
+      {
+        "hidden": 32,
+        "epochs": 50
+      },
+      {
+        "hidden": 32,
+        "epochs": 150
+      }
+    ],
+    "g_transformer_grid": [
+      {
+        "hidden_dim": 32,
+        "layers": 1,
+        "dropout": 0.1
+      },
+      {
+        "hidden_dim": 64,
+        "layers": 2,
+        "dropout": 0.1
+      }
+    ],
+    "g_transformer_budget": {
+      "max_epochs": 80,
+      "patience": 10,
+      "batch_size": 32,
+      "learning_rate": 0.001,
+      "weight_decay": 0.0001
+    },
+    "g_net_grid": [
+      {
+        "hidden_dim": 32,
+        "layers": 1,
+        "dropout": 0.1
+      },
+      {
+        "hidden_dim": 64,
+        "layers": 2,
+        "dropout": 0.1
+      }
+    ],
+    "g_net_budget": {
+      "max_epochs": 80,
+      "patience": 10,
+      "batch_size": 32,
+      "learning_rate": 0.001,
+      "weight_decay": 0.0001
+    },
+    "causal_transformer_grid": [
+      {
+        "hidden": 16,
+        "bottleneck": 4,
+        "fc_hidden": 16,
+        "heads": 1,
+        "layers": 1,
+        "dropout": 0.2,
+        "lr": 0.01
+      },
+      {
+        "hidden": 32,
+        "bottleneck": 8,
+        "fc_hidden": 32,
+        "heads": 2,
+        "layers": 2,
+        "dropout": 0.1,
+        "lr": 0.001
+      }
+    ],
+    "causal_transformer_budget": {
+      "max_epochs": 50,
+      "patience": 8,
+      "batch_size": 32,
+      "alpha_max": 0.01,
+      "ema_decay": 0.99
+    },
+    "doflow_budget": "For each of four configs, fit the released implementation for its specified 50 or 150 epochs; no additional seed search."
+  },
+  "validation_adaptation_check": {
+    "reference": "Selected 2D full posterior vs same-fit population-only on validation; other learned baselines vs last-observation persistence.",
+    "report": "Per cohort factual validation MSE, mean difference, and count of cohorts with lower MSE. This check is descriptive and does not use test outcomes."
+  },
+  "population_only": "Do not adapt patient food-response coefficients. Continue factual exposure-memory updates based on each logged food; use the same population parameters and validation-selected hyperparameters as personalized Selected 2D.",
+  "missing_fodmap": {
+    "primary": "Unknown numeric cells remain menu-mean imputed (standardized zero), no missingness indicator, simulator gives no response to unmeasured component.",
+    "sensitivity": "Refit/reselect Selected 2D on same factual splits after imputing unknown FODMAP component grams as 0 before applying primary catalog fixed centering/scaling. This sensitivity model is scored against the original oracle outcomes; interpret as a stress test."
+  },
+  "ceiling": "No v5 simulator-aware filter is available. The existing ground-truth/filter audit applies to v4 only; do not label or plot it as a v5 ceiling.",
+  "oracle_access": "Fit and freeze/hash every model prediction before opening any test oracle. Scorer reads each cohort oracle file once and computes top1, regret, top3, shortlist, factual MSE, and margin curve from the same in-memory oracle array. No code/model/prediction changes after first oracle read. If any run integrity issue occurs, stop and use reserve seeds only after a new protocol amendment; do not replace primary seeds silently.",
+  "code_freeze": {
+    "runner_sha256": "ab5c2ecd4aa1b1ed1d4e40e437da53a5c824bfbaa4a0ac72b60d2316929b4df1",
+    "generator_sha256": "5bede3d9f8c249f4117eba2df5b5dfac7ff713aa2228cef97fc8e831e457ac2f",
+    "freeze_tag": "v5-fresh-confirmatory-2026-10-20",
+    "source_sha256": {
+      "scripts/run_nutrition_fodmap_v5_comparison.py": "ab5c2ecd4aa1b1ed1d4e40e437da53a5c824bfbaa4a0ac72b60d2316929b4df1",
+      "scripts/generate_nutrition_fodmap_v5.py": "5bede3d9f8c249f4117eba2df5b5dfac7ff713aa2228cef97fc8e831e457ac2f",
+      "scripts/data/nutrition_fodmap_v5/food_catalog.json": "f08f14b5a65f20449b363602408b7a98d156f7a10adf55b533fac65dab748d41",
+      "comparisons/food_recommendation_augmented/models.py": "808e1b3d9954ff2148ebd980bfde8be65901440a70103d9c51bfbf7662a0b4f1",
+      "src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py": "27e3735beff567e2343b97c37947cb48174416ee7d1c77adf000029091fd313b",
+      "src/gbdt/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py": "558b2e35e1fe535b9ac6e72b5b794aad694d8fda331a27c38d9685a0fdb7c292",
+      "src/gbdt/synthetic/g_transformer.py": "79e3dd7d795e0a42fd36593750be73bd33cc2541f97b72efbbaf8b4e157b5e8e",
+      "src/gbdt/synthetic/g_net.py": "54982eb969898ce8319c62fd1ead4cfbe054a990bd5864f60a76eebeb19046ee",
+      "src/gbdt/synthetic/causal_transformer.py": "452263cbc945a8cc36065fe4a05f509d77be569cca27fd74d5420bf835476482"
+    }
+  },
+  "development_choice_disclosure": "The primary endpoints and population-only comparator were chosen after examining v5 development results, including the observed uncertainty in top1 personalization effects. They are fixed before fresh seed generation and scoring."
+}
