@@ -89,7 +89,16 @@ from .synthetic.strategy_response import (
     StrategyResponseModel,
     build_strategy_response_model,
 )
-from .synthetic import selected2d
+from .synthetic import (
+    DEFAULT_DATASET_NAME,
+    DEFAULT_DATASET_RELATIVE_PATH,
+    DEFAULT_DATASET_VERSION,
+    DEFAULT_PATIENT_METHOD,
+    DefaultSimulator,
+    PATIENT_ADAPTATION_METHODS,
+    default_selected2d,
+    selected2d,
+)
 
 __all__ = [
     "AnalysisArtifacts",
@@ -136,6 +145,13 @@ __all__ = [
     "StrategyResponseModel",
     "build_strategy_response_model",
     "selected2d",
+    "default_selected2d",
+    "DefaultSimulator",
+    "DEFAULT_DATASET_NAME",
+    "DEFAULT_DATASET_RELATIVE_PATH",
+    "DEFAULT_DATASET_VERSION",
+    "DEFAULT_PATIENT_METHOD",
+    "PATIENT_ADAPTATION_METHODS",
     "AccessMode",
     "EvaluationSummary",
     "ablate_joint_model",

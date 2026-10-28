@@ -25,7 +25,7 @@ from serving_scaled_alignment_v4 import factual_mse
 from models import DoFlow
 
 DATA = HERE / "dataset_serving_scaled_v4_selected2d_confirmatory"
-OUT = HERE / "results_selected2d_confirmatory_v4"
+OUT = HERE / "results_selected2d_confirmatory_v4" / "single_step_results"
 SCENARIOS = ("no_predictive", "weak", "moderate")
 SEEDS = tuple(range(202701, 202716))
 SELECTED_GRID = selected2d.SETTINGS
@@ -295,15 +295,17 @@ def main():
         curve=report["margin_curves"][m];ax[1].plot([x["mean_margin"] for x in curve],[x["agreement"] for x in curve],"o-",label=m,color=color)
     ax[1].set(xlabel="Oracle top-two margin",ylabel="Agreement",ylim=(0,1));ax[1].grid(alpha=.25);ax[1].legend()
     fig.tight_layout();fig.savefig(OUT/"confirmatory_comparison.png",dpi=180);fig.savefig(OUT/"confirmatory_comparison.svg");plt.close(fig)
-    (OUT/"README.md").write_text(
-        "# Selected 2D + AR(1) confirmatory comparison\n\n"
-        "Fresh serving-scaled v4 simulator seeds 202701–202715; 15 seeds per scenario. "
-        "Selected 2D + AR(1) and DoFlow use identical 70/15/15 patient splits. "
-        "Hyperparameters were selected by factual validation probability MSE only. "
-        "Every test prediction was frozen before the single oracle scoring pass. "
-        "These synthetic oracle metrics measure simulator recovery, not clinical efficacy.\n\n"
-        "See `confirmatory_report.json` for paired results and bootstrap intervals, "
-        "`protocol.json` for the frozen grid, and `confirmatory_comparison.png` for charts.\n")
+    readme = OUT / "README.md"
+    if not readme.exists():
+        readme.write_text(
+            "# Selected 2D + AR(1) confirmatory comparison\n\n"
+            "Fresh serving-scaled v4 simulator seeds 202701–202715; 15 seeds per scenario. "
+            "Selected 2D + AR(1) and DoFlow use identical 70/15/15 patient splits. "
+            "Hyperparameters were selected by factual validation probability MSE only. "
+            "Every test prediction was frozen before the single oracle scoring pass. "
+            "These synthetic oracle metrics measure simulator recovery, not clinical efficacy.\n\n"
+            "See `confirmatory_report.json` for paired results and bootstrap intervals, "
+            "`protocol.json` for the frozen grid, and `confirmatory_comparison.png` for charts.\n")
     print(json.dumps({"aggregate_all":report["aggregate_all"],"paired":report["patient_bootstrap"]["all_scenarios"],"runtime":report["runtime_and_parameters"]},indent=2),flush=True)
 
 

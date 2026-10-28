@@ -3,71 +3,403 @@
 ## Executive Summary
 
 The repository contains a general food/compound/family/pathway modeling
-library and a benchmark-specific longitudinal recommender. The official GBDT
-architecture for the serving-scaled v4 recommendation benchmark is **Selected
-2D**, implemented in [`src/gbdt/synthetic/selected2d.py`](src/gbdt/synthetic/selected2d.py).
-The larger `JointSymptomRiskModel` described below remains a separate general
-application model; it is not the architecture evaluated in the current
-Selected 2D confirmatory comparison.
+library and benchmark-specific longitudinal recommenders. The default
+synthetic benchmark is **nutrition/FODMAP v5**, whose main model is pruned
+GBDT with online ridge personalization, represented by
+[`src/gbdt/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py`](src/gbdt/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py)
+and
+[`src/gbdt/synthetic/pruned_gbdt_nutrition_fodmap_v5.py`](src/gbdt/synthetic/pruned_gbdt_nutrition_fodmap_v5.py).
+The broader `JointSymptomRiskModel` described below remains a separate general
+application model; it is not the model evaluated by the synthetic v5 runner.
+The older v4 implementation remains available under its explicit versioned
+module and scripts for reproduction of its historical results.
 
-### Official serving-scaled benchmark architecture
+### Default benchmark and mathematical model: nutrition/FODMAP v5
 
-Selected 2D is a two-head action-centered Bayesian transition model. At each
-decision it predicts GI and mental-health outcomes for every candidate food
-from the current observed symptom state, decision-time context, baseline
-drivers, decaying nutrient exposures, and a population food-effect block. The
-food-dependent terms are centered across the candidate menu, so the model
-separates shared transition risk from candidate-specific contrasts. The
-population transition is fitted on factual training transitions. A Bayesian
-filter updates five food-response directions per outcome from each held-out
-patient's factual prefix; it scores a decision before using that decision's
-next observed outcome in the filter update.
+The v5 benchmark has a shared 36-food menu and 16 non-aggregate food
+ descriptors: nine nutrients (fat, protein, carbohydrate, fiber, sugars,
+ vitamin C, cholesterol, niacin, riboflavin) and seven separate FODMAP
+ components (excess fructose, fructan, GOS, lactose, sorbitol, mannitol, and
+ unresolved polyols). The catalog also stores a partial aggregate FODMAP
+ load; pruned GBDT excludes it from its predictors. At each decision, the
+ model predicts next-step GI and MH burden for all candidate foods. Population
+ coefficients are shared across patients, while current state, context,
+ baseline drivers, food descriptors, and the online-ridge correction make
+ predictions specific to the patient and decision. This architecture has no
+ exposure-memory state and no food-by-state interactions.
 
-The exposure memory follows
+Let \(f_j\in\mathbb R^{16}\) be the standardized, menu-centered descriptor
+ vector for food \(j\), \(s_{it}=(s_{it,GI},s_{it,MH})\) the observed state,
+ \(c_{it}\) the scalar context, and \(d_i\in\mathbb R^4\) the four static
+ baseline drivers. Write \(\ell_{it}=\operatorname{logit}(s_{it})\), with the
+ logit applied componentwise. The shared, food-invariant feature block is
 
 \[
-e_{t+1}=\rho e_t+(1-\rho)\,[y_t-0.5,\ d_{a_t}],
+u_{it}=\left[1,\ell_{it},\tanh(\ell_{it}),
+\ell_{it,GI}\ell_{it,MH},c_{it},d_i\right]\in\mathbb R^{11}.
 \]
 
-where \(a_t\) is the action that causes the transition to \(t+1\). The
-confirmatory grid selected \(\rho\in\{0.45,0.7\}\), ridge strength in
-\{10,100\}, and patient-prior variance multiplier in \{1,50\}, using logged
-food probability MSE on validation patients only. The selected exposure decay
-was 0.7 in all 45 cohorts. This exposure-memory AR(1) is distinct from the
-separately tested post-fit AR(1) innovation correction. That correction was
-not included in the fresh confirmatory run; its older-cohort diagnostic
-improved factual MSE without improving recommendation agreement or regret.
+For candidate food \(j\), the retained food-dependent feature block is
 
-Reproduction entry point:
+\[
+v_{ijt}=\left[f_j,(f_j)_+,f_j\odot f_j,f_jc_{it},
+\{f_{jk}f_{jr}:1\leq k<r\leq16\}\right],
+\]
+
+where \((f)_+=\max(f,0)\), \(\odot\) denotes elementwise multiplication,
+ and the last block contains all \({16\choose2}=120\) pairwise descriptor
+ products. The block has \(16+16+16+16+120=184\) columns. It does not
+ contain food-by-state or food-by-memory interactions. At each decision,
+ candidate-menu centering is applied to these food-dependent columns:
+
+\[
+\tilde v_{ijt}=v_{ijt}-\frac1{36}\sum_{k=1}^{36}v_{ikt},\qquad
+x_{ijt}=[u_{it},\tilde v_{ijt}]\in\mathbb R^{195}.
+\]
+
+Thus the population design has 11 shared and 184 food-dependent columns.
+ The shared terms are the same across candidate foods for a patient and
+ decision; candidate predictions differ through the centered food terms.
+ Centering expresses within-menu predictive contrasts, not absolute or causal
+ food effects.
+
+For each outcome \(q\in\{GI,MH\}\), the population logit is
+
+\[
+z^{pop}_{ijtq}=(x^{std}_{ijt})^T\beta_q,
+\]
+
+where design-column means and scales are estimated from factual training rows
+ and frozen for validation and test. The intercept is left uncentered and
+ scaled by one; other scales are floored at 0.05. Let
+\(z_{itq}=\operatorname{logit}(\operatorname{clip}(s_{i,t+1,q},10^{-5},1-10^{-5}))\).
+The shared coefficient vector is fitted only on the logged factual action:
+
+\[
+\hat\beta_q=\arg\min_{\beta_q}
+\sum_{(i,t)\in\mathcal T_{train}}
+\left[z_{itq}-(x^{std}_{i,a_{it},t})^T\beta_q\right]^2
++\lambda\sum_{r\ne int}\beta_{q,r}^2+10^{-6}\beta_{q,int}^2.
+\]
+
+There are 195 population coefficients per outcome head (390 total). GI and
+ MH are fitted separately. The fixed feature map makes the model nonlinear
+ in its inputs but linear in its fitted coefficients. Population ridge
+\(\lambda\in\{10,100\}\) is selected using factual validation probability
+ MSE.
+
+### Patient adaptation and sequential prediction
+
+The main v5 model uses factual-prefix online ridge over the 16 centered food
+ descriptors. For patient \(i\), define \(F_{i,<t}\) as the matrix whose rows
+ are descriptors of foods logged before decision \(t\). For outcome \(q\),
+ let \(r_{i,<t,q}\) contain the corresponding observed next-outcome logits
+ minus the population logits predicted for those logged foods. The patient
+ correction is
+
+\[
+\hat\theta_{iq,t}=
+\left(F_{i,<t}^TF_{i,<t}+\lambda_pI_{16}\right)^{-1}
+F_{i,<t}^Tr_{i,<t,q},
+\]
+
+with \(\hat\theta_{iq,0}=0\). The implementation recomputes this regularized
+ estimate from the full factual prefix at each decision. Its 16 coefficients
+ adjust the logit-scale food-response residual for GI or MH; the two outcome
+ heads have separate corrections. It does not personalize population
+ dynamics, context effects, or nonlinear food interactions, and it does not
+ estimate coefficient covariance.
+
+For candidate \(j\), the corrected logit and probability prediction are
+
+\[
+z_{ijtq}=z^{pop}_{ijtq}+f_j^T\hat\theta_{iq,t},\qquad
+\hat p_{ijtq}\approx\operatorname{logistic}\!\left(
+\frac{z_{ijtq}}{\sqrt{1+\pi R_q/8}}\right),
+\]
+
+where \(R_q\) is the pooled population-fit residual variance, floored at
+ 0.03. The probability expression is the logistic-normal approximation
+ using that residual variance; online ridge supplies no additional
+ patient-coefficient uncertainty. At a new patient's first decision,
+\(\hat\theta_{iq,0}=0\), so the logit correction is zero. After all 36
+ predictions have been made, the logged food and observed next outcome are
+ added to the patient's factual prefix. The current transition therefore
+ cannot update its own candidate predictions.
+
+The population-only reference uses the same fitted population model without
+ the patient-specific correction. The decision rule ranks the equal-weight
+ benchmark burden
+
+\[
+\widehat B_{ijt}=\tfrac12(\hat p_{ijt,GI}+\hat p_{ijt,MH}),\qquad
+\hat a_{it}=\arg\min_{j\in\{1,\ldots,36\}}\widehat B_{ijt}.
+\]
+
+Equal weighting is a benchmark scoring convention, not a clinically
+ elicited utility. The online-ridge penalty
+\(\lambda_p\in\{1,10,100,1000\}\) and population ridge penalty are selected
+ jointly by factual validation probability MSE. Counterfactual oracle
+ outcomes are not used for fitting, hyperparameter selection, or patient
+ updates. A historical full-basis implementation with exposure memory,
+ food-by-state terms, and an EKF option remains available for reproducing
+ earlier analyses; it is not the main v5 architecture.
+
+### V5 dataset: construction, inputs, and outputs
+
+The v5 dataset is a synthetic longitudinal benchmark. Its frozen menu catalog
+is [`scripts/data/nutrition_fodmap_v5/food_catalog.json`](scripts/data/nutrition_fodmap_v5/food_catalog.json),
+built by [`scripts/build_nutrition_fodmap_v5_catalog.py`](scripts/build_nutrition_fodmap_v5_catalog.py).
+The 36 foods have documented serving sizes and per-serving nutrient values
+from [USDA FoodData Central SR Legacy](https://fdc.nal.usda.gov/download-datasets/).
+Quantitative FODMAP values are entered from cited food analyses where a
+source supports a point estimate, including
+[Liljebo et al. (2020)](https://doi.org/10.1186/s40795-020-00374-3). Unknown
+values remain missing; they are not inferred from food names or family labels.
+The catalog records units, missingness masks, source notes, standardization
+statistics, and a partial quantified FODMAP sum. Pruned GBDT excludes that
+partial, availability-dependent summary and uses the individual component
+channels in its response basis.
+
+For each item, reported per-100-g nutrient/FODMAP quantities are scaled by
+the catalog serving mass. Missing numeric cells are imputed to the menu mean
+for the standardized feature matrix, so their standardized feature is zero;
+the catalog retains an observed/missing mask and row-level source annotation.
+The partial FODMAP sum is the sum of available component quantities, not an
+estimate of unmeasured components. Catalog features are standardized over the
+36-item menu, then the 16 Pruned GBDT descriptors are explicitly recentered
+over that same menu.
+
+The simulator receives all 17 catalog columns (nine conventional nutrients,
+seven named FODMAP components, and the partial FODMAP sum), the previous GI/MH
+state, a scalar time-varying context, two simulator memory values, and hidden
+patient parameters. Pruned GBDT receives the 16 non-aggregate descriptors,
+current state, scalar context, and four baseline drivers, but it has no
+exposure-memory input. This creates a simulator--model input difference:
+the simulator can respond to the partial aggregate and its recursive memory,
+both of which the fitted architecture omits. The partial aggregate is omitted
+to retain the seven explicit FODMAP components without adding an overlapping,
+availability-dependent summary. The comparison runner separately documents
+catalog imputation and missing-FODMAP sensitivity analyses.
+
+The simulator reads the catalog's `standardized_features` directly. Those
+features are constructed after menu-mean imputation, so the benchmark's
+ground-truth food responses are defined on these imputed catalog values; the
+simulator has no separate missingness indicator or latent true dose for an
+unreported component. This is a benchmark assumption, not a claim that a
+missing food measurement in real use equals the menu mean. Real-world transfer
+would need to evaluate missingness-aware handling and measured-dose
+sensitivity separately.
+
+Patients start from baseline GI/MH values and static phenotype descriptors
+sampled with replacement from training-patient rows in the source templates.
+Only those source baselines/phenotypes are reused; source longitudinal
+outcomes are not. Scenario slope is 0 for No Predictive, 0.35 for Weak, and
+0.9 for Moderate. This slope controls phenotype-linked patient heterogeneity;
+food sensitivities also have broad signed variation, GI FODMAP sensitivity
+is nonnegative, and baseline offsets and GI-to-MH coupling are generated as
+separate patient parameters. These are designed simulation mechanisms, not
+clinical estimates.
+
+More explicitly, the simulator's population food weights are seeded
+\(w_q\sim N(0,0.22^2 I_{17})\); its random-feature frequencies are
+\(\omega\sim N(0,0.65^2)\), phases are uniform on \([-\pi,\pi]\), output
+weights are \(N(0,0.62^2)\), and memory projections are \(N(0,0.20^2)\).
+For phenotype drivers \(x_{GI}=(pain-0.5)+(bloating-0.5)\) and
+\(x_{MH}=(depressed-0.5)+(stress-0.5)\), the signed food-sensitivity means
+are \(0.40\,\alpha x_q\,w_q/\lVert w_q\rVert\), where \(\alpha\) is the
+scenario slope; independent residual sensitivity is \(N(0,0.32^2)\) per
+head and food. The GI FODMAP channels instead use
+\(\operatorname{softplus}(Z)\),
+\(Z\sim N(-1+0.45\alpha x_{GI},0.55^2)\). Patient baseline offsets are
+\(0.25\operatorname{logit}(s_{i0})+N(0,0.15^2)\), and coupling is
+\(\operatorname{clip}_{[-1.5,1.5]}N(0.25\alpha(x_{GI}+x_{MH}),0.90^2)\).
+The time-varying context is drawn from \(N(0,0.6^2)\). These random quantities
+are generated from the cohort seed; individual parameter values are not
+included in the released cohort arrays.
+In the simulator's 17-column input, the GI positive-sensitivity override
+covers the seven named FODMAP components and the partial aggregate column.
+Pruned GBDT's patient layer instead uses 16 linear descriptor directions,
+including the seven named FODMAP components, with no aggregate-load direction.
+
+The generating transition is more flexible than the fitted pruned GBDT
+equation. For a patient, food vector \(f\in\mathbb R^{17}\), previous state
+\(s_t\in(0,1)^2\), context \(c_t\), and simulator memory \(g_t\), the
+simulator constructs a seeded random-feature response
+
+\[
+h_{itfq}=\sqrt{2/32}\sum_{k=1}^{32} A_{qk}
+\sin(\omega_{qk}^{T}[f,s_t,c_t,g_t]+\phi_{qk}),
+\]
+
+and pre-noise logits
+
+\[
+\eta_{itfq}=\operatorname{clip}_{[-6,6]}\!\left[
+b_{iq}+0.55\operatorname{logit}(s_{tq})+0.30\tanh(g_{tq})
++0.25c_t r_q+\tanh\{h_{itfq}+f^T(w_q+\delta_{iq})\}\right],
+\quad r=(1,-1).
+\]
+
+Here \(w_q\) is the seeded population food vector and \(\delta_{iq}\) is
+patient-specific food sensitivity. The GI observation is
+\(s_{t+1,GI}=\sigma(\eta_{GI}+\epsilon_{GI})\), with
+\(\epsilon_{GI}\sim N(0,0.2^2)\). MH is generated conditionally on the
+same-step observed GI value:
+
+\[
+s_{t+1,MH}=\sigma\!\left(\eta_{MH}+
+\kappa_i\tanh\{2(s_{t+1,GI}-0.5)\}+\epsilon_{MH}\right),
+\quad \epsilon_{MH}\sim N(0,0.2^2).
+\]
+
+After observation, simulator memory is updated by
+
+\[
+g_{t+1}=0.65g_t+0.35(s_t-0.5)+0.15\tanh(Mf).
+\]
+
+Consequently, the simulator has nonlinear seeded random-feature state
+dynamics, explicit population and patient food terms, observation noise, and
+same-step GI-to-MH coupling. Pruned GBDT is an interpretable approximation:
+its fixed ridge basis does not copy the simulator's random-feature function,
+and it does not model the simulator's recursive memory. It also omits
+food-by-state interactions. Pruned GBDT fits separate GI and MH outcome
+heads: its candidate MH prediction uses the current observed GI/MH state,
+but does not
+condition the next-step MH prediction on that candidate's predicted next-step
+GI. Its scores measure performance on this designed benchmark, not clinical
+efficacy.
+
+At each transition a factual action is drawn uniformly from the 36 foods,
+independently of the state. Before drawing that action, the generator computes
+noise-integrated GI/MH means for all 36 candidates at the current state.
+It then samples the factual food and noisy observed outcomes. Oracle means
+use order-8 Gauss-Hermite quadrature. Hidden patient parameters are not saved;
+oracle values are retained only for post-freeze synthetic scoring, never for
+model fitting or factual validation selection.
+
+Each cohort folder contains:
+
+| File/array | Contents |
+| --- | --- |
+| `observed.npz: raw` | Patient × observation × 19 float array: the 17 catalog features for the preceding logged food (food 0 is a baseline placeholder), followed by current GI and MH outcomes. |
+| `observed.npz: contexts` | Patient × observation × 21 float array: one time-varying scalar context and 20 static phenotype/context descriptors. |
+| `observed.npz: actions` | Patient × observation integer food IDs; index 0 is a placeholder and the action for transition \(t\to t+1\) is stored at index \(t+1\). |
+| `observed.npz: baseline_feature_names` | Names/order for the 20 descriptors. |
+| `oracle.npz: means` | Patient × transition × 36 candidate foods × 2 outcomes; noise-integrated counterfactual GI/MH means. |
+| `oracle.npz: memories` | Simulator memory at each observation, retained for audit/scoring. |
+| `manifest.json` | Scenario and seeds, source-template/catalog/data hashes, patient IDs, split indices/counts, simulator settings, and feature names. |
+
+The saved dataset under
+`comparisons/food_recommendation_augmented/dataset_nutrition_fodmap_v5/`
+contains 45 scenario/seed cohorts (15 seeds per scenario), 100 patients per
+cohort, 29 transitions per patient, and 70/15/15 patient-disjoint splits.
+That matches the archived comparison: 15 test patients per cohort, 675 test
+patients, and 19,575 test decisions. A reproducibility caveat is important:
+the current generator source constants specify 200 patients and 140/30/30
+splits, while the saved manifests and archived evaluation use 100 and
+70/15/15. The current default generator therefore does not reproduce the
+saved cohort snapshot. Treat generation at the newer size as a new data batch,
+not an exact recreation of the archived evaluation. Its default seeds are
+303101–303115 in each scenario, cycling source-template seeds 101, 202, 303.
+
+From the repository root, generate the current-size batch into a new,
+empty directory:
 
 ```bash
-./scripts/run_selected2d_confirmatory_v4.sh
+python scripts/generate_gbdt_dataset.py --output <new-empty-output-directory>
 ```
 
-To recreate the synthetic confirmatory cohorts from a clean checkout, run:
+The default generator uses the frozen catalog in the repository. Rebuilding
+that catalog requires an unzipped USDA SR Legacy dataset directory passed as
+`--fdc-dir` to `scripts/build_nutrition_fodmap_v5_catalog.py`. In a model run,
+the catalog and `observed.npz` are inputs; `oracle.npz` is a scoring-only
+output.
+
+The pruned online-ridge grid covers population ridge
+\(\lambda\in\{10,100\}\) and patient ridge
+\(\lambda_p\in\{1,10,100,1000\}\); there is no decay parameter because the
+main model has no exposure-memory state. The population-only reference selects
+only the population ridge penalty. The main runner supports `online_ridge`
+and `none`; it does not offer EKF for this architecture. Both modes use
+factual validation probability MSE only.
+Oracle outcomes are not used in fitting, tuning, or checkpoint selection. The
+development comparison covers 45 cohorts (15 seeds under each of No
+Predictive, Weak, and Moderate) with 15 test patients per cohort. Its
+prediction comparisons reuse saved baseline predictions; they do not rerun
+those baselines. The pruned architecture was chosen after oracle-scored
+ablations on these same examined cohorts, so its comparison is
+post-selection development evidence and may be optimistic. It is not
+independent confirmation of recommendation improvement. Results are synthetic,
+not evidence of clinical efficacy.
+
+Default commands from the repository root:
 
 ```bash
-python scripts/generate_selected2d_confirmatory_v4.py
+python scripts/generate_gbdt_dataset.py
+python scripts/run_gbdt.py
 ```
 
-The generator and canonical simulator are outside `comparisons`; the required
-food catalog and train-only baseline templates are bundled in
-`scripts/data/selected2d_confirmatory_v4/`. The generated cohorts default to
-the `comparisons/food_recommendation_augmented/` output location (ignored by
-Git) and can be redirected with `--output PATH`.
+The generator writes to
+`comparisons/food_recommendation_augmented/dataset_nutrition_fodmap_v5/` by
+default; the comparison runner uses that directory and writes pruned online-
+ridge results to
+`comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5/single_step_pruned_online_ridge/`.
+Use `--patient-method none` for the same population model without patient
+corrections; online ridge is the default. Supply `--output` to choose another
+location. The earlier full-basis v5 implementation, including exposure
+memory and EKF, is retained in
+`src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py` for historical
+comparisons and ablation work; it is not the default model.
 
-The script compares Selected 2D with DoFlow on the saved confirmatory cohorts.
-Its frozen report is in
-[`comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4`](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/README.md).
-That evaluation used 15 fresh simulator seeds and 675 held-out patients. The
-agreement difference was +2.62 percentage points with a seed-cluster 95%
-interval of [-5.01, +10.55], so the result supports comparability, not a
-reliable advantage. The saved cohorts have already been evaluated; rerunning
-the command reproduces that examined benchmark, not an independent final test.
-The package refit has been checked against the frozen Selected 2D predictions
-on those same splits: all 45 cohorts matched exactly without loading oracle
-outcomes ([audit script](scripts/audit_selected2d_source_replication_v4.py), [audit report](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/source_replication_check.json)).
-It is a synthetic benchmark, not clinical efficacy evidence.
+#### Neural comparator training details for the 605 confirmation
+
+For replication of the one-step confirmation, the full grids and budgets below
+are taken from the frozen 605 run protocol and the helper implementations. The
+training split contains 140 patients per scenario/cohort; validation and test
+contain 30 patients each. Each batch consists of complete patient sequences
+(29 factual transitions per patient). Each grid configuration is trained once
+per cohort, with no replicate-seed search. The detailed run record and outputs
+are in
+[`single_step_results/README.md`](comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5_confirmatory_seed605/single_step_results/README.md).
+
+| Adaptation | Complete configuration grid | Optimizer and optimization budget | Batch size, checkpointing, and selection |
+|---|---|---|---|
+| G-Transformer | `(hidden_dim=32, layers=1, dropout=0.1)`; `(hidden_dim=64, layers=2, dropout=0.1)`; attention heads fixed at 4 | AdamW, learning rate `0.001`, weight decay `0.0001`, gradient norm clip `2.0`; maximum 80 epochs per setting | 32 patient sequences; early stop after 10 epochs without validation probability-MSE improvement greater than `1e-7`; keep best checkpoint; choose setting by lowest factual validation probability-scale MSE |
+| G-Net | `(hidden_dim=32, layers=1, dropout=0.1)`; `(hidden_dim=64, layers=2, dropout=0.1)` | AdamW, learning rate `0.001`, weight decay `0.0001`, gradient norm clip `2.0`; maximum 80 epochs per setting | 32 patient sequences; same `1e-7` improvement threshold and patience 10; keep best checkpoint; choose by factual validation probability-scale MSE |
+| Causal Transformer | `(hidden=16, bottleneck=4, fc_hidden=16, heads=1, layers=1, dropout=0.2, lr=0.01)`; `(hidden=32, bottleneck=8, fc_hidden=32, heads=2, layers=2, dropout=0.1, lr=0.001)` | Two Adam optimizers (main model and treatment discriminator), each at the setting's learning rate and weight decay `0`; main-model gradient norm clip `1.0`; maximum 50 epochs; EMA decay `0.99`, maximum balancing coefficient `0.01` | 32 patient sequences; validation probability MSE on EMA weights; stop after 8 epochs without improvement greater than `1e-7`; choose best EMA checkpoint and setting by factual validation probability-scale MSE |
+| DoFlow | `(hidden=15, epochs=50)`; `(hidden=15, epochs=150)`; `(hidden=32, epochs=50)`; `(hidden=32, epochs=150)` | Adam, learning rate `0.001`, gradient value clip `1.0`; each setting runs its full 50 or 150 epochs, without early stopping | Four shuffled, approximately equal patient batches per epoch (35 patients each); choose setting by factual logged-action probability-scale MSE on validation. Prediction uses 64 antithetic Sobol-normal flow samples per candidate/time and 20 RK4 steps. |
+
+For seed reproducibility, let `r` be the cohort seed (605101--605145), `s`
+the scenario-loop index (No Predictive `0`, Weak `1`, Moderate `2`), and `g`
+the zero-based grid index. The single initialization seed is
+`r + 100000*s + 131*(g+1)` for G-Transformer,
+`r + 100000*s + 41000 + 131*(g+1)` for G-Net,
+`r + 100000*s + 82000 + 1009*g` for Causal Transformer, and
+`r + 100000*s + 17000 + g` for DoFlow. G-Transformer and G-Net are trained
+with factual-transition Gaussian negative log likelihood on standardized
+logit outcomes, but their checkpoint and grid selection use probability-scale
+MSE. The Causal Transformer uses its factual outcome loss plus its scheduled
+representation-balancing update and a separate logged-action discriminator
+loss; its selection criterion is still factual probability-scale MSE. DoFlow
+has no early stopping: validation is used only to select among the four
+completed fits. No oracle outcomes or hidden patient parameters enter these
+steps.
+
+### Historical serving-scaled v4 comparison
+
+The earlier v4 benchmark used a different menu and five patient-response
+directions per outcome: menu-normalized vitamin C, cholesterol, niacin,
+riboflavin, and a binary indicator for any annotated FODMAP family. Its model
+is retained in [`src/gbdt/synthetic/selected2d.py`](src/gbdt/synthetic/selected2d.py)
+and should be treated as a version-specific historical architecture, not as
+the default v5 model. Its generation and confirmatory commands are
+`python scripts/generate_selected2d_confirmatory_v4.py` and
+`./scripts/run_selected2d_confirmatory_v4.sh`; its saved report is in
+[`results_selected2d_confirmatory_v4`](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/README.md).
+Those evaluated seeds are examined cohorts. V4's separate innovation
+correction diagnostics are not part of the v5 model or its results.
 
 The general application library also implements a population-first temporal
 joint GI/MH risk model with mechanistic food features, engineered
@@ -119,14 +451,16 @@ The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/
 - `patient_effect_prior_scale=0.5`
 - `constrain_positive_coupling=False`
 
-That broader model remains available for real-data workflows, but it is not
-the model behind the current serving-scaled confirmatory recommendation
-numbers. Claims about either implementation should cite its own protocol and
-evaluation rather than combining their metrics.
+Those defaults apply only to the broader application model. That model is
+available for real-data workflows, but it is not the pruned GBDT model behind
+the v5 synthetic recommendation numbers or the version-specific v4 model. Claims about the
+implementations should cite their own protocol and evaluation rather than
+combining their metrics.
 
-## Current Execution Methodology
+## Separate Real-Data Execution Methodology
 
-The repository’s default reporting path is:
+The following is a separate real-data transfer workflow, not the default
+synthetic v5 benchmark or its pruned GBDT architecture. Its reporting path is:
 
 1. pretrain on temporal AI4FoodDB,
 2. fine-tune and select checkpoints on Flaredown,

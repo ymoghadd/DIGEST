@@ -28,68 +28,70 @@ It still does not implement:
 
 ## Project abstract and supported contribution
 
-The current official GBDT architecture for the serving-scaled longitudinal
-food benchmark is **Selected 2D**: an action-centered Bayesian population
-transition with joint GI/MH heads, menu-centered food effects, decaying
-nutrient-exposure memory, and a factual-prefix filter over patient food-response
-directions. Its implementation is in
-[`src/gbdt/synthetic/selected2d.py`](src/gbdt/synthetic/selected2d.py), and the
-confirmatory comparison script imports that package implementation directly.
-The confirmatory run selects the exposure-memory decay, ridge strength, and
-patient-prior scale on factual validation MSE only.
+The official architecture for the nutrition/FODMAP v5 synthetic benchmark is
+**Pruned GBDT with online ridge personalization**. Its shared population model
+is a 195-feature, menu-centered ridge transition with current GI/MH state,
+scalar context, four baseline drivers, and explicit nonlinear and pairwise food
+features. It omits exposure memory and food-by-state interactions. A separate
+online-ridge layer adds a patient-specific correction over the 16 named food
+descriptors using only that patient's earlier factual transitions. The
+implementation is
+[`src/gbdt/synthetic/pruned_gbdt_nutrition_fodmap_v5.py`](src/gbdt/synthetic/pruned_gbdt_nutrition_fodmap_v5.py).
 
-On 15 fresh simulator seeds, Selected 2D reached 56.5% oracle-optimal-food
-agreement, 0.01518 expected regret, and 0.008775 factual symptom MSE; DoFlow
-reached 53.9%, 0.01607, and 0.008797 on the same patients. The agreement
-difference was +2.62 percentage points, with a seed-cluster 95% interval of
-[-5.01, +10.55], so the evidence supports comparable performance, not a
-reliable advantage. These are synthetic benchmark results, not clinical
-efficacy or causal-effect evidence.
+The earlier full-basis comparison and its ablations used already-examined
+cohorts. The pruned architecture was selected after inspecting ablations on
+those same cohorts, then compared with saved model predictions in
+[`gbdt_pruned_components_comparison`](comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5/gbdt_pruned_components_comparison/README.md).
+That is post-selection development evidence, not independent confirmation.
+These synthetic results do not establish clinical efficacy or causal food
+effects.
 
 The repository also retains a broader food/compound/family/pathway modeling
 library for other datasets. Its `JointSymptomRiskModel` API is not the same
-architecture as the serving-scaled Selected 2D benchmark model; older benchmark
-results below are labeled by their own protocol and should not be substituted
-for this confirmatory comparison.
+architecture as benchmark-specific pruned GBDT v5. Results below are labeled
+by their own protocol and should not be treated as evidence about v5.
 
-### Official serving-scaled architecture
+### Pruned GBDT v5 model and run modes
 
-Selected 2D fits two joint GI/MH logits from decision-time symptoms, context,
-baseline drivers, decaying exposures, and action-centered food features. The
-food-dependent feature block is centered over the candidate menu at each
-decision, keeping food-invariant transition effects separate from food
-contrasts. A Bayesian patient filter updates five food-response directions per
-head from factual transitions; each recommendation is computed before the
-corresponding next outcome is used for that update. The confirmatory fit uses a
-70/15/15 patient split, a fixed eight-setting grid, and factual validation MSE
-for selection. Details and the frozen report are in
-[`results_selected2d_confirmatory_v4`](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/README.md).
+The population transition uses 11 shared features (intercept, current GI/MH
+state and transforms, GI-by-MH state product, scalar context, and four static
+baseline drivers) and 184 food-dependent features. The latter comprise the 16
+centered descriptors, their positive-part and squared transforms, food-by-
+context terms, and all 120 pairwise descriptor products. Candidate-dependent
+columns are centered across the 36-food menu at each decision. The model has
+195 ridge coefficients per outcome head, fitted on logged factual transitions
+only. It includes no exposure-memory state and no food-by-state interactions.
+Its feature map is explicit and linear in fitted coefficients; it is not a
+neural network.
 
-The experiment runner is [`scripts/run_selected2d_confirmatory_v4.py`](scripts/run_selected2d_confirmatory_v4.py); it imports the canonical model from `gbdt.selected2d`. Invoke it with `./scripts/run_selected2d_confirmatory_v4.sh`. The saved confirmatory cohorts have already been evaluated, so rerunning this command reproduces the examined benchmark rather than creating a new independent test.
+Online ridge is the patient-adaptation method. Before decision $t$, it
+recomputes each patient's two 16-coefficient response vectors from that
+patient's prior factual food descriptors and population-model logit residuals.
+The current transition is added only after all candidate predictions are
+made. Hyperparameters are selected by factual validation probability MSE. The
+population-only comparison uses the same fitted population model without this
+patient correction. This pruned implementation does not include the historical
+EKF mode.
 
-After moving the model into the package, a separate oracle-free refit on those same cohort splits exactly reproduced all 45 frozen Selected 2D prediction arrays (maximum absolute difference 0.0). See [`scripts/audit_selected2d_source_replication_v4.py`](scripts/audit_selected2d_source_replication_v4.py) and its [report](comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/source_replication_check.json).
+For the v5 runner, the population ridge grid is `{10, 100}` and the online-
+ridge patient penalty grid is `{1, 10, 100, 1000}`. The two penalties are
+selected jointly per cohort using factual validation MSE; oracle outcomes do
+not enter fitting or selection.
 
-The confirmatory synthetic cohorts can be recreated with
-[`scripts/generate_selected2d_confirmatory_v4.py`](scripts/generate_selected2d_confirmatory_v4.py).
-It uses the canonical simulator in `src/gbdt/synthetic/` and the small,
-train-only template/catalog bundle under `scripts/data/selected2d_confirmatory_v4/`;
-it does not import code or data from `comparisons/`. Run
-`python scripts/generate_selected2d_confirmatory_v4.py` from the repository
-root, or pass `--output PATH`. The default destination is
-`comparisons/food_recommendation_augmented/dataset_serving_scaled_v4_selected2d_confirmatory/`.
-The script refuses to overwrite an existing cohort. The generated outcomes are
-synthetic benchmark data, not clinical observations.
-
-Here the name “AR(1)” refers to the selected nutrient-exposure decay in the
-population transition. A **separate AR(1) innovation correction** was tested
-only as an older-cohort development diagnostic; it improved factual MSE but
-left food agreement and regret effectively unchanged, and it was not part of
-the fresh confirmatory run. See
-[`results_innovation_ar_v4`](comparisons/food_recommendation_augmented/results_innovation_ar_v4/README.md).
+From the repository root, `python scripts/run_gbdt.py` runs the v5 comparison
+with pruned GBDT and online ridge, writing to
+`comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5/single_step_pruned_online_ridge/`.
+Use `--patient-method none` to run the population-only variant, which writes to
+a separate folder by default. Specify another output directory with `--output`
+if needed. The earlier full-basis Selected 2D implementation remains in
+[`src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py`](src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py)
+for historical comparisons and ablations; it is not the v5 default.
 
 The broader graph/compound `JointSymptomRiskModel` remains available for other
-data workflows. It is a separate implementation and should not be described as
-the Selected 2D serving-scaled model.
+data workflows. It is separate from the benchmark-specific pruned GBDT v5
+model. The older v4 Selected 2D code and its saved comparison remain available
+under their versioned module, scripts, and result directory; its five-response
+direction architecture is historical and is not the current default.
 
 [DoFlow (ICLR 2026)](https://proceedings.iclr.cc/paper_files/paper/2026/hash/f2affea1fddbdf2e7b5542dac3614640-Abstract-Conference.html)
 uses causal-DAG-structured continuous normalizing flows for observational,
@@ -105,7 +107,7 @@ universal state-of-the-art winner.
 ### Historical recommendation results from separate protocols
 
 The following comparisons use earlier benchmarks and protocols; they are not
-the current Selected 2D confirmatory result above. The primary historical
+the current pruned GBDT development comparison above. The primary historical
 comparison uses 12 real food identities and released nutrient mappings
 with fictional simulated patient responses. Each scenario includes three
 mechanism seeds, 60 held-out test patients, and 1,740 test decisions. Training

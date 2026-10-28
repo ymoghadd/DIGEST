@@ -15,7 +15,7 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HERE = REPO_ROOT / "comparisons" / "food_recommendation_augmented"
-ROOT = HERE / "results_selected2d_confirmatory_v4"
+ROOT = HERE / "results_selected2d_confirmatory_v4" / "single_step_results"
 DATA = HERE / "dataset_serving_scaled_v4_selected2d_confirmatory"
 CATALOG = HERE / "dataset_serving_scaled_v4" / "food_catalog.json"
 sys.path.insert(0, str(REPO_ROOT / "src"))

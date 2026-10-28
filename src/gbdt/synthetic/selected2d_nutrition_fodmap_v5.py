@@ -1,15 +1,21 @@
-"""Selected 2D adaptation for the nutrition/FODMAP v5 simulator.
+"""Historical full-basis Selected 2D implementation for v5 ablations.
 
 The 16-dimensional personalized response basis has one coefficient for each
 non-aggregate nutritional exposure and each individually represented FODMAP
 component.  The aggregate FODMAP load is excluded from that basis to avoid
 duplicating the sum of its component channels.  Population food terms are
 menu-centered, nonlinear, and interacted with current state, context, and
-decaying exposure summaries.
+decaying exposure summaries. This module is retained for reproducing earlier
+v5 development comparisons and full-basis ablations. The default v5 model is
+implemented in :mod:`pruned_gbdt_nutrition_fodmap_v5`.
 """
 from __future__ import annotations
 
 import numpy as np
+
+PATIENT_METHODS = ("online_ridge", "ekf", "none")
+DEFAULT_PATIENT_METHOD = "online_ridge"
+ONLINE_RIDGE_LAMBDAS = (1.0, 10.0, 100.0, 1000.0)
 
 
 def sigmoid(x):
@@ -110,12 +116,17 @@ def fit_population(raw, contexts, actions, train_ids, foods, decay, ridge):
 
 
 def _predict_patient(raw, contexts, actions, patient, foods, model, prior_var,
-                     update=True, personalize=True):
+                     method=DEFAULT_PATIENT_METHOD, patient_lambda=10.0):
+    if method not in PATIENT_METHODS:
+        raise ValueError(f"Unknown patient adaptation method: {method}")
+    if not np.isfinite(patient_lambda) or patient_lambda <= 0:
+        raise ValueError("patient_lambda must be finite and positive")
     n_steps, n_foods = raw.shape[1] - 1, len(foods)
     n_response = foods.shape[1]
     pred = np.empty((n_steps, n_foods, 2), dtype=float)
     means = np.zeros((2, n_response), dtype=float)
     covs = [np.eye(n_response) * prior_var for _ in range(2)]
+    ridge_x, ridge_y = [], []
     memory = np.zeros(2)
     for t in range(n_steps):
         state = raw[patient, t, -2:]
@@ -123,10 +134,20 @@ def _predict_patient(raw, contexts, actions, patient, foods, model, prior_var,
         design = _design_all(state, contexts[patient, t, 0], drivers, memory, foods)
         z = (design - model["center"]) / model["scale"]
         population_logits = z @ model["weights"]
+        if method == "online_ridge" and ridge_x:
+            bx = np.asarray(ridge_x, dtype=float)
+            by = np.asarray(ridge_y, dtype=float)
+            patient_coef = np.linalg.solve(
+                bx.T @ bx + patient_lambda * np.eye(n_response), bx.T @ by)
+        else:
+            patient_coef = None
         for h in range(2):
-            if personalize:
+            if method == "ekf":
                 patient_logits = foods @ means[h]
                 patient_var = np.einsum("fi,ij,fj->f", foods, covs[h], foods)
+            elif method == "online_ridge" and patient_coef is not None:
+                patient_logits = foods @ patient_coef[:, h]
+                patient_var = 0.0
             else:
                 patient_logits = 0.0
                 patient_var = 0.0
@@ -135,29 +156,35 @@ def _predict_patient(raw, contexts, actions, patient, foods, model, prior_var,
             # the same predictive noise correction but removes patient updates.
             pred[t, :, h] = sigmoid((population_logits[:, h] + patient_logits) /
                                      np.sqrt(1.0 + np.pi * total_var / 8.0))
-        if update:
-            action = int(actions[patient, t + 1])
-            if personalize:
-                b = foods[action]
-                target = logit(raw[patient, t + 1, -2:])
-                factual_pop = population_logits[action]
-                for h in range(2):
-                    obs_var = max(float(model["noise"][h]), 0.03)
-                    prior_cov = covs[h]
-                    innovation_var = obs_var + b @ prior_cov @ b
-                    gain = prior_cov @ b / max(innovation_var, 1e-9)
-                    means[h] += gain * (target[h] - factual_pop[h] - b @ means[h])
-                    covs[h] = prior_cov - np.outer(gain, b @ prior_cov)
-                    covs[h] = 0.5 * (covs[h] + covs[h].T)
-            memory = model["decay"] * memory + (1 - model["decay"]) * np.asarray([
-                np.mean(foods[action, :9]), np.mean(foods[action, 9:])
-            ])
+        action = int(actions[patient, t + 1])
+        b = foods[action]
+        target = logit(raw[patient, t + 1, -2:])
+        factual_pop = population_logits[action]
+        if method == "ekf":
+            for h in range(2):
+                obs_var = max(float(model["noise"][h]), 0.03)
+                prior_cov = covs[h]
+                innovation_var = obs_var + b @ prior_cov @ b
+                gain = prior_cov @ b / max(innovation_var, 1e-9)
+                means[h] += gain * (target[h] - factual_pop[h] - b @ means[h])
+                covs[h] = prior_cov - np.outer(gain, b @ prior_cov)
+                covs[h] = 0.5 * (covs[h] + covs[h].T)
+        elif method == "online_ridge":
+            # Add the completed factual transition only after all candidate
+            # predictions at this decision have already been produced.
+            ridge_x.append(b.copy())
+            ridge_y.append(target - factual_pop)
+        memory = model["decay"] * memory + (1 - model["decay"]) * np.asarray([
+            np.mean(foods[action, :9]), np.mean(foods[action, 9:])
+        ])
     return pred
 
 
-def predict(raw, contexts, actions, ids, foods, model, prior_var):
+def predict(raw, contexts, actions, ids, foods, model, prior_var=0.0,
+            method=DEFAULT_PATIENT_METHOD, patient_lambda=10.0):
     return np.asarray([_predict_patient(raw, contexts, actions, int(p), foods,
-                                        model, prior_var) for p in ids])
+                                        model, prior_var, method, patient_lambda)
+                        for p in ids])
 
 
 def predict_population_only(raw, contexts, actions, ids, foods, model):
@@ -169,7 +196,7 @@ def predict_population_only(raw, contexts, actions, ids, foods, model):
     """
     return np.asarray([
         _predict_patient(raw, contexts, actions, int(p), foods, model,
-                         prior_var=0.0, update=True, personalize=False)
+                         prior_var=0.0, method="none")
         for p in ids
     ])
 

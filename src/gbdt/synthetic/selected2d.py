@@ -154,7 +154,8 @@ def feature(x, exposure, food, context, drivers, doses, families, frequency, pha
 
 
 def action_centered_feature(x, exposure, food, context, drivers, doses, families,
-                            frequency, phase, rolling_history=None):
+                            frequency, phase, rolling_history=None,
+                            menu_center=True):
     """Combine shared state features with food features centered over the menu."""
     all_features = np.asarray([
         feature(x, exposure, candidate, context, drivers, doses, families,
@@ -163,7 +164,9 @@ def action_centered_feature(x, exposure, food, context, drivers, doses, families
     ])
     common_width = 13 + len(drivers)
     common = all_features[food, :common_width]
-    centered_food_terms = all_features[:, common_width:] - all_features[:, common_width:].mean(axis=0)
+    centered_food_terms = all_features[:, common_width:]
+    if menu_center:
+        centered_food_terms = centered_food_terms - centered_food_terms.mean(axis=0)
     if rolling_history is None or not len(rolling_history):
         return np.r_[common, centered_food_terms[food]]
     rolling = np.asarray(rolling_history, float).reshape(-1)
@@ -179,7 +182,8 @@ def action_centered_feature(x, exposure, food, context, drivers, doses, families
 
 
 def action_centered_catalog_transition(x, exposure, context, drivers, model,
-                                      doses, families, rolling_history=None):
+                                      doses, families, rolling_history=None,
+                                      menu_center=True, feature_ablation=None):
     """Evaluate all foods together, preserving the zero-mean decomposition."""
     raw = np.asarray([
         feature(x, exposure, food, context, drivers, doses, families,
@@ -188,7 +192,9 @@ def action_centered_catalog_transition(x, exposure, context, drivers, model,
     ])
     common_width = 13 + len(drivers)
     common = raw[0, :common_width]
-    centered = raw[:, common_width:] - raw[:, common_width:].mean(axis=0)
+    centered = raw[:, common_width:]
+    if menu_center:
+        centered = centered - centered.mean(axis=0)
     if rolling_history is None or not len(rolling_history):
         values = np.c_[np.broadcast_to(common, (len(doses), len(common))), centered]
     else:
@@ -198,11 +204,34 @@ def action_centered_catalog_transition(x, exposure, context, drivers, model,
                   np.outer(families[food], rolling).ravel()]
             for food in range(len(doses))
         ])
-        interactions -= interactions.mean(axis=0)
+        if menu_center:
+            interactions -= interactions.mean(axis=0)
         values = np.c_[np.broadcast_to(common, (len(doses), len(common))),
                        np.broadcast_to(rolling, (len(doses), len(rolling))),
                        centered, interactions]
+    # Optional, explicit diagnostic masks. Defaults preserve the official
+    # Selected 2D design exactly; ablation runs retain the original dimensions.
+    ablation = feature_ablation or {}
+    common_width = 13 + len(drivers)
+    food_width = values.shape[1] - common_width
+    keep = np.ones(values.shape[1], dtype=bool)
+    if ablation.get("linear_food_only"):
+        keep[common_width:] = False
+        keep[common_width:common_width + 4] = True  # linear nutrient doses
+        fam_start = common_width + 4 + 12
+        keep[fam_start:fam_start + families.shape[1]] = True
+    elif ablation.get("no_food_state_interactions"):
+        # Layout after the common block: dose(4), hinge(12), family(6),
+        # dose×state(8), dose×exposure(8), dose×driver(16),
+        # half-hinge×state(8), half-hinge×exposure(8), dose-pair(6),
+        # family×state(12), dose×context(4).
+        for lo, hi in ((22, 30), (30, 38), (38, 54), (54, 62),
+                       (62, 70), (76, 88), (88, 92)):
+            keep[common_width + lo:common_width + hi] = False
+    if ablation.get("no_baseline_history"):
+        keep[1:common_width] = False
     standardized = (values - model["center"]) / model["scale"]
+    standardized[:, ~keep] = 0.0
     mean = standardized @ model["weights"]
     return mean, standardized
 
@@ -220,9 +249,27 @@ def action_centered_penalties(background, nutrient, interaction):
     return values
 
 
+def _action_centered_keep_mask(width, common_width, family_width, options):
+    keep = np.ones(width, dtype=bool)
+    options = options or {}
+    if options.get("linear_food_only"):
+        keep[common_width:] = False
+        keep[common_width:common_width + 4] = True
+        family_start = common_width + 4 + 12
+        keep[family_start:family_start + family_width] = True
+    elif options.get("no_food_state_interactions"):
+        for lo, hi in ((22, 30), (30, 38), (38, 54), (54, 62),
+                       (62, 70), (76, 88), (88, 92)):
+            keep[common_width + lo:common_width + hi] = False
+    if options.get("no_baseline_history"):
+        keep[1:common_width] = False
+    return keep
+
+
 def factual_design(raw, contexts, actions, indices, decay, doses, families,
                    frequency, phase, use_fourier=True, memories=None,
-                   rolling_history_window=0, context_feature_indices=None):
+                   rolling_history_window=0, context_feature_indices=None,
+                   design_options=None):
     rows, targets, response_rows = [], [], []
     for patient in indices:
         exposure = np.zeros(12 if use_fourier == "structured_history" else
@@ -237,11 +284,17 @@ def factual_design(raw, contexts, actions, indices, decay, doses, families,
             food = transition_action(actions, patient, step)
             current = raw[patient, step, -2:]
             if use_fourier == "structured_action_centered":
+                if (design_options or {}).get("no_exposure_memory"):
+                    exposure[:] = 0.0
                 rolling = _rolling_observed_history(raw, contexts, actions,
                     patient, step, rolling_history_window, doses)
                 row = action_centered_feature(logit(current), exposure, food,
                     contexts[patient, step, 0], drivers, doses, families,
-                    frequency, phase, rolling)
+                    frequency, phase, rolling,
+                    menu_center=not (design_options or {}).get("no_menu_centering", False))
+                keep = _action_centered_keep_mask(len(row), 13 + len(drivers),
+                                                   families.shape[1], design_options)
+                row = row.copy(); row[~keep] = 0.0
             else:
                 row = feature(logit(current), exposure, food,
                               contexts[patient, step, 0], drivers,
@@ -250,7 +303,8 @@ def factual_design(raw, contexts, actions, indices, decay, doses, families,
             targets.append(logit(raw[patient, step + 1, -2:]))
             response_rows.append(food)
             observed_exposure = np.r_[current - 0.5, doses[food]]
-            exposure[:6] = decay * exposure[:6] + (1 - decay) * observed_exposure
+            if not (design_options or {}).get("no_exposure_memory"):
+                exposure[:6] = decay * exposure[:6] + (1 - decay) * observed_exposure
             if use_fourier == "structured_history":
                 exposure[6:] = .9 * exposure[6:] + .1 * observed_exposure
     return np.asarray(rows), np.asarray(targets), np.asarray(response_rows)
@@ -297,12 +351,13 @@ def empirical_prior_variance(residuals, foods, response, residual_variance, pati
 
 def fit(raw, contexts, actions, train, decay, ridge, doses, families, response,
         use_fourier=True, memories=None, group_penalties=None,
-        rolling_history_window=0, context_feature_indices=None):
+        rolling_history_window=0, context_feature_indices=None,
+        design_options=None):
     frequency, phase = fixed_fourier()
     x, target, foods = factual_design(raw, contexts, actions, train, decay,
                                       doses, families, frequency, phase, use_fourier,
                                       memories, rolling_history_window,
-                                      context_feature_indices)
+                                      context_feature_indices, design_options)
     center = x.mean(0)
     scale = np.maximum(x.std(0), 0.05)
     center[0], scale[0] = 0.0, 1.0
@@ -359,6 +414,7 @@ def fit(raw, contexts, actions, train, decay, ridge, doses, families, response,
         "decay": decay, "ridge": ridge,
         "group_penalties": np.asarray(group_penalties if group_penalties is not None
                                       else [], dtype=float),
+        "design_options": dict(design_options or {}),
         "factual_training_rows": len(x),
     }
 
@@ -403,7 +459,8 @@ def transition_jacobian(x, exposure, food, context, drivers, model, doses, famil
 
 def predict_patient_action_centered(raw, contexts, actions, patient, model,
                                    doses, families, response, gp_residual=None,
-                                   covariance_trace_records=None):
+                                   covariance_trace_records=None,
+                                   filter_trace_records=None):
     """Fast catalog-vectorized EKF path for the action-centered transition."""
     head_width = response.shape[1]
     size = 2 + 2 * head_width
@@ -419,6 +476,7 @@ def predict_patient_action_centered(raw, contexts, actions, patient, model,
         mean[2:] = design @ model["patient_prior_mean_coef"]
     prior_cov = np.asarray(model.get("patient_prior_covariance",
         np.eye(2 * head_width) * model["patient_prior_variance"]), float)
+    initial_theta_mean = mean[2:].copy()
     if covariance_trace_records is not None:
         covariance_trace_records.append({"stage": 0, "theta_covariance": prior_cov.copy()})
     covariance = np.zeros((size, size), float)
@@ -442,7 +500,9 @@ def predict_patient_action_centered(raw, contexts, actions, patient, model,
         gp_history = (gp_residual.history_at(raw, contexts, actions,
             patient, step, doses) if gp_residual is not None else rolling)
         population_mean, features = action_centered_catalog_transition(
-            mean[:2], exposure, context, drivers, model, doses, families, rolling)
+            mean[:2], exposure, context, drivers, model, doses, families, rolling,
+            menu_center=not model.get("design_options", {}).get("no_menu_centering", False),
+            feature_ablation=model.get("design_options", {}))
         gp_variance = np.zeros_like(population_mean)
         if gp_residual is not None:
             gp_mean, gp_variance = gp_residual.predict_catalog(
@@ -453,9 +513,13 @@ def predict_patient_action_centered(raw, contexts, actions, patient, model,
         for column in range(2):
             change = np.zeros(2); change[column] = 1e-4
             high, _ = action_centered_catalog_transition(
-                mean[:2] + change, exposure, context, drivers, model, doses, families, rolling)
+                mean[:2] + change, exposure, context, drivers, model, doses, families, rolling,
+                menu_center=not model.get("design_options", {}).get("no_menu_centering", False),
+                feature_ablation=model.get("design_options", {}))
             low, _ = action_centered_catalog_transition(
-                mean[:2] - change, exposure, context, drivers, model, doses, families, rolling)
+                mean[:2] - change, exposure, context, drivers, model, doses, families, rolling,
+                menu_center=not model.get("design_options", {}).get("no_menu_centering", False),
+                feature_ablation=model.get("design_options", {}))
             if gp_residual is not None:
                 gp_high, _ = gp_residual.predict_catalog(
                     mean[:2] + change, context, drivers, gp_history, doses, families)
@@ -487,8 +551,34 @@ def predict_patient_action_centered(raw, contexts, actions, patient, model,
                                          population_part, noise_part]) / (
                                              2 * len(doses) * (raw.shape[1] - 1))
             prediction[step, food] = expected_sigmoid(predicted, variance)
+            if filter_trace_records is not None:
+                # Save the forecast-time posterior and uncertainty decomposition
+                # before the logged next outcome is assimilated below.
+                if food == 0:
+                    food_logit_mean = np.empty((len(doses), 2), float)
+                    food_logit_variance = np.empty_like(food_logit_mean)
+                    food_patient_variance = np.empty_like(food_logit_mean)
+                food_logit_mean[food] = predicted
+                food_logit_variance[food] = variance
+                food_patient_variance[food] = [
+                    response[food] @ covariance[2:2 + head_width, 2:2 + head_width] @ response[food],
+                    response[food] @ covariance[2 + head_width:, 2 + head_width:] @ response[food],
+                ]
 
         logged_food = transition_action(actions, patient, step)
+        if filter_trace_records is not None:
+            filter_trace_records.append({
+                "patient": int(patient), "step": int(step),
+                "logged_food": int(logged_food),
+                "observed_next": np.asarray(raw[patient, step + 1, -2:], float).copy(),
+                "food_logit_mean": food_logit_mean.copy(),
+                "food_logit_variance": food_logit_variance.copy(),
+                "food_patient_variance": food_patient_variance.copy(),
+                "theta_mean_pre": mean[2:].copy(),
+                "theta_covariance_pre": covariance[2:, 2:].copy(),
+                "theta_prior_mean": initial_theta_mean.copy(),
+                "theta_prior_covariance": prior_cov.copy(),
+            })
         b = response[logged_food]
         next_mean = mean.copy()
         next_mean[:2] = population_mean[logged_food] + np.array([
@@ -511,21 +601,26 @@ def predict_patient_action_centered(raw, contexts, actions, patient, model,
         covariance = (adjustment @ prior_covariance @ adjustment.T +
                       gain @ np.diag(model["observation_variance"]) @ gain.T)
         covariance = 0.5 * (covariance + covariance.T)
+        if filter_trace_records is not None:
+            filter_trace_records[-1]["theta_mean_post"] = mean[2:].copy()
+            filter_trace_records[-1]["theta_covariance_post"] = covariance[2:, 2:].copy()
         if covariance_trace_records is not None:
             covariance_trace_records.append({"stage": step + 1,
                 "theta_covariance": covariance[2:, 2:].copy()})
-        observed_exposure = np.r_[raw[patient, step, -2:] - 0.5,
-                                  doses[logged_food]]
-        exposure[:6] = model["decay"] * exposure[:6] + (1 - model["decay"]) * observed_exposure
+        if not model.get("design_options", {}).get("no_exposure_memory", False):
+            observed_exposure = np.r_[raw[patient, step, -2:] - 0.5,
+                                      doses[logged_food]]
+            exposure[:6] = model["decay"] * exposure[:6] + (1 - model["decay"]) * observed_exposure
     return prediction, uncertainty
 
 
 def predict_patient(raw, contexts, actions, patient, model, doses, families, response,
-                    memories=None, gp_residual=None):
+                    memories=None, gp_residual=None, filter_trace_records=None):
     if model.get("use_fourier") == "structured_action_centered":
         return predict_patient_action_centered(raw, contexts, actions, patient,
                                                model, doses, families, response,
-                                               gp_residual)
+                                               gp_residual,
+                                               filter_trace_records=filter_trace_records)
     head_width = response.shape[1]
     size = 2 + 2 * head_width
     mean = np.zeros(size)
@@ -603,12 +698,12 @@ def predict_patient(raw, contexts, actions, patient, model, doses, families, res
 
 
 def predict(raw, contexts, actions, indices, model, doses, families, response,
-            memories=None, gp_residual=None):
+            memories=None, gp_residual=None, filter_trace_records=None):
     results, uncertainty = [], []
     for patient in indices:
         row, pieces = predict_patient(raw, contexts, actions, patient, model,
                                       doses, families, response, memories,
-                                      gp_residual)
+                                      gp_residual, filter_trace_records)
         results.append(row)
         uncertainty.append(pieces)
     return np.asarray(results), np.asarray(uncertainty)
