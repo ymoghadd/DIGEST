@@ -1,0 +1,99 @@
+method,oracle_best_group,recommended_group,row_share_pct,n_rows
+gbdt,Fruit,Fruit,46.316262353998205,2226
+gbdt,Fruit,Vegetables,11.185983827493262,2226
+gbdt,Fruit,Legumes,7.053009883198562,2226
+gbdt,Fruit,Grains & starch,15.633423180592992,2226
+gbdt,Fruit,Dairy,0.5390835579514826,2226
+gbdt,Fruit,"Meat, fish, egg",7.3674752920035935,2226
+gbdt,Fruit,Fats & nuts,11.904761904761903,2226
+gbdt,Vegetables,Fruit,5.129348795718109,2242
+gbdt,Vegetables,Vegetables,41.83764495985727,2242
+gbdt,Vegetables,Legumes,2.5423728813559325,2242
+gbdt,Vegetables,Grains & starch,8.429973238180196,2242
+gbdt,Vegetables,Dairy,1.5611061552185548,2242
+gbdt,Vegetables,"Meat, fish, egg",12.488849241748438,2242
+gbdt,Vegetables,Fats & nuts,28.0107047279215,2242
+gbdt,Legumes,Fruit,12.473867595818815,1435
+gbdt,Legumes,Vegetables,8.9198606271777,1435
+gbdt,Legumes,Legumes,42.02090592334495,1435
+gbdt,Legumes,Grains & starch,19.024390243902438,1435
+gbdt,Legumes,Dairy,2.0905923344947737,1435
+gbdt,Legumes,"Meat, fish, egg",8.850174216027874,1435
+gbdt,Legumes,Fats & nuts,6.620209059233449,1435
+gbdt,Grains & starch,Fruit,14.633068081343945,2262
+gbdt,Grains & starch,Vegetables,7.869142351900972,2262
+gbdt,Grains & starch,Legumes,5.349248452696728,2262
+gbdt,Grains & starch,Grains & starch,54.06719717064544,2262
+gbdt,Grains & starch,Dairy,0.0,2262
+gbdt,Grains & starch,"Meat, fish, egg",6.542882404951371,2262
+gbdt,Grains & starch,Fats & nuts,11.538461538461538,2262
+gbdt,Dairy,Fruit,6.232294617563739,353
+gbdt,Dairy,Vegetables,13.59773371104816,353
+gbdt,Dairy,Legumes,1.13314447592068,353
+gbdt,Dairy,Grains & starch,0.0,353
+gbdt,Dairy,Dairy,39.09348441926346,353
+gbdt,Dairy,"Meat, fish, egg",7.932011331444759,353
+gbdt,Dairy,Fats & nuts,32.01133144475921,353
+gbdt,"Meat, fish, egg",Fruit,6.2356979405034325,6992
+gbdt,"Meat, fish, egg",Vegetables,8.881578947368421,6992
+gbdt,"Meat, fish, egg",Legumes,4.490846681922197,6992
+gbdt,"Meat, fish, egg",Grains & starch,5.220251716247139,6992
+gbdt,"Meat, fish, egg",Dairy,1.2585812356979404,6992
+gbdt,"Meat, fish, egg","Meat, fish, egg",52.54576659038902,6992
+gbdt,"Meat, fish, egg",Fats & nuts,21.367276887871853,6992
+gbdt,Fats & nuts,Fruit,8.314883148831488,4065
+gbdt,Fats & nuts,Vegetables,4.354243542435424,4065
+gbdt,Fats & nuts,Legumes,2.5584255842558425,4065
+gbdt,Fats & nuts,Grains & starch,13.382533825338253,4065
+gbdt,Fats & nuts,Dairy,0.5166051660516605,4065
+gbdt,Fats & nuts,"Meat, fish, egg",10.45510455104551,4065
+gbdt,Fats & nuts,Fats & nuts,60.418204182041826,4065
+causal_transformer,Fruit,Fruit,3.638814016172507,2226
+causal_transformer,Fruit,Vegetables,16.082659478885894,2226
+causal_transformer,Fruit,Legumes,4.672057502246182,2226
+causal_transformer,Fruit,Grains & starch,30.45822102425876,2226
+causal_transformer,Fruit,Dairy,0.0,2226
+causal_transformer,Fruit,"Meat, fish, egg",6.64869721473495,2226
+causal_transformer,Fruit,Fats & nuts,38.499550763701706,2226
+causal_transformer,Vegetables,Fruit,0.35682426404995543,2242
+causal_transformer,Vegetables,Vegetables,41.570026761819804,2242
+causal_transformer,Vegetables,Legumes,3.2114183764495987,2242
+causal_transformer,Vegetables,Grains & starch,9.545049063336307,2242
+causal_transformer,Vegetables,Dairy,0.0,2242
+causal_transformer,Vegetables,"Meat, fish, egg",7.136485280999108,2242
+causal_transformer,Vegetables,Fats & nuts,38.18019625334523,2242
+causal_transformer,Legumes,Fruit,0.0,1435
+causal_transformer,Legumes,Vegetables,5.2264808362369335,1435
+causal_transformer,Legumes,Legumes,10.313588850174217,1435
+causal_transformer,Legumes,Grains & starch,52.82229965156794,1435
+causal_transformer,Legumes,Dairy,0.0,1435
+causal_transformer,Legumes,"Meat, fish, egg",8.780487804878048,1435
+causal_transformer,Legumes,Fats & nuts,22.857142857142858,1435
+causal_transformer,Grains & starch,Fruit,0.7515473032714411,2262
+causal_transformer,Grains & starch,Vegetables,12.46684350132626,2262
+causal_transformer,Grains & starch,Legumes,6.012378426171529,2262
+causal_transformer,Grains & starch,Grains & starch,48.49690539345712,2262
+causal_transformer,Grains & starch,Dairy,0.0,2262
+causal_transformer,Grains & starch,"Meat, fish, egg",6.49867374005305,2262
+causal_transformer,Grains & starch,Fats & nuts,25.7736516357206,2262
+causal_transformer,Dairy,Fruit,6.79886685552408,353
+causal_transformer,Dairy,Vegetables,47.875354107648725,353
+causal_transformer,Dairy,Legumes,0.0,353
+causal_transformer,Dairy,Grains & starch,0.0,353
+causal_transformer,Dairy,Dairy,0.0,353
+causal_transformer,Dairy,"Meat, fish, egg",11.89801699716714,353
+causal_transformer,Dairy,Fats & nuts,33.42776203966006,353
+causal_transformer,"Meat, fish, egg",Fruit,2.5886727688787183,6992
+causal_transformer,"Meat, fish, egg",Vegetables,17.391304347826086,6992
+causal_transformer,"Meat, fish, egg",Legumes,0.057208237986270026,6992
+causal_transformer,"Meat, fish, egg",Grains & starch,7.522883295194507,6992
+causal_transformer,"Meat, fish, egg",Dairy,0.0,6992
+causal_transformer,"Meat, fish, egg","Meat, fish, egg",39.40217391304348,6992
+causal_transformer,"Meat, fish, egg",Fats & nuts,33.03775743707094,6992
+causal_transformer,Fats & nuts,Fruit,1.5252152521525215,4065
+causal_transformer,Fats & nuts,Vegetables,5.264452644526445,4065
+causal_transformer,Fats & nuts,Legumes,0.09840098400984008,4065
+causal_transformer,Fats & nuts,Grains & starch,9.74169741697417,4065
+causal_transformer,Fats & nuts,Dairy,0.0,4065
+causal_transformer,Fats & nuts,"Meat, fish, egg",3.911439114391144,4065
+causal_transformer,Fats & nuts,Fats & nuts,79.45879458794587,4065

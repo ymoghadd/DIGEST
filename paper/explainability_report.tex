@@ -1,0 +1,189 @@
+% Explainability report for GBDT: exact Shapley attributions and a LIME comparison.
+% Figures: scripts/explain_figures.py and scripts/explain_report_figures.py
+% (data from scripts/explain_compute.py). Numbers: figures/explain/tables/.
+\documentclass[10pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,bm,graphicx,booktabs,float,xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage[most]{tcolorbox}
+\definecolor{readbg}{HTML}{EEF3F8}\definecolor{readedge}{HTML}{2A78D6}
+\definecolor{learnbg}{HTML}{E8F6F3}\definecolor{learnedge}{HTML}{117A65}
+\newtcolorbox{howtoread}{enhanced,breakable,colback=readbg,colframe=readbg,boxrule=0pt,leftrule=3pt,
+  colbacktitle=readbg,arc=0pt,left=6pt,right=6pt,top=3pt,bottom=3pt,fontupper=\small,
+  borderline west={3pt}{0pt}{readedge},before upper={\textbf{How to read it.}\enspace}}
+\newtcolorbox{whatwelearn}{enhanced,breakable,colback=learnbg,colframe=learnbg,boxrule=0pt,
+  arc=0pt,left=6pt,right=6pt,top=3pt,bottom=3pt,fontupper=\small,
+  borderline west={3pt}{0pt}{learnedge},before upper={\textbf{What we learn.}\enspace}}
+\graphicspath{{figures/explain/}}
+\newcommand{\GI}{\mathrm{GI}}
+\newcommand{\MH}{\mathrm{MH}}
+
+\title{Explaining GBDT Recommendations:\\Exact Shapley Attributions and a Comparison with LIME}
+\author{Yasamin Moghaddas, Arshia Ilaty and Amir M. Rahmani}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section*{Summary}
+\begin{itemize}
+\item Because GBDT is built from named food descriptors in a simple algebraic form, Shapley values over the 16 descriptors can be computed \emph{exactly} in closed form. They match brute-force Shapley values over all $2^{16}$ coalitions to $10^{-16}$ and the \texttt{shap} library's exact explainer to $10^{-14}$, and take about 0.4\,ms for all 36 foods.
+\item Across 19{,}575 test decisions, carbohydrate, sugars and fat explain the most, and the patient layer accounts for 26\% (GI) and 36\% (MH) of each explanation on average.
+\item The patient layer's share grows from 7--9\% at the first decisions to 33\% (GI) and 44\% (MH) by the last, so explanations become personal as history accumulates.
+\item The same food is explained differently for different patients: for 2\% milk, lactose raises predicted GI burden for about half of patients and lowers it for the other half.
+\item LIME approximates these attributions only moderately (rank correlation 0.74 at best, 0.20 with default settings) and varies across random seeds, so we recommend exact Shapley values for GBDT.
+\end{itemize}
+
+\section{Why Shapley values, and why exactly}
+
+For patient $i$, candidate food $j$ and head $q\in\{\GI,\MH\}$, GBDT predicts the logit
+\begin{equation}
+z_{ijq} = \underbrace{\mathbf u_{i}^\top\bm\beta^{u}_q}_{\text{shared, food-invariant}} + \underbrace{\tilde{\mathbf v}_j^\top\bm\beta^{v}_q}_{\text{population food terms}} + \underbrace{\mathbf f_j^\top\bm\theta_{iq}}_{\text{patient layer}},
+\end{equation}
+where $\mathbf f_j\in\mathbb R^{16}$ are the menu-centered descriptors and $\tilde{\mathbf v}_j$ contains, for each descriptor $k$, the terms $f_{jk}$, $(f_{jk})_+$, $f_{jk}^2$ and $f_{jk}c$, plus the 120 products $f_{jk}f_{jl}$, all centered over the menu. At a fixed decision the state, context and drivers are fixed, so the shared block is the same for every food.
+
+We explain each food relative to the average food on the menu, using the 36 menu foods as the background distribution. The interventional Shapley value of descriptor $k$ is then exact in closed form:
+\begin{equation}
+\phi_{jkq} = \sum_{c\in\mathcal S_k}\frac{\beta_{cq}}{s_c}\tilde v_{jc} \;+\; \frac12\sum_{l\neq k}\frac{\beta_{(kl)q}}{s_{(kl)}}\tilde v_{j,(kl)} \;+\; f_{jk}\,\theta_{iqk},
+\end{equation}
+where $\mathcal S_k$ are the single-descriptor columns of $k$, $(kl)$ is the pairwise column, and $s_c$ the standardization scale. Each pairwise product is split equally between its two descriptors, which is exactly what the Shapley axioms assign to a product term when the background descriptors have menu mean zero. By construction, $\sum_k\phi_{jkq}=z_{jq}-\overline{z}_{q}$ (the food's logit minus the menu-average logit), and the attributions split into a population part and a patient part. Every quantity in this report uses these values.
+
+\paragraph{From logits to burden.} To explain why food $A$ was recommended over food $B$, we decompose the burden difference $\Delta B=\tfrac12\sum_q(\hat p_{Aq}-\hat p_{Bq})$. Within each head, the probability difference is split across descriptors in proportion to their logit differences $\phi_{Akq}-\phi_{Bkq}$ (the rescale rule), so the descriptor contributions add up exactly to $\Delta B$.
+
+\paragraph{Units and signs used in the figures.} Shapley values are on the logit scale of a head: $+0.1$ means the property makes the food's predicted symptom odds about 10\% higher than for the average menu food. Contrastive figures use burden points, where one point is one percentage point of the equal-weight GI/MH burden. In every figure, \emph{blue lowers predicted burden or favors the recommended food}, and \emph{red or orange raises it or favors the alternative}, unless the legend says otherwise.
+
+\section{Verification}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Check & Result & Time\\
+\midrule
+Attributions sum to prediction (19{,}575 decisions) & max error $9.9\times10^{-15}$ & 0.4\,ms (all 36 foods)\\
+Closed form vs.\ brute force over $2^{16}$ coalitions (6 cases) & max difference $2.4\times10^{-16}$ & 7.4\,s\\
+Closed form vs.\ \texttt{shap} Exact explainer (6 cases) & max difference $1.6\times10^{-14}$ & 21\,s\\
+\bottomrule
+\end{tabular}
+\caption{The closed-form attributions are exact Shapley values. Timing is on a laptop CPU.}
+\end{table}
+
+\section{Global explanations}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_global_importance.pdf}
+\caption{Mean absolute Shapley value of each descriptor for the recommended food, split into the population model (blue) and the patient layer (orange), over all 19{,}575 test decisions. Carbohydrate, sugars and fat lead both heads. The patient layer contributes 26\% of the GI explanation and 36\% of the MH explanation on average.}
+\end{figure}
+\begin{howtoread}Each row is one food property. The bar length is how far, on average, that property moves the recommended food's prediction away from the average menu food, in either direction (signs are removed, so this is influence, not direction). The blue part comes from the shared population model and the orange part from the patient layer learned from that patient's own history. Rows are sorted by total influence.\end{howtoread}
+\begin{whatwelearn}(1) Recommendations rest on many properties rather than one: the single most important property accounts for only about 10\% of the total. (2) Carbohydrate, sugars and fat carry the most weight in both heads. FODMAP components look smaller here partly because the recommended foods are mostly low-FODMAP, so their FODMAP values differ little from food to food (see the beeswarm below). (3) Mental-health explanations are more personal than GI ones (36\% versus 26\% from the patient layer), so the model has learned that MH responses to food vary more between patients in this benchmark.\end{whatwelearn}
+
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_beeswarm.pdf}
+\caption{Beeswarm summary for the GI head. Each dot is one decision's Shapley value for the recommended food, colored by that food's descriptor value. Values fall on both sides of zero for most descriptors because each simulated cohort has its own food-response surface, and because the patient layer adjusts the sign for individual patients. The plot shows how much each descriptor matters, not a single direction of effect.}
+\end{figure}
+\begin{howtoread}Each dot is one test decision (5{,}000 are shown). Its horizontal position is the Shapley value of that property for the recommended food: right of zero raises the predicted GI burden relative to the average menu food, left of zero lowers it. The color is the food's value of the property, from blue (low) to red (high). If red dots sit mostly on one side and blue dots on the other, the property has a consistent direction of effect. If colors are mixed on both sides, the direction depends on the cohort or the patient.\end{howtoread}
+\begin{whatwelearn}(1) Some properties have a clear direction. When a high-fiber food is recommended, its fiber lowers the GI prediction in 92\% of decisions; high fat raises it in 61\%. (2) When a high-GOS food (mostly lentils) is recommended, its GOS raises the GI prediction in 95\% of decisions, so such foods are chosen \emph{despite} their GOS, not because of it. (3) The FODMAP rows are dominated by low (blue) values: the model rarely recommends FODMAP-rich foods, which matches how the benchmark penalizes FODMAPs.\end{whatwelearn}
+
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.92\linewidth]{explain_food_heatmap.pdf}
+\caption{The population model's reasons for each food, averaged over the 45 development cohorts at neutral context and before any personalization (both heads averaged). Rows are sorted by the total, so foods at the top are predicted lowest in burden. Olive oil, boiled potato and the breads are favored mainly for their low FODMAP content, while pear, green peas, cauliflower and apple are penalized mainly through one dominant FODMAP component (sorbitol, GOS, mannitol and excess fructose, respectively), and 2\% milk mainly through riboflavin, with lactose second.}
+\end{figure}
+\begin{howtoread}Each row is a food and each column a property. A cell shows how much that property pushes the food's predicted burden up (red) or down (blue) compared with the average menu food, using only the population model and averaging over the 45 cohorts, so this is the model's view before it knows anything about the patient. The number after each food name is the row total; foods at the top are predicted best. The vertical line separates nutrients (left) from FODMAP components (right).\end{howtoread}
+\begin{whatwelearn}This works as a ``menu card'' of reasons. (1) The best foods are favored mainly for what they lack: olive oil, boiled potato and the breads have blue cells across the FODMAP columns, and olive oil stays at the top despite a strong fat penalty. (2) The worst foods are each penalized by one dominant component: sorbitol for pear, GOS for green peas and kidney beans, mannitol for cauliflower, excess fructose for apple, and fructan for onion. Because the simulator penalizes FODMAPs for GI symptoms, this is a sanity check that the explanations recover the benchmark's design. (3) 2\% milk is penalized mainly through riboflavin, with lactose second. Riboflavin and lactose are both high in dairy foods, so the model can split credit between correlated properties; such cells should be read as ``dairy'' rather than as a riboflavin effect.\end{whatwelearn}
+
+
+\section{How attributions depend on descriptor values}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_dependence.pdf}
+\caption{Dependence plots for the four most important descriptors (GI head). Each column of points is one food. The vertical spread within a food comes from the cohort's fitted model, the decision context (through food-by-context terms), and, for orange points, the patient layer. The patient layer widens the spread, showing that the same food property can count for or against a food depending on the patient.}
+\end{figure}
+\begin{howtoread}The horizontal axis is the value of one property for the recommended food, so each vertical stripe of points is one food. The vertical axis is that property's Shapley value. Blue points show the population model alone and orange points add the patient layer. A trend across stripes is the property's average effect; the height of a stripe shows how much the reason varies for the same food across cohorts, contexts and patients.\end{howtoread}
+\begin{whatwelearn}(1) The stripes are tall, so the same property of the same food can count for or against it depending on the cohort and the decision context: there is no single dose-response line. (2) Orange points extend beyond blue ones, so personalization widens the range and sometimes changes the sign for individual patients. (3) In the GOS panel almost all points sit at low GOS values; foods with high GOS are rarely recommended at all, which is the model avoiding them rather than explaining them.\end{whatwelearn}
+
+
+\section{Personalization in the explanations}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_over_history.pdf}
+\caption{(a) Patient layer's share of the total absolute attribution, by decision index. It rises from 6.6\% (GI) and 9.0\% (MH) at the first three decisions to 32.6\% and 43.5\% at the last two, with 95\% seed-cluster intervals. (b) Share of decisions whose largest contribution to the burden gap over the runner-up is a FODMAP component; it falls from 32\% to 21\% as personal nutrient responses are learned.}
+\end{figure}
+\begin{howtoread}(a) The vertical axis is the share of each explanation that comes from the patient layer, as a percentage of the total absolute attribution, at each stage of a patient's history. The shaded band is the 95\% interval across seed clusters. (b) The vertical axis is the share of decisions in which the single largest reason for choosing the recommended food over the runner-up is a FODMAP component.\end{howtoread}
+\begin{whatwelearn}(1) At the first decisions the explanations are almost entirely population knowledge (7--9\% personal), which is the expected cold-start behavior. (2) By the end of the history about a third of the GI explanation and over 40\% of the MH explanation is personal, and both curves are still rising, so longer histories would personalize the explanations further. (3) Panel (b) shows the decisive reasons shifting from general FODMAP rules (32\%) toward individual nutrient responses (21\%) as patient data accumulate. Its interval is wide, so treat it as a trend rather than a precise estimate.\end{whatwelearn}
+
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_patient_heterogeneity.pdf}
+\caption{Patient-layer Shapley value of a food's dominant property after each patient's full history, for 675 test patients. Black bars are the 10th to 90th percentiles and ticks the medians. For 2\% milk, lactose raises the predicted GI burden for 51\% of patients and lowers it for the rest; onion's fructan and pear's sorbitol and excess fructose show the same two-sided spread. Lentils' GOS varies little because lentils sit close to the menu average in GOS after standardization. The same food therefore receives a different explanation for different patients.}
+\end{figure}
+\begin{howtoread}Each row is one food together with its dominant property. Each dot is one of the 675 test patients, at the end of that patient's history, and its position is the patient layer's contribution for that property: right of zero means that for this patient the property makes the food look worse than the population model alone predicts, and left means better. Blue dots are the GI head and orange dots the MH head. The black line spans the 10th to 90th percentiles and the tick marks the median.\end{howtoread}
+\begin{whatwelearn}(1) Medians sit near zero, so the population model is right on average. (2) The spread is wide and two-sided: for 2\% milk, lactose is penalized more than average for about half of patients and less for the other half, and onion's fructan and pear's sorbitol show the same pattern. Personalization therefore changes the explanation itself, not just the prediction. (3) MH spreads are wider than GI ones, matching the larger patient share in the previous figure. (4) Lentils barely vary because lentils sit only 0.5 standard deviations above the menu mean in GOS; an attribution is the property's value times the patient's sensitivity, so even a strong personal GOS sensitivity changes little for a food with little GOS.\end{whatwelearn}
+
+
+\section{Explaining individual decisions}
+
+The examples below use the median-gain test patient from the case studies (moderate scenario, cohort 303101, patient 76).
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_waterfall.pdf}
+\caption{Waterfall for one prediction: why olive oil is predicted low in GI burden for this patient at the last decision. Starting from the menu average, low sorbitol, protein, unsplit polyols, GOS and mannitol lower the GI logit, while fat and riboflavin raise it, for a total of $-1.09$ on the logit scale. The fat contribution ($+0.31$) is the population model's $+0.56$ partly offset by the patient layer ($-0.25$): this patient has tolerated fat better than the population average.}
+\end{figure}
+\begin{howtoread}Read from top to bottom. The prediction starts at the average menu food (zero). Each bar then adds one property's contribution, blue lowering and red raising the predicted GI burden, and the gray bar at the bottom is the final total. The ten largest properties are shown individually and the remaining six are grouped. The number next to each bar is its contribution on the logit scale.\end{howtoread}
+\begin{whatwelearn}(1) Olive oil's low GI prediction is the sum of many absences, namely no sorbitol, polyols, GOS, mannitol, fructan or lactose and little protein or carbohydrate, which together outweigh its fat penalty. (2) The fat penalty is smaller for this patient than for the population: the population model contributes $+0.56$ and the patient layer $-0.25$, so the model has learned that this patient tolerates fat better than average. (3) Every number can be checked against the food's composition, so a clinician can see exactly why the food was predicted to be safe.\end{whatwelearn}
+
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_contrastive_case.pdf}
+\caption{Contrastive explanations: why the recommended food beat the runner-up, decomposed exactly on the burden scale. (a) First decision, before any personal data: boiled potato over rye bread, mainly for lower GOS, fructan and excess fructose. (b) Last decision: olive oil over red bell pepper, favored by lower GOS, sorbitol and fructan and despite higher fat and much lower vitamin~C.}
+\end{figure}
+\begin{howtoread}Each panel explains one choice between the top two foods. A bar is how much one property contributes to the difference in predicted burden between the recommended food and the runner-up, in burden points. Blue bars favor the recommended food and orange bars favor the runner-up. The bars add up exactly to the total gap in the panel title, and only the ten largest are shown.\end{howtoread}
+\begin{whatwelearn}(1) At cold start (panel a) the choice between potato and rye bread is decided by FODMAP differences and the gap is under one point, so it is a close call that a clinician could reasonably override. (2) At the last decision (panel b), olive oil wins by 2.4 points even though fat and vitamin~C favor red bell pepper, because its FODMAP advantages are larger. (3) Contrastive explanations show the trade-off behind a choice, not only its reasons, which is closer to the question a patient actually asks: ``why this food and not that one?''\end{whatwelearn}
+
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_case_timeline.pdf}
+\caption{The case patient's explanations over all 29 decisions. Each column decomposes the burden gap between the recommended food and the runner-up; blue cells favor the recommendation. After the switch to olive oil at $t=2$, its advantage rests consistently on low sorbitol, mannitol and GOS, while fat and, against vitamin-rich runners-up, vitamin~C count against it. Stable reasons across decisions make the recommendation easier to audit.}
+\end{figure}
+\begin{howtoread}Each column is one decision and each row a property. A cell's color is that property's contribution to the gap between the recommended food and the runner-up at that decision: blue favors the recommendation and red favors the runner-up. The strip at the top marks when the recommended food changes.\end{howtoread}
+\begin{whatwelearn}(1) The recommendation is stable (olive oil from decision 2 onward) and so are its reasons: low sorbitol, mannitol and GOS favor it at almost every decision. (2) The red vitamin~C cells appear exactly at the decisions where red bell pepper is the runner-up, and at decision 27, where the runner-up is egg, fat and riboflavin turn red instead. The trade-off therefore depends on which alternative is being compared. (3) Stable reasons make the recommendation easy to audit, and an abrupt change in the reasons without a change in the patient's data would be a signal worth investigating.\end{whatwelearn}
+
+
+\section{Comparison with LIME}
+
+We ran LIME (\texttt{lime} package, 5{,}000 samples, 10 random seeds) on 60 GI-head explanations under three settings: the default with quartile discretization, continuous features sampled around the training mean, and continuous features sampled around the explained food. A linear control function confirmed our reading of LIME's output: LIME then recovers the exact attributions with sign agreement 1.0.
+
+\begin{table}[H]\centering\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Method & Rank corr. & Top-3 overlap & Sign agree. & Stable top-3 & Time\\
+\midrule
+Exact Shapley (closed form) & 1.00 & 1.00 & 1.00 & 1.00 & 0.4\,ms (36 foods)\\
+LIME, default (discretized) & 0.20 & 0.27 & 0.79 & 0.62 & 60\,ms\\
+LIME, continuous & 0.74 & 0.69 & 0.80 & 0.76 & 24\,ms\\
+LIME, continuous, sampled at instance & 0.74 & 0.71 & 0.84 & 0.84 & 23\,ms\\
+\bottomrule
+\end{tabular}
+\caption{Agreement of LIME with the exact Shapley values (means over 60 explanations).}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{explain_lime_vs_exact.pdf}
+\caption{(a) Agreement and stability of LIME relative to exact Shapley values. (b) One example: ten LIME runs (orange) against the exact value (blue) for the eight largest descriptors. LIME is consistent across runs but systematically shrinks and sometimes reverses the attributions. (c) Time per explanation.}
+\end{figure}
+\begin{howtoread}(a) Four measures of how closely LIME matches the exact attributions, where 1 means identical: rank correlation of importance, overlap of the three most important properties, agreement in sign, and how often the top three are the same across random seeds. The three bar shades are three LIME settings. (b) One explanation: the blue diamond is the exact value for each property and the orange dots are ten LIME runs. (c) Time per explanation on a log scale.\end{howtoread}
+\begin{whatwelearn}(1) LIME with default settings would mislead a reader, getting the top three properties right only 27\% of the time. (2) Even the best LIME setting identifies about 70\% of the top three and agrees in sign 84\% of the time. (3) Panel (b) shows that consistency is not correctness: the ten LIME runs agree closely with each other but are shrunk toward zero and, for some properties, on the wrong side. (4) The exact method is about 60 times faster than one LIME run while covering all 36 foods at once, so there is no accuracy-speed trade-off to make.\end{whatwelearn}
+
+
+LIME fits a local linear surrogate, so it estimates a slope around a sampled neighborhood, whereas the Shapley value measures a food's difference from the menu average. With squared and pairwise terms the two quantities differ even without sampling noise. For a model whose structure is known, the exact attribution is both cheaper and more faithful.
+
+\section{Limitations}
+\begin{itemize}
+\item Shapley values describe the model, not physiology. A positive lactose attribution means the model predicts higher burden from lactose for that patient, not that lactose causes symptoms.
+\item The background is the current menu, so attributions answer ``why this food rather than an average menu food.'' A different menu would change the reference point.
+\item Descriptors are correlated (for example, sugars and carbohydrate), so credit can move between correlated descriptors. Interventional Shapley values with a menu background do not model these correlations.
+\item The burden-scale contrastive decomposition uses the rescale rule within each head; the logit-scale attributions are exact Shapley values.
+\item All results are on synthetic development cohorts.
+\end{itemize}
+
+\end{document}

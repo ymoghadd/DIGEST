@@ -1,0 +1,361 @@
+panel,food,severity_bin,n,value
+GBDT top-1 recall by GI severity,"Oil, olive, salad or cooking",0,594,0.5774410774410774
+GBDT top-1 recall by GI severity,"Oil, olive, salad or cooking",1,1033,0.5721200387221684
+GBDT top-1 recall by GI severity,"Oil, olive, salad or cooking",2,981,0.5596330275229358
+GBDT top-1 recall by GI severity,"Oil, olive, salad or cooking",3,406,0.5714285714285714
+GBDT top-1 recall by GI severity,"Egg, whole, cooked, hard-boiled",0,915,0.40765027322404374
+GBDT top-1 recall by GI severity,"Egg, whole, cooked, hard-boiled",1,905,0.39447513812154694
+GBDT top-1 recall by GI severity,"Egg, whole, cooked, hard-boiled",2,756,0.36904761904761907
+GBDT top-1 recall by GI severity,"Egg, whole, cooked, hard-boiled",3,189,0.3915343915343915
+GBDT top-1 recall by GI severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",0,756,0.21428571428571427
+GBDT top-1 recall by GI severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",1,957,0.2058516196447231
+GBDT top-1 recall by GI severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",2,711,0.21518987341772153
+GBDT top-1 recall by GI severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",3,315,0.2920634920634921
+GBDT top-1 recall by GI severity,"Potatoes, boiled, cooked without skin, flesh, without salt",0,358,0.7569832402234636
+GBDT top-1 recall by GI severity,"Potatoes, boiled, cooked without skin, flesh, without salt",1,504,0.5595238095238095
+GBDT top-1 recall by GI severity,"Potatoes, boiled, cooked without skin, flesh, without salt",2,576,0.5190972222222222
+GBDT top-1 recall by GI severity,"Potatoes, boiled, cooked without skin, flesh, without salt",3,182,0.489010989010989
+GBDT top-1 recall by GI severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",0,466,0.5
+GBDT top-1 recall by GI severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",1,521,0.40115163147792704
+GBDT top-1 recall by GI severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",2,384,0.3645833333333333
+GBDT top-1 recall by GI severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",3,142,0.4014084507042254
+GBDT top-1 recall by GI severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",0,443,0.3295711060948081
+GBDT top-1 recall by GI severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",1,570,0.34035087719298246
+GBDT top-1 recall by GI severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",2,341,0.41348973607038125
+GBDT top-1 recall by GI severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",3,134,0.5074626865671642
+GBDT top-1 recall by GI severity,"Lentils, mature seeds, cooked, boiled, without salt",0,319,0.2601880877742947
+GBDT top-1 recall by GI severity,"Lentils, mature seeds, cooked, boiled, without salt",1,303,0.44554455445544555
+GBDT top-1 recall by GI severity,"Lentils, mature seeds, cooked, boiled, without salt",2,262,0.4312977099236641
+GBDT top-1 recall by GI severity,"Lentils, mature seeds, cooked, boiled, without salt",3,91,0.4175824175824176
+GBDT top-1 recall by GI severity,"Peanut butter, smooth style, without salt",0,380,0.4052631578947368
+GBDT top-1 recall by GI severity,"Peanut butter, smooth style, without salt",1,387,0.5348837209302325
+GBDT top-1 recall by GI severity,"Peanut butter, smooth style, without salt",2,154,0.7727272727272727
+GBDT top-1 recall by GI severity,"Peanut butter, smooth style, without salt",3,40,0.45
+GBDT top-1 recall by GI severity,"Peppers, sweet, red, raw",0,373,0.3941018766756032
+GBDT top-1 recall by GI severity,"Peppers, sweet, red, raw",1,324,0.4444444444444444
+GBDT top-1 recall by GI severity,"Peppers, sweet, red, raw",2,183,0.5191256830601093
+GBDT top-1 recall by GI severity,"Peppers, sweet, red, raw",3,40,0.525
+GBDT top-1 recall by GI severity,"Cucumber, with peel, raw",0,240,0.32916666666666666
+GBDT top-1 recall by GI severity,"Cucumber, with peel, raw",1,184,0.30978260869565216
+GBDT top-1 recall by GI severity,"Cucumber, with peel, raw",2,115,0.21739130434782608
+GBDT top-1 recall by GI severity,"Cucumber, with peel, raw",3,22,0.2727272727272727
+GBDT top-1 recall by GI severity,"Onions, raw",0,168,0.16071428571428573
+GBDT top-1 recall by GI severity,"Onions, raw",1,170,0.11764705882352941
+GBDT top-1 recall by GI severity,"Onions, raw",2,68,0.20588235294117646
+GBDT top-1 recall by GI severity,"Onions, raw",3,11,nan
+GBDT top-1 recall by GI severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",0,65,0.046153846153846156
+GBDT top-1 recall by GI severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",1,143,0.21678321678321677
+GBDT top-1 recall by GI severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",2,104,0.25961538461538464
+GBDT top-1 recall by GI severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",3,22,0.5454545454545454
+GBDT top-1 recall by GI severity,"Oranges, raw, all commercial varieties",0,145,0.6413793103448275
+GBDT top-1 recall by GI severity,"Oranges, raw, all commercial varieties",1,83,0.5421686746987951
+GBDT top-1 recall by GI severity,"Oranges, raw, all commercial varieties",2,20,0.35
+GBDT top-1 recall by GI severity,"Oranges, raw, all commercial varieties",3,0,nan
+GBDT top-1 recall by GI severity,"Apricots, dried, sulfured, uncooked",0,96,0.020833333333333332
+GBDT top-1 recall by GI severity,"Apricots, dried, sulfured, uncooked",1,77,0.012987012987012988
+GBDT top-1 recall by GI severity,"Apricots, dried, sulfured, uncooked",2,28,0.0
+GBDT top-1 recall by GI severity,"Apricots, dried, sulfured, uncooked",3,18,nan
+GBDT top-1 recall by GI severity,"Pasta, cooked, enriched, without added salt",0,125,0.0
+GBDT top-1 recall by GI severity,"Pasta, cooked, enriched, without added salt",1,57,0.08771929824561403
+GBDT top-1 recall by GI severity,"Pasta, cooked, enriched, without added salt",2,13,nan
+GBDT top-1 recall by GI severity,"Pasta, cooked, enriched, without added salt",3,4,nan
+GBDT top-1 recall by GI severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",0,84,0.023809523809523808
+GBDT top-1 recall by GI severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",1,63,0.0
+GBDT top-1 recall by GI severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",2,44,0.022727272727272728
+GBDT top-1 recall by GI severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",3,7,nan
+GBDT top-1 recall by GI severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",0,37,0.32432432432432434
+GBDT top-1 recall by GI severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",1,77,0.2857142857142857
+GBDT top-1 recall by GI severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",2,58,0.3103448275862069
+GBDT top-1 recall by GI severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",3,7,nan
+GBDT top-1 recall by GI severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",0,84,0.5238095238095238
+GBDT top-1 recall by GI severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",1,70,0.4142857142857143
+GBDT top-1 recall by GI severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",2,19,nan
+GBDT top-1 recall by GI severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",3,0,nan
+GBDT top-1 recall by GI severity,"Bread, rye",0,57,0.40350877192982454
+GBDT top-1 recall by GI severity,"Bread, rye",1,25,0.2
+GBDT top-1 recall by GI severity,"Bread, rye",2,53,0.0
+GBDT top-1 recall by GI severity,"Bread, rye",3,3,nan
+GBDT top-1 recall by GI severity,"Strawberries, raw",0,38,0.0
+GBDT top-1 recall by GI severity,"Strawberries, raw",1,50,0.0
+GBDT top-1 recall by GI severity,"Strawberries, raw",2,27,0.0
+GBDT top-1 recall by GI severity,"Strawberries, raw",3,4,nan
+GBDT top-1 recall by GI severity,"Cauliflower, raw",0,34,0.2647058823529412
+GBDT top-1 recall by GI severity,"Cauliflower, raw",1,38,0.23684210526315788
+GBDT top-1 recall by GI severity,"Cauliflower, raw",2,41,0.0975609756097561
+GBDT top-1 recall by GI severity,"Cauliflower, raw",3,6,nan
+GBDT top-1 recall by GI severity,"Bread, whole-wheat, commercially prepared",0,43,0.46511627906976744
+GBDT top-1 recall by GI severity,"Bread, whole-wheat, commercially prepared",1,44,0.11363636363636363
+GBDT top-1 recall by GI severity,"Bread, whole-wheat, commercially prepared",2,16,nan
+GBDT top-1 recall by GI severity,"Bread, whole-wheat, commercially prepared",3,0,nan
+GBDT top-1 recall by GI severity,"Mushrooms, white, raw",0,20,0.3
+GBDT top-1 recall by GI severity,"Mushrooms, white, raw",1,29,0.0
+GBDT top-1 recall by GI severity,"Mushrooms, white, raw",2,39,0.0
+GBDT top-1 recall by GI severity,"Mushrooms, white, raw",3,5,nan
+GBDT top-1 recall by GI severity,"Avocados, raw, all commercial varieties",0,36,0.05555555555555555
+GBDT top-1 recall by GI severity,"Avocados, raw, all commercial varieties",1,41,0.0
+GBDT top-1 recall by GI severity,"Avocados, raw, all commercial varieties",2,10,nan
+GBDT top-1 recall by GI severity,"Avocados, raw, all commercial varieties",3,3,nan
+GBDT top-1 recall by GI severity,"Apples, raw, golden delicious, with skin",0,4,nan
+GBDT top-1 recall by GI severity,"Apples, raw, golden delicious, with skin",1,51,0.27450980392156865
+GBDT top-1 recall by GI severity,"Apples, raw, golden delicious, with skin",2,33,0.0
+GBDT top-1 recall by GI severity,"Apples, raw, golden delicious, with skin",3,0,nan
+GBDT top-1 recall by GI severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",0,30,0.0
+GBDT top-1 recall by GI severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",1,23,0.0
+GBDT top-1 recall by GI severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",2,19,nan
+GBDT top-1 recall by GI severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",3,2,nan
+GBDT top-1 recall by GI severity,"Garlic, raw",0,33,0.5454545454545454
+GBDT top-1 recall by GI severity,"Garlic, raw",1,20,0.05
+GBDT top-1 recall by GI severity,"Garlic, raw",2,18,nan
+GBDT top-1 recall by GI severity,"Garlic, raw",3,0,nan
+GBDT top-1 recall by GI severity,"Peas, green, cooked, boiled, drained, without salt",0,15,nan
+GBDT top-1 recall by GI severity,"Peas, green, cooked, boiled, drained, without salt",1,23,0.0
+GBDT top-1 recall by GI severity,"Peas, green, cooked, boiled, drained, without salt",2,14,nan
+GBDT top-1 recall by GI severity,"Peas, green, cooked, boiled, drained, without salt",3,0,nan
+GBDT top-1 recall by GI severity,"Tomatoes, red, ripe, raw, year round average",0,23,0.5652173913043478
+GBDT top-1 recall by GI severity,"Tomatoes, red, ripe, raw, year round average",1,13,nan
+GBDT top-1 recall by GI severity,"Tomatoes, red, ripe, raw, year round average",2,3,nan
+GBDT top-1 recall by GI severity,"Tomatoes, red, ripe, raw, year round average",3,3,nan
+GBDT top-1 recall by GI severity,"Bananas, raw",0,0,nan
+GBDT top-1 recall by GI severity,"Bananas, raw",1,22,0.0
+GBDT top-1 recall by GI severity,"Bananas, raw",2,3,nan
+GBDT top-1 recall by GI severity,"Bananas, raw",3,6,nan
+GBDT top-1 recall by MH severity,"Oil, olive, salad or cooking",0,1173,0.46035805626598464
+GBDT top-1 recall by MH severity,"Oil, olive, salad or cooking",1,993,0.6344410876132931
+GBDT top-1 recall by MH severity,"Oil, olive, salad or cooking",2,640,0.646875
+GBDT top-1 recall by MH severity,"Oil, olive, salad or cooking",3,208,0.6298076923076923
+GBDT top-1 recall by MH severity,"Egg, whole, cooked, hard-boiled",0,751,0.4234354194407457
+GBDT top-1 recall by MH severity,"Egg, whole, cooked, hard-boiled",1,935,0.453475935828877
+GBDT top-1 recall by MH severity,"Egg, whole, cooked, hard-boiled",2,760,0.37763157894736843
+GBDT top-1 recall by MH severity,"Egg, whole, cooked, hard-boiled",3,319,0.16927899686520376
+GBDT top-1 recall by MH severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",0,853,0.20984759671746775
+GBDT top-1 recall by MH severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",1,892,0.21188340807174888
+GBDT top-1 recall by MH severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",2,696,0.25
+GBDT top-1 recall by MH severity,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",3,298,0.2080536912751678
+GBDT top-1 recall by MH severity,"Potatoes, boiled, cooked without skin, flesh, without salt",0,677,0.6174298375184638
+GBDT top-1 recall by MH severity,"Potatoes, boiled, cooked without skin, flesh, without salt",1,493,0.5963488843813387
+GBDT top-1 recall by MH severity,"Potatoes, boiled, cooked without skin, flesh, without salt",2,326,0.5061349693251533
+GBDT top-1 recall by MH severity,"Potatoes, boiled, cooked without skin, flesh, without salt",3,124,0.5161290322580645
+GBDT top-1 recall by MH severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",0,735,0.49523809523809526
+GBDT top-1 recall by MH severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",1,394,0.4593908629441624
+GBDT top-1 recall by MH severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",2,257,0.2918287937743191
+GBDT top-1 recall by MH severity,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",3,127,0.14960629921259844
+GBDT top-1 recall by MH severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",0,486,0.38065843621399176
+GBDT top-1 recall by MH severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",1,519,0.3853564547206166
+GBDT top-1 recall by MH severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",2,282,0.40425531914893614
+GBDT top-1 recall by MH severity,"Fish, salmon, Atlantic, wild, cooked, dry heat",3,201,0.24875621890547264
+GBDT top-1 recall by MH severity,"Lentils, mature seeds, cooked, boiled, without salt",0,290,0.4
+GBDT top-1 recall by MH severity,"Lentils, mature seeds, cooked, boiled, without salt",1,298,0.40268456375838924
+GBDT top-1 recall by MH severity,"Lentils, mature seeds, cooked, boiled, without salt",2,239,0.3723849372384937
+GBDT top-1 recall by MH severity,"Lentils, mature seeds, cooked, boiled, without salt",3,148,0.2972972972972973
+GBDT top-1 recall by MH severity,"Peanut butter, smooth style, without salt",0,303,0.504950495049505
+GBDT top-1 recall by MH severity,"Peanut butter, smooth style, without salt",1,325,0.5138461538461538
+GBDT top-1 recall by MH severity,"Peanut butter, smooth style, without salt",2,205,0.5170731707317073
+GBDT top-1 recall by MH severity,"Peanut butter, smooth style, without salt",3,128,0.5625
+GBDT top-1 recall by MH severity,"Peppers, sweet, red, raw",0,279,0.37992831541218636
+GBDT top-1 recall by MH severity,"Peppers, sweet, red, raw",1,347,0.484149855907781
+GBDT top-1 recall by MH severity,"Peppers, sweet, red, raw",2,211,0.5118483412322274
+GBDT top-1 recall by MH severity,"Peppers, sweet, red, raw",3,83,0.30120481927710846
+GBDT top-1 recall by MH severity,"Cucumber, with peel, raw",0,202,0.11386138613861387
+GBDT top-1 recall by MH severity,"Cucumber, with peel, raw",1,185,0.372972972972973
+GBDT top-1 recall by MH severity,"Cucumber, with peel, raw",2,146,0.4041095890410959
+GBDT top-1 recall by MH severity,"Cucumber, with peel, raw",3,28,0.5714285714285714
+GBDT top-1 recall by MH severity,"Onions, raw",0,164,0.0975609756097561
+GBDT top-1 recall by MH severity,"Onions, raw",1,174,0.10919540229885058
+GBDT top-1 recall by MH severity,"Onions, raw",2,62,0.3709677419354839
+GBDT top-1 recall by MH severity,"Onions, raw",3,17,nan
+GBDT top-1 recall by MH severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",0,116,0.1810344827586207
+GBDT top-1 recall by MH severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",1,135,0.17777777777777778
+GBDT top-1 recall by MH severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",2,69,0.3188405797101449
+GBDT top-1 recall by MH severity,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",3,14,nan
+GBDT top-1 recall by MH severity,"Oranges, raw, all commercial varieties",0,169,0.5798816568047337
+GBDT top-1 recall by MH severity,"Oranges, raw, all commercial varieties",1,57,0.543859649122807
+GBDT top-1 recall by MH severity,"Oranges, raw, all commercial varieties",2,18,nan
+GBDT top-1 recall by MH severity,"Oranges, raw, all commercial varieties",3,4,nan
+GBDT top-1 recall by MH severity,"Apricots, dried, sulfured, uncooked",0,8,nan
+GBDT top-1 recall by MH severity,"Apricots, dried, sulfured, uncooked",1,55,0.0
+GBDT top-1 recall by MH severity,"Apricots, dried, sulfured, uncooked",2,85,0.011764705882352941
+GBDT top-1 recall by MH severity,"Apricots, dried, sulfured, uncooked",3,71,0.028169014084507043
+GBDT top-1 recall by MH severity,"Pasta, cooked, enriched, without added salt",0,74,0.04054054054054054
+GBDT top-1 recall by MH severity,"Pasta, cooked, enriched, without added salt",1,34,0.058823529411764705
+GBDT top-1 recall by MH severity,"Pasta, cooked, enriched, without added salt",2,44,0.0
+GBDT top-1 recall by MH severity,"Pasta, cooked, enriched, without added salt",3,47,0.06382978723404255
+GBDT top-1 recall by MH severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",0,125,0.008
+GBDT top-1 recall by MH severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",1,58,0.034482758620689655
+GBDT top-1 recall by MH severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",2,15,nan
+GBDT top-1 recall by MH severity,"Rice, white, long-grain, regular, cooked, unenriched, with salt",3,0,nan
+GBDT top-1 recall by MH severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",0,50,0.08
+GBDT top-1 recall by MH severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",1,71,0.3380281690140845
+GBDT top-1 recall by MH severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",2,53,0.4528301886792453
+GBDT top-1 recall by MH severity,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",3,5,nan
+GBDT top-1 recall by MH severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",0,10,nan
+GBDT top-1 recall by MH severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",1,66,0.5606060606060606
+GBDT top-1 recall by MH severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",2,66,0.45454545454545453
+GBDT top-1 recall by MH severity,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",3,31,0.45161290322580644
+GBDT top-1 recall by MH severity,"Bread, rye",0,98,0.2857142857142857
+GBDT top-1 recall by MH severity,"Bread, rye",1,27,0.0
+GBDT top-1 recall by MH severity,"Bread, rye",2,13,nan
+GBDT top-1 recall by MH severity,"Bread, rye",3,0,nan
+GBDT top-1 recall by MH severity,"Strawberries, raw",0,59,0.0
+GBDT top-1 recall by MH severity,"Strawberries, raw",1,43,0.0
+GBDT top-1 recall by MH severity,"Strawberries, raw",2,12,nan
+GBDT top-1 recall by MH severity,"Strawberries, raw",3,5,nan
+GBDT top-1 recall by MH severity,"Cauliflower, raw",0,65,0.09230769230769231
+GBDT top-1 recall by MH severity,"Cauliflower, raw",1,38,0.21052631578947367
+GBDT top-1 recall by MH severity,"Cauliflower, raw",2,15,nan
+GBDT top-1 recall by MH severity,"Cauliflower, raw",3,1,nan
+GBDT top-1 recall by MH severity,"Bread, whole-wheat, commercially prepared",0,25,0.16
+GBDT top-1 recall by MH severity,"Bread, whole-wheat, commercially prepared",1,47,0.3191489361702128
+GBDT top-1 recall by MH severity,"Bread, whole-wheat, commercially prepared",2,29,0.20689655172413793
+GBDT top-1 recall by MH severity,"Bread, whole-wheat, commercially prepared",3,2,nan
+GBDT top-1 recall by MH severity,"Mushrooms, white, raw",0,34,0.0
+GBDT top-1 recall by MH severity,"Mushrooms, white, raw",1,26,0.11538461538461539
+GBDT top-1 recall by MH severity,"Mushrooms, white, raw",2,27,0.1111111111111111
+GBDT top-1 recall by MH severity,"Mushrooms, white, raw",3,6,nan
+GBDT top-1 recall by MH severity,"Avocados, raw, all commercial varieties",0,33,0.0
+GBDT top-1 recall by MH severity,"Avocados, raw, all commercial varieties",1,42,0.047619047619047616
+GBDT top-1 recall by MH severity,"Avocados, raw, all commercial varieties",2,15,nan
+GBDT top-1 recall by MH severity,"Avocados, raw, all commercial varieties",3,0,nan
+GBDT top-1 recall by MH severity,"Apples, raw, golden delicious, with skin",0,3,nan
+GBDT top-1 recall by MH severity,"Apples, raw, golden delicious, with skin",1,33,0.21212121212121213
+GBDT top-1 recall by MH severity,"Apples, raw, golden delicious, with skin",2,23,0.34782608695652173
+GBDT top-1 recall by MH severity,"Apples, raw, golden delicious, with skin",3,29,0.0
+GBDT top-1 recall by MH severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",0,8,nan
+GBDT top-1 recall by MH severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",1,43,0.0
+GBDT top-1 recall by MH severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",2,13,nan
+GBDT top-1 recall by MH severity,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",3,10,nan
+GBDT top-1 recall by MH severity,"Garlic, raw",0,19,nan
+GBDT top-1 recall by MH severity,"Garlic, raw",1,27,0.14814814814814814
+GBDT top-1 recall by MH severity,"Garlic, raw",2,16,nan
+GBDT top-1 recall by MH severity,"Garlic, raw",3,9,nan
+GBDT top-1 recall by MH severity,"Peas, green, cooked, boiled, drained, without salt",0,8,nan
+GBDT top-1 recall by MH severity,"Peas, green, cooked, boiled, drained, without salt",1,25,0.0
+GBDT top-1 recall by MH severity,"Peas, green, cooked, boiled, drained, without salt",2,11,nan
+GBDT top-1 recall by MH severity,"Peas, green, cooked, boiled, drained, without salt",3,8,nan
+GBDT top-1 recall by MH severity,"Tomatoes, red, ripe, raw, year round average",0,22,0.22727272727272727
+GBDT top-1 recall by MH severity,"Tomatoes, red, ripe, raw, year round average",1,15,nan
+GBDT top-1 recall by MH severity,"Tomatoes, red, ripe, raw, year round average",2,5,nan
+GBDT top-1 recall by MH severity,"Tomatoes, red, ripe, raw, year round average",3,0,nan
+GBDT top-1 recall by MH severity,"Bananas, raw",0,5,nan
+GBDT top-1 recall by MH severity,"Bananas, raw",1,6,nan
+GBDT top-1 recall by MH severity,"Bananas, raw",2,17,nan
+GBDT top-1 recall by MH severity,"Bananas, raw",3,3,nan
+"GBDT minus Causal Transformer, by GI severity","Oil, olive, salad or cooking",0,594,-0.08585858585858586
+"GBDT minus Causal Transformer, by GI severity","Oil, olive, salad or cooking",1,1033,-0.14811229428848016
+"GBDT minus Causal Transformer, by GI severity","Oil, olive, salad or cooking",2,981,-0.08358817533129459
+"GBDT minus Causal Transformer, by GI severity","Oil, olive, salad or cooking",3,406,-0.08128078817733997
+"GBDT minus Causal Transformer, by GI severity","Egg, whole, cooked, hard-boiled",0,915,-0.10928961748633875
+"GBDT minus Causal Transformer, by GI severity","Egg, whole, cooked, hard-boiled",1,905,-0.07955801104972376
+"GBDT minus Causal Transformer, by GI severity","Egg, whole, cooked, hard-boiled",2,756,-0.13624338624338628
+"GBDT minus Causal Transformer, by GI severity","Egg, whole, cooked, hard-boiled",3,189,-0.19047619047619047
+"GBDT minus Causal Transformer, by GI severity","Chicken, broilers or fryers, breast, meat only, cooked, roasted",0,756,0.11507936507936507
+"GBDT minus Causal Transformer, by GI severity","Chicken, broilers or fryers, breast, meat only, cooked, roasted",1,957,0.12643678160919541
+"GBDT minus Causal Transformer, by GI severity","Chicken, broilers or fryers, breast, meat only, cooked, roasted",2,711,0.07032348804500704
+"GBDT minus Causal Transformer, by GI severity","Chicken, broilers or fryers, breast, meat only, cooked, roasted",3,315,0.0
+"GBDT minus Causal Transformer, by GI severity","Potatoes, boiled, cooked without skin, flesh, without salt",0,358,0.22346368715083798
+"GBDT minus Causal Transformer, by GI severity","Potatoes, boiled, cooked without skin, flesh, without salt",1,504,-0.04365079365079361
+"GBDT minus Causal Transformer, by GI severity","Potatoes, boiled, cooked without skin, flesh, without salt",2,576,-0.10590277777777779
+"GBDT minus Causal Transformer, by GI severity","Potatoes, boiled, cooked without skin, flesh, without salt",3,182,-0.24175824175824173
+"GBDT minus Causal Transformer, by GI severity","Orange juice, raw (Includes foods for USDA's Food Distribution Program)",0,466,0.47639484978540775
+"GBDT minus Causal Transformer, by GI severity","Orange juice, raw (Includes foods for USDA's Food Distribution Program)",1,521,0.37236084452975043
+"GBDT minus Causal Transformer, by GI severity","Orange juice, raw (Includes foods for USDA's Food Distribution Program)",2,384,0.3098958333333333
+"GBDT minus Causal Transformer, by GI severity","Orange juice, raw (Includes foods for USDA's Food Distribution Program)",3,142,0.3380281690140845
+"GBDT minus Causal Transformer, by GI severity","Fish, salmon, Atlantic, wild, cooked, dry heat",0,443,0.3295711060948081
+"GBDT minus Causal Transformer, by GI severity","Fish, salmon, Atlantic, wild, cooked, dry heat",1,570,0.3333333333333333
+"GBDT minus Causal Transformer, by GI severity","Fish, salmon, Atlantic, wild, cooked, dry heat",2,341,0.3929618768328446
+"GBDT minus Causal Transformer, by GI severity","Fish, salmon, Atlantic, wild, cooked, dry heat",3,134,0.44776119402985076
+"GBDT minus Causal Transformer, by GI severity","Lentils, mature seeds, cooked, boiled, without salt",0,319,0.18808777429467088
+"GBDT minus Causal Transformer, by GI severity","Lentils, mature seeds, cooked, boiled, without salt",1,303,0.35973597359735976
+"GBDT minus Causal Transformer, by GI severity","Lentils, mature seeds, cooked, boiled, without salt",2,262,0.42748091603053434
+"GBDT minus Causal Transformer, by GI severity","Lentils, mature seeds, cooked, boiled, without salt",3,91,0.4175824175824176
+"GBDT minus Causal Transformer, by GI severity","Peanut butter, smooth style, without salt",0,380,-0.16578947368421054
+"GBDT minus Causal Transformer, by GI severity","Peanut butter, smooth style, without salt",1,387,-0.16537467700258401
+"GBDT minus Causal Transformer, by GI severity","Peanut butter, smooth style, without salt",2,154,0.0
+"GBDT minus Causal Transformer, by GI severity","Peanut butter, smooth style, without salt",3,40,-0.14999999999999997
+"GBDT minus Causal Transformer, by GI severity","Peppers, sweet, red, raw",0,373,-0.096514745308311
+"GBDT minus Causal Transformer, by GI severity","Peppers, sweet, red, raw",1,324,-0.19753086419753085
+"GBDT minus Causal Transformer, by GI severity","Peppers, sweet, red, raw",2,183,-0.23497267759562834
+"GBDT minus Causal Transformer, by GI severity","Peppers, sweet, red, raw",3,40,-0.275
+"GBDT minus Causal Transformer, by GI severity","Cucumber, with peel, raw",0,240,0.07916666666666666
+"GBDT minus Causal Transformer, by GI severity","Cucumber, with peel, raw",1,184,0.08152173913043478
+"GBDT minus Causal Transformer, by GI severity","Cucumber, with peel, raw",2,115,0.060869565217391286
+"GBDT minus Causal Transformer, by GI severity","Cucumber, with peel, raw",3,22,0.1818181818181818
+"GBDT minus Causal Transformer, by GI severity","Onions, raw",0,168,0.16071428571428573
+"GBDT minus Causal Transformer, by GI severity","Onions, raw",1,170,0.11764705882352941
+"GBDT minus Causal Transformer, by GI severity","Onions, raw",2,68,0.20588235294117646
+"GBDT minus Causal Transformer, by GI severity","Onions, raw",3,11,nan
+"GBDT minus Causal Transformer, by GI severity","Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",0,65,-0.09230769230769231
+"GBDT minus Causal Transformer, by GI severity","Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",1,143,0.1678321678321678
+"GBDT minus Causal Transformer, by GI severity","Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",2,104,0.25961538461538464
+"GBDT minus Causal Transformer, by GI severity","Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",3,22,0.5454545454545454
+"GBDT minus Causal Transformer, by GI severity","Oranges, raw, all commercial varieties",0,145,0.5586206896551724
+"GBDT minus Causal Transformer, by GI severity","Oranges, raw, all commercial varieties",1,83,0.4698795180722891
+"GBDT minus Causal Transformer, by GI severity","Oranges, raw, all commercial varieties",2,20,0.3
+"GBDT minus Causal Transformer, by GI severity","Oranges, raw, all commercial varieties",3,0,nan
+"GBDT minus Causal Transformer, by GI severity","Apricots, dried, sulfured, uncooked",0,96,0.020833333333333332
+"GBDT minus Causal Transformer, by GI severity","Apricots, dried, sulfured, uncooked",1,77,0.012987012987012988
+"GBDT minus Causal Transformer, by GI severity","Apricots, dried, sulfured, uncooked",2,28,0.0
+"GBDT minus Causal Transformer, by GI severity","Apricots, dried, sulfured, uncooked",3,18,nan
+"GBDT minus Causal Transformer, by GI severity","Pasta, cooked, enriched, without added salt",0,125,0.0
+"GBDT minus Causal Transformer, by GI severity","Pasta, cooked, enriched, without added salt",1,57,0.08771929824561403
+"GBDT minus Causal Transformer, by GI severity","Pasta, cooked, enriched, without added salt",2,13,nan
+"GBDT minus Causal Transformer, by GI severity","Pasta, cooked, enriched, without added salt",3,4,nan
+"GBDT minus Causal Transformer, by GI severity","Rice, white, long-grain, regular, cooked, unenriched, with salt",0,84,0.023809523809523808
+"GBDT minus Causal Transformer, by GI severity","Rice, white, long-grain, regular, cooked, unenriched, with salt",1,63,0.0
+"GBDT minus Causal Transformer, by GI severity","Rice, white, long-grain, regular, cooked, unenriched, with salt",2,44,0.022727272727272728
+"GBDT minus Causal Transformer, by GI severity","Rice, white, long-grain, regular, cooked, unenriched, with salt",3,7,nan
+"GBDT minus Causal Transformer, by GI severity","Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",0,37,0.32432432432432434
+"GBDT minus Causal Transformer, by GI severity","Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",1,77,0.2857142857142857
+"GBDT minus Causal Transformer, by GI severity","Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",2,58,0.3103448275862069
+"GBDT minus Causal Transformer, by GI severity","Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",3,7,nan
+"GBDT minus Causal Transformer, by GI severity","Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",0,84,0.5238095238095238
+"GBDT minus Causal Transformer, by GI severity","Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",1,70,0.4142857142857143
+"GBDT minus Causal Transformer, by GI severity","Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",2,19,nan
+"GBDT minus Causal Transformer, by GI severity","Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",3,0,nan
+"GBDT minus Causal Transformer, by GI severity","Bread, rye",0,57,0.40350877192982454
+"GBDT minus Causal Transformer, by GI severity","Bread, rye",1,25,0.2
+"GBDT minus Causal Transformer, by GI severity","Bread, rye",2,53,0.0
+"GBDT minus Causal Transformer, by GI severity","Bread, rye",3,3,nan
+"GBDT minus Causal Transformer, by GI severity","Strawberries, raw",0,38,0.0
+"GBDT minus Causal Transformer, by GI severity","Strawberries, raw",1,50,0.0
+"GBDT minus Causal Transformer, by GI severity","Strawberries, raw",2,27,0.0
+"GBDT minus Causal Transformer, by GI severity","Strawberries, raw",3,4,nan
+"GBDT minus Causal Transformer, by GI severity","Cauliflower, raw",0,34,0.2647058823529412
+"GBDT minus Causal Transformer, by GI severity","Cauliflower, raw",1,38,0.23684210526315788
+"GBDT minus Causal Transformer, by GI severity","Cauliflower, raw",2,41,0.0975609756097561
+"GBDT minus Causal Transformer, by GI severity","Cauliflower, raw",3,6,nan
+"GBDT minus Causal Transformer, by GI severity","Bread, whole-wheat, commercially prepared",0,43,0.46511627906976744
+"GBDT minus Causal Transformer, by GI severity","Bread, whole-wheat, commercially prepared",1,44,0.11363636363636363
+"GBDT minus Causal Transformer, by GI severity","Bread, whole-wheat, commercially prepared",2,16,nan
+"GBDT minus Causal Transformer, by GI severity","Bread, whole-wheat, commercially prepared",3,0,nan
+"GBDT minus Causal Transformer, by GI severity","Mushrooms, white, raw",0,20,0.3
+"GBDT minus Causal Transformer, by GI severity","Mushrooms, white, raw",1,29,0.0
+"GBDT minus Causal Transformer, by GI severity","Mushrooms, white, raw",2,39,0.0
+"GBDT minus Causal Transformer, by GI severity","Mushrooms, white, raw",3,5,nan
+"GBDT minus Causal Transformer, by GI severity","Avocados, raw, all commercial varieties",0,36,0.05555555555555555
+"GBDT minus Causal Transformer, by GI severity","Avocados, raw, all commercial varieties",1,41,0.0
+"GBDT minus Causal Transformer, by GI severity","Avocados, raw, all commercial varieties",2,10,nan
+"GBDT minus Causal Transformer, by GI severity","Avocados, raw, all commercial varieties",3,3,nan
+"GBDT minus Causal Transformer, by GI severity","Apples, raw, golden delicious, with skin",0,4,nan
+"GBDT minus Causal Transformer, by GI severity","Apples, raw, golden delicious, with skin",1,51,0.27450980392156865
+"GBDT minus Causal Transformer, by GI severity","Apples, raw, golden delicious, with skin",2,33,0.0
+"GBDT minus Causal Transformer, by GI severity","Apples, raw, golden delicious, with skin",3,0,nan
+"GBDT minus Causal Transformer, by GI severity","Beans, kidney, all types, mature seeds, cooked, boiled, without salt",0,30,0.0
+"GBDT minus Causal Transformer, by GI severity","Beans, kidney, all types, mature seeds, cooked, boiled, without salt",1,23,0.0
+"GBDT minus Causal Transformer, by GI severity","Beans, kidney, all types, mature seeds, cooked, boiled, without salt",2,19,nan
+"GBDT minus Causal Transformer, by GI severity","Beans, kidney, all types, mature seeds, cooked, boiled, without salt",3,2,nan
+"GBDT minus Causal Transformer, by GI severity","Garlic, raw",0,33,0.3939393939393939
+"GBDT minus Causal Transformer, by GI severity","Garlic, raw",1,20,-0.05
+"GBDT minus Causal Transformer, by GI severity","Garlic, raw",2,18,nan
+"GBDT minus Causal Transformer, by GI severity","Garlic, raw",3,0,nan
+"GBDT minus Causal Transformer, by GI severity","Peas, green, cooked, boiled, drained, without salt",0,15,nan
+"GBDT minus Causal Transformer, by GI severity","Peas, green, cooked, boiled, drained, without salt",1,23,0.0
+"GBDT minus Causal Transformer, by GI severity","Peas, green, cooked, boiled, drained, without salt",2,14,nan
+"GBDT minus Causal Transformer, by GI severity","Peas, green, cooked, boiled, drained, without salt",3,0,nan
+"GBDT minus Causal Transformer, by GI severity","Tomatoes, red, ripe, raw, year round average",0,23,0.5652173913043478
+"GBDT minus Causal Transformer, by GI severity","Tomatoes, red, ripe, raw, year round average",1,13,nan
+"GBDT minus Causal Transformer, by GI severity","Tomatoes, red, ripe, raw, year round average",2,3,nan
+"GBDT minus Causal Transformer, by GI severity","Tomatoes, red, ripe, raw, year round average",3,3,nan
+"GBDT minus Causal Transformer, by GI severity","Bananas, raw",0,0,nan
+"GBDT minus Causal Transformer, by GI severity","Bananas, raw",1,22,0.0
+"GBDT minus Causal Transformer, by GI severity","Bananas, raw",2,3,nan
+"GBDT minus Causal Transformer, by GI severity","Bananas, raw",3,6,nan

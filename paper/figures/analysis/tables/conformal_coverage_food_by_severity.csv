@@ -1,0 +1,289 @@
+head,food,severity_bin,n,coverage
+GI,"Apples, raw, golden delicious, with skin",0,30,90.0
+GI,"Apples, raw, golden delicious, with skin",1,168,87.5
+GI,"Apples, raw, golden delicious, with skin",2,249,90.76305220883533
+GI,"Apples, raw, golden delicious, with skin",3,105,94.28571428571428
+GI,"Pears, raw",0,19,nan
+GI,"Pears, raw",1,130,86.15384615384616
+GI,"Pears, raw",2,249,91.16465863453816
+GI,"Pears, raw",3,106,97.16981132075472
+GI,"Bananas, raw",0,142,95.77464788732394
+GI,"Bananas, raw",1,187,95.18716577540107
+GI,"Bananas, raw",2,136,72.79411764705883
+GI,"Bananas, raw",3,18,nan
+GI,"Oranges, raw, all commercial varieties",0,196,98.46938775510205
+GI,"Oranges, raw, all commercial varieties",1,187,100.0
+GI,"Oranges, raw, all commercial varieties",2,116,83.62068965517241
+GI,"Oranges, raw, all commercial varieties",3,26,61.53846153846154
+GI,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",0,258,95.73643410852713
+GI,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",1,194,88.14432989690721
+GI,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",2,89,70.78651685393258
+GI,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",3,14,nan
+GI,"Strawberries, raw",0,159,98.11320754716981
+GI,"Strawberries, raw",1,244,92.62295081967213
+GI,"Strawberries, raw",2,109,78.89908256880734
+GI,"Strawberries, raw",3,40,72.5
+GI,"Tomatoes, red, ripe, raw, year round average",0,235,100.0
+GI,"Tomatoes, red, ripe, raw, year round average",1,180,100.0
+GI,"Tomatoes, red, ripe, raw, year round average",2,81,86.41975308641975
+GI,"Tomatoes, red, ripe, raw, year round average",3,11,nan
+GI,"Cucumber, with peel, raw",0,259,98.84169884169884
+GI,"Cucumber, with peel, raw",1,236,91.94915254237289
+GI,"Cucumber, with peel, raw",2,70,82.85714285714286
+GI,"Cucumber, with peel, raw",3,8,nan
+GI,"Onions, raw",0,73,94.52054794520548
+GI,"Onions, raw",1,129,96.12403100775194
+GI,"Onions, raw",2,221,88.68778280542986
+GI,"Onions, raw",3,105,92.38095238095238
+GI,"Garlic, raw",0,236,100.0
+GI,"Garlic, raw",1,196,96.42857142857143
+GI,"Garlic, raw",2,103,88.3495145631068
+GI,"Garlic, raw",3,47,78.72340425531915
+GI,"Asparagus, raw",0,220,95.9090909090909
+GI,"Asparagus, raw",1,241,95.4356846473029
+GI,"Asparagus, raw",2,85,89.41176470588236
+GI,"Asparagus, raw",3,24,62.5
+GI,"Cauliflower, raw",0,58,75.86206896551724
+GI,"Cauliflower, raw",1,156,87.82051282051282
+GI,"Cauliflower, raw",2,189,91.53439153439153
+GI,"Cauliflower, raw",3,125,95.19999999999999
+GI,"Mushrooms, white, raw",0,41,87.8048780487805
+GI,"Mushrooms, white, raw",1,174,87.93103448275862
+GI,"Mushrooms, white, raw",2,205,92.6829268292683
+GI,"Mushrooms, white, raw",3,102,94.11764705882352
+GI,"Spinach, raw",0,167,94.61077844311377
+GI,"Spinach, raw",1,204,95.58823529411765
+GI,"Spinach, raw",2,113,76.99115044247787
+GI,"Spinach, raw",3,14,nan
+GI,"Peas, green, cooked, boiled, drained, without salt",0,36,83.33333333333334
+GI,"Peas, green, cooked, boiled, drained, without salt",1,163,84.66257668711657
+GI,"Peas, green, cooked, boiled, drained, without salt",2,281,93.23843416370107
+GI,"Peas, green, cooked, boiled, drained, without salt",3,111,89.1891891891892
+GI,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",0,60,90.0
+GI,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",1,157,89.80891719745223
+GI,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",2,275,92.72727272727272
+GI,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",3,87,96.55172413793103
+GI,"Lentils, mature seeds, cooked, boiled, without salt",0,123,91.05691056910568
+GI,"Lentils, mature seeds, cooked, boiled, without salt",1,168,85.11904761904762
+GI,"Lentils, mature seeds, cooked, boiled, without salt",2,177,84.18079096045197
+GI,"Lentils, mature seeds, cooked, boiled, without salt",3,60,90.0
+GI,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",0,155,90.32258064516128
+GI,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",1,142,83.80281690140845
+GI,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",2,150,85.33333333333334
+GI,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",3,39,82.05128205128204
+GI,"Potatoes, boiled, cooked without skin, flesh, without salt",0,266,100.0
+GI,"Potatoes, boiled, cooked without skin, flesh, without salt",1,189,96.29629629629629
+GI,"Potatoes, boiled, cooked without skin, flesh, without salt",2,66,75.75757575757575
+GI,"Potatoes, boiled, cooked without skin, flesh, without salt",3,1,nan
+GI,"Rice, white, long-grain, regular, cooked, unenriched, with salt",0,146,91.78082191780823
+GI,"Rice, white, long-grain, regular, cooked, unenriched, with salt",1,172,90.11627906976744
+GI,"Rice, white, long-grain, regular, cooked, unenriched, with salt",2,144,86.80555555555556
+GI,"Rice, white, long-grain, regular, cooked, unenriched, with salt",3,30,100.0
+GI,"Pasta, cooked, enriched, without added salt",0,180,94.44444444444444
+GI,"Pasta, cooked, enriched, without added salt",1,234,84.61538461538461
+GI,"Pasta, cooked, enriched, without added salt",2,123,77.23577235772358
+GI,"Pasta, cooked, enriched, without added salt",3,54,74.07407407407408
+GI,"Bread, rye",0,292,98.97260273972603
+GI,"Bread, rye",1,214,94.85981308411215
+GI,"Bread, rye",2,37,86.48648648648648
+GI,"Bread, rye",3,3,nan
+GI,"Bread, whole-wheat, commercially prepared",0,227,99.55947136563876
+GI,"Bread, whole-wheat, commercially prepared",1,179,94.41340782122904
+GI,"Bread, whole-wheat, commercially prepared",2,81,100.0
+GI,"Bread, whole-wheat, commercially prepared",3,8,nan
+GI,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",0,52,65.38461538461539
+GI,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",1,144,84.02777777777779
+GI,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",2,200,91.5
+GI,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",3,123,92.6829268292683
+GI,"Yogurt, plain, whole milk",0,81,91.35802469135803
+GI,"Yogurt, plain, whole milk",1,196,96.93877551020408
+GI,"Yogurt, plain, whole milk",2,228,90.78947368421053
+GI,"Yogurt, plain, whole milk",3,56,96.42857142857143
+GI,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",0,212,92.9245283018868
+GI,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",1,172,92.44186046511628
+GI,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",2,127,84.25196850393701
+GI,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",3,50,100.0
+GI,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",0,280,93.92857142857143
+GI,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",1,200,81.0
+GI,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",2,84,61.904761904761905
+GI,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",3,21,57.14285714285714
+GI,"Fish, salmon, Atlantic, wild, cooked, dry heat",0,279,96.7741935483871
+GI,"Fish, salmon, Atlantic, wild, cooked, dry heat",1,143,89.5104895104895
+GI,"Fish, salmon, Atlantic, wild, cooked, dry heat",2,104,68.26923076923077
+GI,"Fish, salmon, Atlantic, wild, cooked, dry heat",3,26,76.92307692307693
+GI,"Egg, whole, cooked, hard-boiled",0,325,94.15384615384616
+GI,"Egg, whole, cooked, hard-boiled",1,204,86.27450980392157
+GI,"Egg, whole, cooked, hard-boiled",2,70,42.857142857142854
+GI,"Egg, whole, cooked, hard-boiled",3,13,nan
+GI,"Avocados, raw, all commercial varieties",0,177,94.91525423728814
+GI,"Avocados, raw, all commercial varieties",1,203,92.61083743842364
+GI,"Avocados, raw, all commercial varieties",2,96,86.45833333333334
+GI,"Avocados, raw, all commercial varieties",3,37,91.8918918918919
+GI,"Peanut butter, smooth style, without salt",0,165,92.72727272727272
+GI,"Peanut butter, smooth style, without salt",1,212,89.15094339622641
+GI,"Peanut butter, smooth style, without salt",2,125,85.6
+GI,"Peanut butter, smooth style, without salt",3,41,100.0
+GI,"Peppers, sweet, red, raw",0,181,86.1878453038674
+GI,"Peppers, sweet, red, raw",1,167,85.62874251497006
+GI,"Peppers, sweet, red, raw",2,156,80.76923076923077
+GI,"Peppers, sweet, red, raw",3,45,82.22222222222221
+GI,"Apricots, dried, sulfured, uncooked",0,137,91.97080291970804
+GI,"Apricots, dried, sulfured, uncooked",1,233,88.41201716738198
+GI,"Apricots, dried, sulfured, uncooked",2,142,81.69014084507043
+GI,"Apricots, dried, sulfured, uncooked",3,37,91.8918918918919
+GI,"Plums, dried (prunes), uncooked",0,78,91.02564102564102
+GI,"Plums, dried (prunes), uncooked",1,185,88.64864864864866
+GI,"Plums, dried (prunes), uncooked",2,216,86.11111111111111
+GI,"Plums, dried (prunes), uncooked",3,82,92.6829268292683
+GI,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",0,152,98.02631578947368
+GI,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",1,235,91.91489361702128
+GI,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",2,136,91.17647058823529
+GI,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",3,44,86.36363636363636
+GI,"Oil, olive, salad or cooking",0,325,97.53846153846155
+GI,"Oil, olive, salad or cooking",1,196,96.93877551020408
+GI,"Oil, olive, salad or cooking",2,70,88.57142857142857
+GI,"Oil, olive, salad or cooking",3,3,nan
+MH,"Apples, raw, golden delicious, with skin",0,181,92.26519337016575
+MH,"Apples, raw, golden delicious, with skin",1,165,87.27272727272727
+MH,"Apples, raw, golden delicious, with skin",2,141,81.56028368794325
+MH,"Apples, raw, golden delicious, with skin",3,65,86.15384615384616
+MH,"Pears, raw",0,148,89.86486486486487
+MH,"Pears, raw",1,174,89.08045977011494
+MH,"Pears, raw",2,133,84.9624060150376
+MH,"Pears, raw",3,49,83.6734693877551
+MH,"Bananas, raw",0,152,89.47368421052632
+MH,"Bananas, raw",1,154,96.1038961038961
+MH,"Bananas, raw",2,124,91.93548387096774
+MH,"Bananas, raw",3,53,98.11320754716981
+MH,"Oranges, raw, all commercial varieties",0,143,95.8041958041958
+MH,"Oranges, raw, all commercial varieties",1,135,90.37037037037037
+MH,"Oranges, raw, all commercial varieties",2,157,85.98726114649682
+MH,"Oranges, raw, all commercial varieties",3,90,91.11111111111111
+MH,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",0,169,89.3491124260355
+MH,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",1,179,81.00558659217877
+MH,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",2,143,92.3076923076923
+MH,"Orange juice, raw (Includes foods for USDA's Food Distribution Program)",3,64,82.8125
+MH,"Strawberries, raw",0,147,93.87755102040816
+MH,"Strawberries, raw",1,176,96.02272727272727
+MH,"Strawberries, raw",2,146,92.46575342465754
+MH,"Strawberries, raw",3,83,91.56626506024097
+MH,"Tomatoes, red, ripe, raw, year round average",0,141,99.29078014184397
+MH,"Tomatoes, red, ripe, raw, year round average",1,174,97.70114942528735
+MH,"Tomatoes, red, ripe, raw, year round average",2,137,86.13138686131386
+MH,"Tomatoes, red, ripe, raw, year round average",3,55,89.0909090909091
+MH,"Cucumber, with peel, raw",0,208,97.11538461538461
+MH,"Cucumber, with peel, raw",1,205,96.58536585365853
+MH,"Cucumber, with peel, raw",2,126,91.26984126984127
+MH,"Cucumber, with peel, raw",3,34,91.17647058823529
+MH,"Onions, raw",0,183,80.87431693989072
+MH,"Onions, raw",1,177,85.31073446327684
+MH,"Onions, raw",2,115,86.08695652173914
+MH,"Onions, raw",3,53,81.13207547169812
+MH,"Garlic, raw",0,211,94.3127962085308
+MH,"Garlic, raw",1,211,92.89099526066352
+MH,"Garlic, raw",2,105,86.66666666666667
+MH,"Garlic, raw",3,55,100.0
+MH,"Asparagus, raw",0,213,97.1830985915493
+MH,"Asparagus, raw",1,178,94.3820224719101
+MH,"Asparagus, raw",2,127,90.5511811023622
+MH,"Asparagus, raw",3,52,100.0
+MH,"Cauliflower, raw",0,156,91.66666666666666
+MH,"Cauliflower, raw",1,160,87.5
+MH,"Cauliflower, raw",2,137,85.40145985401459
+MH,"Cauliflower, raw",3,75,93.33333333333333
+MH,"Mushrooms, white, raw",0,190,88.42105263157895
+MH,"Mushrooms, white, raw",1,138,87.68115942028986
+MH,"Mushrooms, white, raw",2,134,75.3731343283582
+MH,"Mushrooms, white, raw",3,60,73.33333333333333
+MH,"Spinach, raw",0,156,94.87179487179486
+MH,"Spinach, raw",1,188,95.2127659574468
+MH,"Spinach, raw",2,110,87.27272727272727
+MH,"Spinach, raw",3,44,88.63636363636364
+MH,"Peas, green, cooked, boiled, drained, without salt",0,156,89.1025641025641
+MH,"Peas, green, cooked, boiled, drained, without salt",1,229,89.51965065502183
+MH,"Peas, green, cooked, boiled, drained, without salt",2,142,89.43661971830986
+MH,"Peas, green, cooked, boiled, drained, without salt",3,64,85.9375
+MH,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",0,205,86.34146341463415
+MH,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",1,165,92.72727272727272
+MH,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",2,154,85.06493506493507
+MH,"Beans, kidney, all types, mature seeds, cooked, boiled, without salt",3,55,74.54545454545455
+MH,"Lentils, mature seeds, cooked, boiled, without salt",0,257,90.6614785992218
+MH,"Lentils, mature seeds, cooked, boiled, without salt",1,120,92.5
+MH,"Lentils, mature seeds, cooked, boiled, without salt",2,111,86.48648648648648
+MH,"Lentils, mature seeds, cooked, boiled, without salt",3,40,85.0
+MH,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",0,155,98.70967741935483
+MH,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",1,179,95.53072625698324
+MH,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",2,101,81.1881188118812
+MH,"Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids",3,51,92.15686274509804
+MH,"Potatoes, boiled, cooked without skin, flesh, without salt",0,230,93.47826086956522
+MH,"Potatoes, boiled, cooked without skin, flesh, without salt",1,136,93.38235294117648
+MH,"Potatoes, boiled, cooked without skin, flesh, without salt",2,121,87.60330578512396
+MH,"Potatoes, boiled, cooked without skin, flesh, without salt",3,35,97.14285714285714
+MH,"Rice, white, long-grain, regular, cooked, unenriched, with salt",0,191,99.47643979057592
+MH,"Rice, white, long-grain, regular, cooked, unenriched, with salt",1,176,92.61363636363636
+MH,"Rice, white, long-grain, regular, cooked, unenriched, with salt",2,96,85.41666666666666
+MH,"Rice, white, long-grain, regular, cooked, unenriched, with salt",3,29,79.3103448275862
+MH,"Pasta, cooked, enriched, without added salt",0,203,94.08866995073892
+MH,"Pasta, cooked, enriched, without added salt",1,232,93.96551724137932
+MH,"Pasta, cooked, enriched, without added salt",2,127,89.76377952755905
+MH,"Pasta, cooked, enriched, without added salt",3,29,86.20689655172413
+MH,"Bread, rye",0,200,98.0
+MH,"Bread, rye",1,198,90.9090909090909
+MH,"Bread, rye",2,111,97.2972972972973
+MH,"Bread, rye",3,37,89.1891891891892
+MH,"Bread, whole-wheat, commercially prepared",0,219,100.0
+MH,"Bread, whole-wheat, commercially prepared",1,147,97.27891156462584
+MH,"Bread, whole-wheat, commercially prepared",2,94,88.29787234042553
+MH,"Bread, whole-wheat, commercially prepared",3,35,91.42857142857143
+MH,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",0,193,90.67357512953367
+MH,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",1,160,88.75
+MH,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",2,107,79.43925233644859
+MH,"Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D",3,59,81.35593220338984
+MH,"Yogurt, plain, whole milk",0,164,92.07317073170732
+MH,"Yogurt, plain, whole milk",1,174,94.25287356321839
+MH,"Yogurt, plain, whole milk",2,143,87.41258741258741
+MH,"Yogurt, plain, whole milk",3,80,92.5
+MH,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",0,214,95.7943925233645
+MH,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",1,156,98.71794871794873
+MH,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",2,121,90.08264462809917
+MH,"Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",3,70,91.42857142857143
+MH,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",0,219,97.71689497716895
+MH,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",1,198,90.40404040404042
+MH,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",2,111,85.58558558558559
+MH,"Chicken, broilers or fryers, breast, meat only, cooked, roasted",3,57,89.47368421052632
+MH,"Fish, salmon, Atlantic, wild, cooked, dry heat",0,182,85.71428571428571
+MH,"Fish, salmon, Atlantic, wild, cooked, dry heat",1,150,93.33333333333333
+MH,"Fish, salmon, Atlantic, wild, cooked, dry heat",2,165,76.96969696969697
+MH,"Fish, salmon, Atlantic, wild, cooked, dry heat",3,55,70.9090909090909
+MH,"Egg, whole, cooked, hard-boiled",0,201,84.5771144278607
+MH,"Egg, whole, cooked, hard-boiled",1,217,91.70506912442397
+MH,"Egg, whole, cooked, hard-boiled",2,129,90.69767441860465
+MH,"Egg, whole, cooked, hard-boiled",3,65,67.6923076923077
+MH,"Avocados, raw, all commercial varieties",0,146,95.2054794520548
+MH,"Avocados, raw, all commercial varieties",1,219,99.08675799086758
+MH,"Avocados, raw, all commercial varieties",2,103,87.37864077669903
+MH,"Avocados, raw, all commercial varieties",3,45,82.22222222222221
+MH,"Peanut butter, smooth style, without salt",0,190,90.0
+MH,"Peanut butter, smooth style, without salt",1,190,96.84210526315789
+MH,"Peanut butter, smooth style, without salt",2,115,87.82608695652175
+MH,"Peanut butter, smooth style, without salt",3,48,75.0
+MH,"Peppers, sweet, red, raw",0,202,95.04950495049505
+MH,"Peppers, sweet, red, raw",1,130,90.0
+MH,"Peppers, sweet, red, raw",2,151,91.3907284768212
+MH,"Peppers, sweet, red, raw",3,66,86.36363636363636
+MH,"Apricots, dried, sulfured, uncooked",0,196,95.40816326530613
+MH,"Apricots, dried, sulfured, uncooked",1,174,88.50574712643679
+MH,"Apricots, dried, sulfured, uncooked",2,111,81.98198198198197
+MH,"Apricots, dried, sulfured, uncooked",3,68,80.88235294117648
+MH,"Plums, dried (prunes), uncooked",0,192,96.875
+MH,"Plums, dried (prunes), uncooked",1,174,89.65517241379311
+MH,"Plums, dried (prunes), uncooked",2,129,87.59689922480621
+MH,"Plums, dried (prunes), uncooked",3,66,89.39393939393939
+MH,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",0,275,97.45454545454545
+MH,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",1,180,96.11111111111111
+MH,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",2,90,93.33333333333333
+MH,"Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt",3,22,100.0
+MH,"Oil, olive, salad or cooking",0,231,93.07359307359307
+MH,"Oil, olive, salad or cooking",1,157,89.171974522293
+MH,"Oil, olive, salad or cooking",2,126,75.39682539682539
+MH,"Oil, olive, salad or cooking",3,80,81.25

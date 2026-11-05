@@ -1,0 +1,1442 @@
+{
+ "no_predictive_303101": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01073197551723344
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.010678107476159231
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.01127815265366874
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010930567401320052
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.010965002079254018
+  }
+ },
+ "no_predictive_303102": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011606877514502335
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011385369552943995
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 1.0,
+   "rho": 0.5,
+   "validation_mse": 0.011717763200106156
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011682314288148105
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01150659523297204
+  }
+ },
+ "no_predictive_303103": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.013779765723124917
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013644209299874352
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.015085002453312972
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.014210326310429794
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01402596930173606
+  }
+ },
+ "no_predictive_303104": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011317177760746188
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.01095813847382633
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.011717963901050807
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011728109110856165
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011384260226392004
+  }
+ },
+ "no_predictive_303105": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01178119464019999
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.011704370851504765
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012655835546060893
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011944060881733167
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.011981662416811735
+  }
+ },
+ "no_predictive_303106": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011700222234615898
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.01155262443271707
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.012104694909477857
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012120770886225754
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.01194477383858828
+  }
+ },
+ "no_predictive_303107": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009145242506887512
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.00933103237593098
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009688703559087727
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009406568082284239
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009419759786447969
+  }
+ },
+ "no_predictive_303108": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012910320922675694
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013067674479564475
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.014675596656252194
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.013227989981734597
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.01332206505760029
+  }
+ },
+ "no_predictive_303109": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011536004202671831
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.011268657572432358
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.01194804913857072
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011577709180910762
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.011255853833305567
+  }
+ },
+ "no_predictive_303110": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012252368057805567
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01227090630256504
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012863910049833326
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012604118684491947
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.012623331754854215
+  }
+ },
+ "no_predictive_303111": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011203672532198734
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011090950213223491
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011586738504410783
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01129006197236136
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011187594241229006
+  }
+ },
+ "no_predictive_303112": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01131422035819913
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011343373399240046
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012586578364332903
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011783815975858192
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011826569909417713
+  }
+ },
+ "no_predictive_303113": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01062173060469368
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.010507995367908559
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011241768172106831
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010751493703271317
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.010813951932668845
+  }
+ },
+ "no_predictive_303114": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009957379816357298
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.009993360206786362
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.01054353810447765
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010029926744033585
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010012074910065366
+  }
+ },
+ "no_predictive_303115": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011753126960377855
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.011460791665855848
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.012032649980614152
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01208706150712798
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011716036191846796
+  }
+ },
+ "weak_303101": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010921812245563418
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.010877389077302731
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.011415800794259535
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011070123379132754
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.011109241349083617
+  }
+ },
+ "weak_303102": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011674735041715723
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011472059092395109
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 1.0,
+   "rho": 0.5,
+   "validation_mse": 0.01179008933209085
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011752119575888986
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011590952827274816
+  }
+ },
+ "weak_303103": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01380259515364345
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013667853847088955
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01507191068132983
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.014233839067295685
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.0140441382184365
+  }
+ },
+ "weak_303104": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011379546890628435
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.011017114374722501
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.01178384679532862
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01177987441148935
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011430236272521611
+  }
+ },
+ "weak_303105": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011965869996447862
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.011915811815859705
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012841839043143712
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012116286588642543
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.012165932275604911
+  }
+ },
+ "weak_303106": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011845104154317837
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.011715947104594816
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.012281035521402818
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012265037133612867
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.012113491842977083
+  }
+ },
+ "weak_303107": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009363525450142874
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009550520876203082
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009922398537175975
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009622070190443336
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009626027681887575
+  }
+ },
+ "weak_303108": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01301584968510695
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013128314406346465
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.014698313097604642
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.013343612118231723
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.013425997053407262
+  }
+ },
+ "weak_303109": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011630098451313029
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.011349914302160443
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.012026672095614017
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011676850041492786
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.011355933179945163
+  }
+ },
+ "weak_303110": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012449041589847163
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012484446548571495
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013085515251384907
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012788039910195646
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012810974893669388
+  }
+ },
+ "weak_303111": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011323340672765764
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011196998817415668
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011709536622114498
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011423592998526612
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011313189498428789
+  }
+ },
+ "weak_303112": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011322548494378245
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01137408020859457
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012631544187981843
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011792085526060151
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.011832218611324937
+  }
+ },
+ "weak_303113": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010733348588187443
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.010632710936903102
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011347684961017887
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010871590019916125
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.010947192564597816
+  }
+ },
+ "weak_303114": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010004726688374948
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010055009683178106
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010612100755412187
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010087158583927093
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010068427485794201
+  }
+ },
+ "weak_303115": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011882081099916415
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.01162419582936114
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.012162680657122742
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012208531891392652
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011861866696999585
+  }
+ },
+ "moderate_303101": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011340075333636505
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.011313865168713634
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.011718318525109567
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011385232007074806
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.011432557687332437
+  }
+ },
+ "moderate_303102": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01178171187711901
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011607672019641547
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 1.0,
+   "rho": 0.5,
+   "validation_mse": 0.011900992409061915
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011855470853223714
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011719707636067809
+  }
+ },
+ "moderate_303103": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01381290427021343
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013685155797019885
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.014999858787477402
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.014226280898157678
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.014033039547825978
+  }
+ },
+ "moderate_303104": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011408393036415387
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.011062187196598976
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.011806164018296424
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011770586356663256
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011418700427585112
+  }
+ },
+ "moderate_303105": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01227092800845387
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.012267064216593978
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.013139390632143557
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012390157799181786
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.012452686711864303
+  }
+ },
+ "moderate_303106": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012094224694218869
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.011942158545938528
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.012511156928765914
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012457931696316758
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 1.0,
+   "validation_mse": 0.012340753616968583
+  }
+ },
+ "moderate_303107": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009760070093938847
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009945441308276622
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010325294450809057
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.009991169457648278
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.009982335704880397
+  }
+ },
+ "moderate_303108": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.013196407407697784
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013232481520759605
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.014707110699988882
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01351315006336622
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.01356918589185347
+  }
+ },
+ "moderate_303109": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011774222808873653
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.011478121448406669
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.0,
+   "validation_mse": 0.012123656087007136
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011823505010301275
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.01150040217746991
+  }
+ },
+ "moderate_303110": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012826079306364545
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012892583255184005
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01344650910224358
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.013101722877325514
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.013119445384671764
+  }
+ },
+ "moderate_303111": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011570025631528738
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011413328238668878
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011925090000432322
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011671923899094692
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011546392863363073
+  }
+ },
+ "moderate_303112": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011366217606205658
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.011446270980068453
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012695266899109511
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.01181622405029057
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.011845268321824982
+  }
+ },
+ "moderate_303113": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011006092217846934
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.01091158149603337
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.01157416388789247
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.011150297140464204
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.25,
+   "rho": 0.5,
+   "validation_mse": 0.011233230599392324
+  }
+ },
+ "moderate_303114": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010046311470809616
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010110612435262314
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.01069098275138817
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.010137532420555222
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 1.0,
+   "validation_mse": 0.010119305444713692
+  }
+ },
+ "moderate_303115": {
+  "zero": {
+   "k": null,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.012064244926271868
+  },
+  "meta_global": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.011860231134622342
+  },
+  "meta_pheno": {
+   "k": null,
+   "tau": 0.5,
+   "rho": 0.0,
+   "validation_mse": 0.01233337155849744
+  },
+  "knn_point": {
+   "k": 35,
+   "tau": null,
+   "rho": 0.0,
+   "validation_mse": 0.0123658615417189
+  },
+  "knn_bayes": {
+   "k": 35,
+   "tau": 0.5,
+   "rho": 0.5,
+   "validation_mse": 0.012062287687600808
+  }
+ }
+}

@@ -1,0 +1,14 @@
+\begin{abstract}
+% Problem
+Gastrointestinal (GI) and mental-health (MH) symptoms are closely linked, and diet affects both, yet patients respond differently to the same food. Choosing a patient's next food therefore requires predicting both outcomes under foods the patient has not eaten.
+% Gap
+Personalized nutrition models target single metabolic endpoints, food knowledge graphs encode population-level associations, and neural counterfactual models were built for a few treatments and adapt to patients only implicitly.
+% Solution
+We propose the Gut-Brain Diet Twin (GBDT), an interpretable model that scores every food on a menu for both outcomes. A shared ridge model over named nutrient and FODMAP features predicts next-step symptoms, and an online ridge layer adapts it to each patient over the same food properties, using only earlier outcomes.
+% Evaluation
+Because real records lack outcomes for uneaten foods, we build a synthetic benchmark with a sourced 36-food catalog, randomized food logging, and oracle outcomes for every candidate.
+% Results
+On 675 held-out patients, GBDT matched the oracle-best food in 38.5\% of decisions, against 27.8 to 31.9\% for adapted DoFlow, G-Net, G-Transformer and Causal Transformer, and lowered expected regret by 39 to 49\%.
+% Scientific contribution
+A small, inspectable model that personalizes over food properties can therefore outperform neural counterfactual models on short patient histories.
+\end{abstract}

@@ -1,0 +1,143 @@
+% Data-distribution and robustness figures for the GBDT paper.
+% Standalone: compile with pdflatex from the paper/ folder. To use in main.tex,
+% copy the figure environments; paths are relative to paper/.
+% Figures: paper/scripts/{data_distribution_figures,robustness_figures,
+% learning_curve_figure}.py. Every plotted number is in figures/analysis/tables/.
+\documentclass[10pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,float}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/analysis/}}
+
+\begin{document}
+
+\section{Data Distributions}\label{app:data_distributions}
+
+All panels use the 45 development cohorts (4{,}500 patients, 130{,}500 transitions).
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{data_symptom_distributions.pdf}
+\caption{Symptom states and context. (a, b) GI and MH burden over all 30 states, by scenario. The three scenarios have nearly identical marginal distributions, because they differ only in how phenotype shapes food sensitivity. (c) Joint density of GI and MH burden; the two are almost uncorrelated at the same time point ($r=-0.07$). (d, e) Median and interquartile range of GI and MH burden over time, with 12 random patients in gray. Trajectories are stationary at the population level but vary strongly within patients. (f) Decision-time context follows its design distribution $\mathcal N(0,0.6^2)$.}
+\label{fig:data_states}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{data_patient_profiles.pdf}
+\caption{Patient profiles. (a to d) The four phenotype drivers that all methods receive. (e, f) Baseline GI and MH burden. (g) Profile rarity of test patients, the mean standardized distance to the five nearest training patients in the space of the four drivers and two baseline states. (h) Correlation among drivers and baseline states. GI drivers track baseline GI closely, while baseline MH is nearly independent of all drivers.}
+\label{fig:data_patients}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{data_oracle_distributions.pdf}
+\caption{The oracle burden landscape at each decision. (a) Burden of all 36 candidates and of the best candidate. (b) Margin between the best and second-best food, on a log scale. The median margin is 0.0048, so many decisions are near-ties and top-1 agreement is a strict metric. (c) Spread between the best and worst food. The typical spread is 0.36, so a poor choice costs far more than a near-miss.}
+\label{fig:data_oracle}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{data_food_oracle_burden.pdf}
+\caption{Oracle burden by food. (a) Burden distribution of each food across all decisions, sorted by median. (b) Share of decisions in which each food is oracle-best; dots show the three scenarios. Olive oil, egg and chicken together are best in about 44\% of decisions. (c) Share of decisions in which each food was logged. Logging is close to uniform (2.6\% to 2.9\% per food against $1/36=2.8\%$), so every food has comparable factual support.}
+\label{fig:data_foods}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.9\linewidth]{data_food_descriptor_matrix.pdf}
+\caption{The 16 food descriptors the models receive, standardized over the menu (blue above the menu mean, red below). Hatched cells are unknown and enter the models as the menu mean. FODMAP values are known for few foods, and the four structural zeros (chicken, salmon, egg, olive oil) are the only foods with every component known.}
+\label{fig:data_catalog}
+\end{figure}
+
+\section{Robustness and Uncertainty}\label{app:robustness}
+
+All panels use the 675 development test patients (19{,}575 decisions). Intervals are 95\% percentile bootstraps over the 15 seed clusters. ``GBDT, population only'' is the same fitted population model without the online-ridge patient layer; it reaches 32.3\% top-1 agreement and 0.0385 regret, against 38.5\% and 0.0243 with personalization.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{coverage_food_by_severity.pdf}
+\caption{Coverage across food $\times$ symptom-severity bins. Each row is a food, restricted to decisions where it is oracle-best; each column is the current GI or MH burden. (a, b) GBDT top-1 recall, the share of those decisions in which GBDT recommends that food. (c) GBDT minus the Causal Transformer, the strongest baseline on top-1 agreement. Cells with fewer than 20 decisions are gray.}
+\label{fig:cov_food_sev}
+\end{figure}
+
+\paragraph{Food $\times$ severity.} GBDT's recall is stable across GI severity for the foods that are most often best: olive oil is found in 56\% to 58\% of its decisions in every GI bin. Recall is near zero for foods that are rarely best and lie close to better alternatives, such as dried apricots, white rice and wheat pasta. Compared with the Causal Transformer, GBDT finds orange juice, salmon, lentils, oranges and milk far more often, while the Causal Transformer finds olive oil, egg, peanut butter and red bell pepper more often. GBDT's advantage therefore comes from foods whose benefit depends on the patient, not from the common low-carbohydrate defaults.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{performance_by_severity.pdf}
+\caption{Performance by current symptom burden, $\tfrac12(\mathrm{GI}+\mathrm{MH})$. The severe bin holds 488 decisions, so its intervals are wide.}
+\label{fig:perf_sev}
+\end{figure}
+
+\paragraph{Severity.} GBDT has the lowest regret in every severity bin, from 0.015 (Causal Transformer 0.033) in the minimal bin to 0.023 (0.040) in the severe bin. Without personalization, regret rises to 0.051 in the severe bin, so the patient layer matters most for the patients with the highest burden.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{performance_by_profile_rarity.pdf}
+\caption{Performance by profile rarity quintile of test patients (Figure~\ref{fig:data_patients}g). Q5 holds the 20\% of patients whose profiles are farthest from any training patient.}
+\label{fig:perf_rarity}
+\end{figure}
+
+\paragraph{Rare profiles.} GBDT has the lowest regret in all five rarity quintiles. For the rarest 20\% of patients, its top-1 agreement falls to 32\% and the gap to the baselines narrows (regret 0.028 against 0.031 for the Causal Transformer). The online-ridge layer still adapts these patients, but the population model it corrects fits them less well.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{performance_by_uncertainty.pdf}
+\caption{Performance by uncertainty level. (a) Top-1 agreement by quintile of each model's own confidence, the predicted burden margin between its first and second choice. (b) Risk--coverage curves: mean regret over the most confident share of decisions. (c) GBDT regret by quintile of the patient-layer leverage $h_j=f_j^\top(F^\top F+\lambda_pI)^{-1}f_j$ of the recommended food, which is proportional to the ridge posterior variance of that food's patient correction.}
+\label{fig:perf_unc}
+\end{figure}
+
+\paragraph{Uncertainty.} Confidence is informative for every method. GBDT's top-1 agreement rises from 24\% in its least confident quintile to 49\% in its most confident one. If GBDT answers only its most confident 25\% of decisions, regret falls from 0.024 to 0.020, while every baseline still has higher regret at 25\% coverage (0.030 to 0.034) than GBDT has at full coverage. GBDT's own leverage also flags risk: regret is 0.020 when the recommended food has low leverage and 0.038 when it has high leverage, that is, when the patient's history contains little evidence about that food.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{conformal_coverage_by_group.pdf}
+\caption{Empirical coverage of 90\% split-conformal intervals for GBDT's factual next-step predictions. Intervals are calibrated per cohort and head on validation patients. Standard intervals use a constant half-width; leverage-scaled intervals divide residuals by $\sqrt{1+h}$, the ridge predictive standard deviation up to a constant. Severity in (a) is the observed next-step value of each head, which is known only after the outcome.}
+\label{fig:conformal}
+\end{figure}
+
+\paragraph{Calibrated uncertainty.} Standard intervals reach 90.7\% (GI) and 90.8\% (MH) coverage overall and are stable across rarity quintiles. They under-cover when the patient layer is uncertain: in the highest-leverage quintile, coverage is 84.9\% for GI and 80.1\% for MH. Scaling by $\sqrt{1+h}$ restores 95.3\% and 91.2\% there, at nearly the same mean width (0.317 against 0.311 for GI; 0.395 against 0.408 for MH). Both variants under-cover outcomes in the 0.5 to 0.75 range (about 86\%), which points to outcome-dependent noise that leverage does not capture. Food-level coverage is in Figure~\ref{fig:conformal_food}.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.78\linewidth]{conformal_coverage_food_by_severity.pdf}
+\caption{Coverage (\%) of standard 90\% conformal intervals by logged food and next-step severity, for the GI head (a) and MH head (b). Red cells under-cover and blue cells over-cover. Cells with fewer than 20 decisions are gray.}
+\label{fig:conformal_food}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{performance_by_history_length.pdf}
+\caption{Performance by decision index $t$, the number of factual transitions the patient layer has seen. Shaded bands are 95\% intervals for GBDT and GBDT population only.}
+\label{fig:perf_history}
+\end{figure}
+
+\paragraph{Learning within a patient.} At the first decisions, GBDT and its population-only model are equal (32.2\% and 32.2\% top-1 at $t\le2$), as expected with no history. GBDT then improves steadily, to 44.1\% at $t=24$ to 26, and its regret falls from 0.036 to 0.016 by the last decisions. The population-only model and the four baselines stay flat (Causal Transformer 31.7\% to 31.8\%), so the gain comes from the patient layer rather than from the history encoders of the neural models.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{learning_curve_training_patients.pdf}
+\caption{Learning curves over the number of training patients per cohort. GBDT and its population-only model are refit on nested random subsets (three per size; the full 70 once), with hyperparameters reselected on the same validation patients and scored on the same test patients. Dotted lines show the four baselines trained on all 70 patients.}
+\label{fig:learning_curve}
+\end{figure}
+
+\paragraph{Learning across patients.} With only 10 training patients per cohort, GBDT reaches 32.5\% top-1 agreement, 0.037 regret and 0.017 factual MSE. This already beats every baseline trained on all 70 patients (top-1 27.8\% to 31.9\%, regret 0.040 to 0.048, MSE 0.018 to 0.021). Gains flatten after about 35 patients (37.4\% top-1 at 35, 38.5\% at 70). The patient layer adds a similar amount at every size, about 4 to 7 points of top-1 agreement and 0.013 to 0.017 regret, so personalization does not depend on a large training cohort. With 5 patients, GBDT is worse than the baselines on regret (0.051), which marks the lower limit of the population model.
+
+
+\section{Cold-Start Priors and Few-Shot Adaptation}\label{app:coldstart}
+
+The online-ridge patient layer equals a Bayesian linear update with a zero-mean isotropic prior, $\theta_i\sim\mathcal N(0,\sigma^2\lambda_p^{-1}I)$. We test whether a prior learned from training patients helps a new patient, especially in the first decisions. All variants share the fitted population model and the predict-before-update rule:
+\begin{itemize}
+\item \textbf{Current GBDT}: zero-mean isotropic prior (reproduces the saved predictions exactly).
+\item \textbf{Meta-learned global prior}: empirical-Bayes mean and covariance of training patients' coefficients.
+\item \textbf{Phenotype-regressed prior}: prior mean predicted from the patient's profile by ridge regression.
+\item \textbf{Similar patients, point}: kernel-weighted mean of the $k$ nearest training patients, with the current isotropic shrinkage around it.
+\item \textbf{Similar patients, Bayesian}: the same mean, with a covariance equal to the neighbors' between-patient spread plus the uncertainty of the weighted mean, inflated by $1/\mathrm{ESS}$ when few neighbors carry the weight. The posterior covariance gives each prediction's interval.
+\end{itemize}
+Training patients' coefficients come from 5-fold cross-fitted population residuals, and their sampling noise is removed from the estimated spread (method of moments, with shrinkage of the $16\times16$ covariance toward an isotropic one). Similarity uses only information available before the first decision: the four drivers and the baseline state. Neighbors are training patients only. The neighbor count $k$, the prior scale and the covariance shrinkage are chosen on validation factual error; the oracle is used only for scoring.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{coldstart_priors.pdf}
+\caption{Learned priors for the patient layer. (a) Paired regret difference from current GBDT by scenario; negative values favor the learned prior. (b) Expected regret by decision index, from cold start ($t\le1$) onward; the band is the 95\% interval for current GBDT. (c) Coverage of 90\% logit-scale predictive intervals for factual outcomes.}
+\label{fig:coldstart}
+\end{figure}
+
+\paragraph{Findings.} No learned prior beats the zero-mean prior. The meta-learned global prior ties current GBDT (regret difference $-0.0003$, 95\% interval $[-0.0011,+0.0004]$), so the validation-selected shrinkage is already close to the empirical-Bayes optimum. Similar-patient priors are slightly worse ($+0.0008$ and $+0.0009$ regret), and the phenotype-regressed prior is worst at cold start (regret 0.044 against 0.037 at $t\le1$). The result holds in all three scenarios, including Moderate, where phenotype is designed to shift food sensitivity. Validation chose the largest neighborhood ($k=35$, half of the training patients) in all 45 cohorts, which means it found no local similarity signal. This matches the simulator. Even in Moderate, phenotype shifts each food-sensitivity coefficient by only 0.02 to 0.04 (root mean square), against an individual spread of 0.32, so the profile explains about 1\% of the variance in a patient's food responses (the nonnegative GI FODMAP block has a somewhat larger shift). All variants converge after about four decisions.
+
+\paragraph{Uncertainty in transferred coefficients.} Accounting for this uncertainty is necessary but not sufficient. The Bayesian variants' 90\% intervals cover only 80\% to 85\% of outcomes, even with the $1/\mathrm{ESS}$ inflation, because a covariance estimated from 70 noisy coefficient vectors understates the true uncertainty. Intervals based on GBDT's pooled residual variance cover 88\% at cold start and 95\% later. Model-based uncertainty for transferred coefficients should therefore be recalibrated, for example with the leverage-scaled conformal intervals of Figure~\ref{fig:conformal}.
+
+\paragraph{When transfer could help.} Similar-patient initialization needs a pre-decision signal that predicts food response. Microbiome composition, prior food-challenge results or genotype could supply one in real data. The benchmark can test this directly by raising the phenotype-to-sensitivity slope beyond the Moderate scenario, which we leave to future work.
+
+\section{Learnable GI/MH Weights}\label{app:weights}
+
+The GI/MH weighting analyses (sensitivity to the assumed weight and per-patient weights learned from preference questions) are reported in the main manuscript, in the Results subsection ``Sensitivity to and Learning of the GI/MH Weight''.
+
+\end{document}
