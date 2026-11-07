@@ -1,5 +1,0 @@
-value,label,note
-38.5%,top-1 agreement with the oracle-best food,Baselines: 27.8% to 31.9%
-−39 to −49%,expected regret against each adapted baseline,0.024 vs 0.040 to 0.048
-+6.2 pp,top-1 from the online-ridge patient layer alone,"Same fit, layer switched off"
-10,training patients per cohort to beat every baseline,Baselines trained on 70

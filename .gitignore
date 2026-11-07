@@ -5,12 +5,5 @@ comparsions/mh_sensitive_six_week
 __pycache__/
 *.pyc
 
-# Paper: build outputs and third-party files (journal guides and templates)
-paper/jhir_submission/
-paper/overleaf_sync/
-paper/*.zip
-paper/Guide for authors*.pdf
-paper/Submission guidelines*.pdf
-paper/**/*.aux
-paper/**/*.log
-paper/**/*.out
+# Paper sources, figures and submission files are kept out of the code repository
+paper/

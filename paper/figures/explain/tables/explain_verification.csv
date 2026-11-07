@@ -1,7 +1,0 @@
-food,head,max_abs_diff_bruteforce,max_abs_diff_shap_library,seconds_bruteforce,seconds_shap_library
-"Potatoes, boiled, cooked without skin, flesh, without salt",GI,5.551115123125783e-17,9.270362255620057e-15,6.628533124923706,24.88148021697998
-"Potatoes, boiled, cooked without skin, flesh, without salt",MH,2.0816681711721685e-16,2.0539125955565396e-15,4.440340995788574,14.30796480178833
-"Potatoes, boiled, cooked without skin, flesh, without salt",GI,8.326672684688674e-17,1.251776460264864e-14,9.00207805633545,33.69420790672302
-"Potatoes, boiled, cooked without skin, flesh, without salt",MH,2.3592239273284576e-16,8.576472865229334e-15,4.583495140075684,21.29011082649231
-"Potatoes, boiled, cooked without skin, flesh, without salt",GI,1.1102230246251565e-16,1.5501488981328748e-14,15.836629867553711,22.208919763565063
-"Potatoes, boiled, cooked without skin, flesh, without salt",MH,1.5959455978986625e-16,3.219646771412954e-15,3.933867931365967,9.697213888168335
