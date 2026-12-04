@@ -8,3 +8,15 @@ __pycache__/
 
 # Paper sources, figures and submission files are kept out of the code repository
 paper/
+
+# Overleaf clone of the manuscript (separate repository; not part of the code repo)
+overleaf_master/
+
+results/
+
+.specstory/
+.vscode/
+.cursor/
+.autopilot.json
+.cursorindexingignore
+.DS_Store
