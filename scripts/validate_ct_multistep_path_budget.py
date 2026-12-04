@@ -14,7 +14,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 ROOT=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT/'scripts'));sys.path.insert(0,str(ROOT/'src'))
 import run_causal_transformer_multistep_comparison as ct
-from gbdt.synthetic.causal_transformer import fit_predict, _make_pack
+from digest.synthetic.causal_transformer import fit_predict, _make_pack
 OUT=ct.OUT/'path_budget_validation'; OUT.mkdir(parents=True,exist_ok=True)
 SCENARIOS=ct.SCENARIOS; SEEDS=(202701,202708); HIGH_PATHS=32
 

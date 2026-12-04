@@ -8,16 +8,16 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.causal import (
+from digest.causal import (
     CausalEdge,
     SymbolicSCM,
     estimate_family_counterfactuals,
     estimate_interventional_risk,
     r_sensitivity_analysis,
 )
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import JointSymptomRiskModel, PatientParameters
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.model import JointSymptomRiskModel, PatientParameters
+from digest.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
 
 class CausalUtilitiesTest(unittest.TestCase):

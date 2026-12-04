@@ -60,7 +60,7 @@ read_csv_array() {
 if [[ "$RUN_PRETRAIN" == "1" ]]; then
   echo "Pretraining temporal AI4FoodDB proxy-label model for IBS transfer"
   pretrain_cmd=(
-    python -m gbdt.analysis
+    python -m digest.analysis
     --output-dir "$PRETRAIN_OUTPUT_DIR"
     --ai4fooddb-only
     --temporal-ai4fooddb
@@ -106,7 +106,7 @@ for horizon in "${coupling_horizon_array[@]}"; do
       mkdir -p "$run_dir"
 
       echo "IBS proxy-label split seed ${seed}, horizon ${horizon}, coupling variant ${variant}: writing patient split"
-      python -m gbdt.data_sources \
+      python -m digest.data_sources \
         --write-ibs-split-manifest "$manifest_path" \
         --ibs-root "$IBS_ROOT" \
         --ibs-train-ratio "$IBS_TRAIN_RATIO" \
@@ -115,7 +115,7 @@ for horizon in "${coupling_horizon_array[@]}"; do
 
       echo "IBS proxy-label split seed ${seed}, horizon ${horizon}, coupling variant ${variant}: train/validate/test from best checkpoint"
       transfer_cmd=(
-        python -m gbdt.transfer
+        python -m digest.transfer
         --pretrained-model "$PRETRAIN_MODEL_PATH"
         --target-cohort ibs_multi_omics
         --split-manifest "$manifest_path"
@@ -154,7 +154,7 @@ for horizon in "${coupling_horizon_array[@]}"; do
       "${transfer_cmd[@]}"
 
       compare_cmd=(
-        python -m gbdt.transfer_eval compare
+        python -m digest.transfer_eval compare
         --model "$run_dir/best_model.json"
         --split-manifest "$manifest_path"
         --ibs-root "$IBS_ROOT"
@@ -173,12 +173,12 @@ for horizon in "${coupling_horizon_array[@]}"; do
       compare_args+=(--compare "$compare_path")
     done
 
-    python -m gbdt.transfer_eval aggregate-compare \
+    python -m digest.transfer_eval aggregate-compare \
       "${compare_args[@]}" \
       --output "$variant_root/aggregate_compare.json"
   done
 
-  python -m gbdt.transfer_eval main-results-report \
+  python -m digest.transfer_eval main-results-report \
     --dataset ibs \
     --suite-root "$horizon_root" \
     --output-json "$horizon_root/main_results_report.json" \

@@ -21,7 +21,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import selected2d_nutrition_fodmap_v5 as s2d
+from digest.synthetic import selected2d_nutrition_fodmap_v5 as s2d
 
 HERE = ROOT / "comparisons/food_recommendation_augmented"
 DEFAULT_DATA = HERE / "dataset_nutrition_fodmap_v5"

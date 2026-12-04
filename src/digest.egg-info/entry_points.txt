@@ -1,0 +1,3 @@
+[console_scripts]
+digest-run-analysis = digest.analysis:main
+digest-stage-datasets = digest.data_sources:main

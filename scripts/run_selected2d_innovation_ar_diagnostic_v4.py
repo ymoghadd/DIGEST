@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 HERE = REPO_ROOT / "comparisons" / "food_recommendation_augmented"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "src"))
-from gbdt.synthetic import selected2d as dynamic
+from digest.synthetic import selected2d as dynamic
 
 DATA = HERE / "dataset_serving_scaled_v4"
 BASE = HERE / "results_action_centered_state_factual_v4_servings"

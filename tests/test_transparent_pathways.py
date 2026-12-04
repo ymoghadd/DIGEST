@@ -8,7 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT/'comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure'
-sys.path[:0] = [str(HERE), str(ROOT/'src'), '/tmp/gbdt-doflow-deps']
+sys.path[:0] = [str(HERE), str(ROOT/'src'), '/tmp/digest-doflow-deps']
 from transparent_pathways import NativeExposureGBDT, PathwayDesign, set_weights, edges, fit_weights
 
 
@@ -16,7 +16,7 @@ from transparent_pathways import NativeExposureGBDT, PathwayDesign, set_weights,
 def case():
     cat = json.loads((HERE.parent/'with_exposure_descriptors/dataset/food_catalog.json').read_text())
     model = NativeExposureGBDT(cat, {'variant': 'reference'}).load(
-        HERE/'runs/native_exposure_upstream_mse/results/seed_202/gbdt/candidates/0')
+        HERE/'runs/native_exposure_upstream_mse/results/seed_202/digest/candidates/0')
     with np.load(HERE.parent/'with_exposure_descriptors/dataset/seed_202/observed.npz') as saved:
         raw = saved['raw'][70:71, :5].copy()
         ctx = saved['contexts'][70:71, :5].copy()

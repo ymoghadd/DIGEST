@@ -17,7 +17,7 @@ PAIRED_COMPARE_DIR="${PAIRED_COMPARE_DIR:-$ROOT_DATA_DIR/flaredown/paired_compar
 PAIRED_AGGREGATE_OUTPUT="${PAIRED_AGGREGATE_OUTPUT:-$PAIRED_COMPARE_DIR/paired_compare_aggregate.json}"
 
 echo "[1/4] Training coupled FlareDown suite"
-python -m gbdt.transfer \
+python -m digest.transfer \
   --pretrained-model "$PRETRAIN_MODEL_PATH" \
   --target-cohort flaredown \
   --flaredown-root "$FLAREDOWN_ROOT" \
@@ -34,7 +34,7 @@ python -m gbdt.transfer \
   --select-best-by-coupling
 
 echo "[2/4] Training no-coupling FlareDown suite"
-python -m gbdt.transfer \
+python -m digest.transfer \
   --pretrained-model "$PRETRAIN_MODEL_PATH" \
   --target-cohort flaredown \
   --flaredown-root "$FLAREDOWN_ROOT" \
@@ -56,7 +56,7 @@ IFS=',' read -r -a seed_array <<< "$MODEL_SEEDS"
 for seed in "${seed_array[@]}"; do
   seed="$(echo "$seed" | xargs)"
   compare_output="$PAIRED_COMPARE_DIR/paired_compare_seed_${seed}.json"
-  python -m gbdt.transfer_eval compare-flaredown-trained \
+  python -m digest.transfer_eval compare-flaredown-trained \
     --coupled-model "$COUPLED_OUTPUT_DIR/model_seed_${seed}/best_model.json" \
     --no-coupling-model "$NO_COUPLING_OUTPUT_DIR/model_seed_${seed}/best_model.json" \
     --coupled-summary "$COUPLED_OUTPUT_DIR/model_seed_${seed}/summary.json" \

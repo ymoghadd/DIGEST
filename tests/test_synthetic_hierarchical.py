@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gbdt.recommender import GBDTRecommender
-from gbdt.schemas import ContextFeatures, PatientObservation, PatientTrajectory, RiskVector, SymptomState
-from gbdt.synthetic import SimulatorConfig, generate_dataset
-from gbdt.synthetic.foods import food_graph, food_library
-from gbdt.synthetic import hierarchical
-from gbdt.synthetic.evaluation import evaluate_existing_recommender
+from digest.recommender import DigestRecommender
+from digest.schemas import ContextFeatures, PatientObservation, PatientTrajectory, RiskVector, SymptomState
+from digest.synthetic import SimulatorConfig, generate_dataset
+from digest.synthetic.foods import food_graph, food_library
+from digest.synthetic import hierarchical
+from digest.synthetic.evaluation import evaluate_existing_recommender
 
 
 def vocabulary_model():
@@ -95,8 +95,8 @@ def test_joint_burden_option_removes_ranking_penalty_but_preserves_history():
     foods_all = foods
     state = SymptomState(gi={'pain': 1.}, mh={'fatigue': 1.})
     history = [PatientObservation(0, foods[0], state, ContextFeatures())]
-    penalized = GBDTRecommender(Model()).recommend(foods, state, history=history)
-    aligned = GBDTRecommender(Model(), use_anchor_delta_objective=False).recommend(foods, state, history=history)
+    penalized = DigestRecommender(Model()).recommend(foods, state, history=history)
+    aligned = DigestRecommender(Model(), use_anchor_delta_objective=False).recommend(foods, state, history=history)
     assert penalized.chosen_food == foods[1]
     assert aligned.chosen_food == foods[0]
     assert aligned.ranked_candidates[0].objective == pytest.approx(.10)

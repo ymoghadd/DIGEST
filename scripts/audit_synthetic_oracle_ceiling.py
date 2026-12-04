@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 
-from gbdt.synthetic import SimulatorConfig, generate_dataset
-from gbdt.synthetic.config import Coupling
-from gbdt.synthetic.foods import food_library, food_graph
-from gbdt.synthetic.oracle import _structural_logits, oracle_recommendation_label
-from gbdt.synthetic.simulator import load_observed
+from digest.synthetic import SimulatorConfig, generate_dataset
+from digest.synthetic.config import Coupling
+from digest.synthetic.foods import food_library, food_graph
+from digest.synthetic.oracle import _structural_logits, oracle_recommendation_label
+from digest.synthetic.simulator import load_observed
 
 
 def particle_filter(config, trajectory, transitions, *, n_particles, rng):

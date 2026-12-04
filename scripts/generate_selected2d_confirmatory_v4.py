@@ -16,7 +16,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic.serving_scaled_v4_simulator import Simulator
+from digest.synthetic.serving_scaled_v4_simulator import Simulator
 
 ASSETS = ROOT / "scripts" / "data" / "selected2d_confirmatory_v4"
 TEMPLATES = ASSETS / "templates"

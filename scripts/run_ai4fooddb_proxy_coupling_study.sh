@@ -61,7 +61,7 @@ for horizon in "${coupling_horizon_array[@]}"; do
     mkdir -p "$run_dir"
     echo "AI4FoodDB proxy-label train/validation/test: horizon ${horizon}, coupling variant ${variant}"
     cmd=(
-      python -m gbdt.analysis
+      python -m digest.analysis
       --output-dir "$run_dir"
       --ai4fooddb-only
       --temporal-ai4fooddb

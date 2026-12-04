@@ -67,7 +67,7 @@ for horizon in "${coupling_horizon_array[@]}"; do
           mkdir -p "$run_dir"
           echo "Flaredown prediction sweep: horizon=${horizon} variant=${variant} deadzone=${deadzone} dir_scale=${dir_scale} aux_reg=${aux_reg_weight}"
           cmd=(
-            python -m gbdt.analysis
+            python -m digest.analysis
             --output-dir "$run_dir"
             --flaredown-only
             --flaredown-root "$FLAREDOWN_ROOT"

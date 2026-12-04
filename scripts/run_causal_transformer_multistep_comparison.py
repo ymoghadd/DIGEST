@@ -16,7 +16,7 @@ import torch
 from scipy.stats import qmc, norm
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
-from gbdt.synthetic.causal_transformer import fit_predict, _make_pack, CausalTransformer
+from digest.synthetic.causal_transformer import fit_predict, _make_pack, CausalTransformer
 from run_g_transformer_multistep_comparison import DATA, RESULTS, OUT as GT_OUT, SCENARIOS, SEEDS, HORIZON, load, digest
 from run_g_net_multistep_comparison import OUT as GN_OUT
 OUT=RESULTS.parent/'multi_step_results'/'causal_transformer_multistep'

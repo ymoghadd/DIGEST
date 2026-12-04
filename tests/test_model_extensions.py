@@ -10,8 +10,8 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import (
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.model import (
     GI_TO_MH_BURDEN_COUPLING_FLOOR,
     GI_TO_MH_COUPLING_FLOOR,
     JointSymptomRiskModel,
@@ -32,8 +32,8 @@ from gbdt.model import (
     _prepare_population_transitions,
     _transition_context,
 )
-from gbdt.recommender import GBDTRecommender
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+from digest.recommender import DigestRecommender
+from digest.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
 
 class ModelExtensionTest(unittest.TestCase):
@@ -443,7 +443,7 @@ class ModelExtensionTest(unittest.TestCase):
 
     def test_recommender_builds_llm_payload_and_memory(self) -> None:
         model = self._build_model()
-        recommender = GBDTRecommender(model=model)
+        recommender = DigestRecommender(model=model)
         food = FoodItem("meal", "milk and fish", {"lactose": 2.0, "epa": 1.0, "tryptophan": 0.5})
         previous = SymptomState(gi={"bloating": 1.0}, mh={"anxiety": 1.0})
 

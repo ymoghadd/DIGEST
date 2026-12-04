@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np,torch
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'));sys.path.insert(0,str(ROOT/'src'))
 import run_causal_transformer_multistep_comparison as ct
-from gbdt.synthetic.causal_transformer import fit_predict
+from digest.synthetic.causal_transformer import fit_predict
 OUT=ct.OUT
 
 def main():

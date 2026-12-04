@@ -2,7 +2,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from gbdt.synthetic.strategy_response import (
+from digest.synthetic.strategy_response import (
     ARCHITECTURES,
     StrategyResponseModel,
     build_strategy_response_model,

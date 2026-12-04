@@ -2,13 +2,13 @@
 import argparse
 import json
 from pathlib import Path
-from gbdt.model import JointSymptomRiskModel
-from gbdt.recommender import GBDTRecommender
-from gbdt.schemas import PatientTrajectory
-from gbdt.synthetic.adaptation import fit_prior, adapt
-from gbdt.synthetic.foods import food_library
-from gbdt.synthetic.simulator import load_observed
-from gbdt.synthetic.llm import FrozenLocalHFRecommendationClient
+from digest.model import JointSymptomRiskModel
+from digest.recommender import DigestRecommender
+from digest.schemas import PatientTrajectory
+from digest.synthetic.adaptation import fit_prior, adapt
+from digest.synthetic.foods import food_library
+from digest.synthetic.simulator import load_observed
+from digest.synthetic.llm import FrozenLocalHFRecommendationClient
 
 
 def main():
@@ -29,7 +29,7 @@ def main():
     for index in sorted({1, min(15, len(trajectory.observations)-1), len(trajectory.observations)-1}):
         history = trajectory.observations[:index]
         personalized = adapt(model, PatientTrajectory(trajectory.patient_id, history), prior)
-        recommender = GBDTRecommender(personalized, llm_top_k=6)
+        recommender = DigestRecommender(personalized, llm_top_k=6)
         recommendation = recommender.recommend(food_library(), history[-1].symptoms,
             history[-1].context, history=history, llm_client=client)
         if recommendation.selection_source != "llm":

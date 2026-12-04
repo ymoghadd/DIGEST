@@ -17,10 +17,10 @@ OUT = BASE / "results_nutrition_fodmap_v5/gbdt_pruned_components_comparison"
 SAVED = BASE / "results_nutrition_fodmap_v5/single_step_results"
 SCENARIOS = ("no_predictive", "weak", "moderate")
 SEEDS = tuple(range(303101, 303116))
-METHODS = ("gbdt_pruned", "selected2d", "doflow", "g_transformer", "g_net", "causal_transformer")
+METHODS = ("digest_pruned", "selected2d", "doflow", "g_transformer", "g_net", "causal_transformer")
 PLOT_METHODS = tuple(m for m in METHODS if m != "selected2d")
 LABELS = {
-    "gbdt_pruned": "Pruned GBDT (online ridge)",
+    "digest_pruned": "Pruned GBDT (online ridge)",
     "selected2d": "Selected 2D (saved EKF)",
     "doflow": "DoFlow adaptation",
     "g_transformer": "G-Transformer adaptation",
@@ -28,7 +28,7 @@ LABELS = {
     "causal_transformer": "Causal Transformer adaptation",
 }
 COLORS = {
-    "gbdt_pruned": "#2a9d8f", "selected2d": "#4c78a8", "doflow": "#f58518",
+    "digest_pruned": "#2a9d8f", "selected2d": "#4c78a8", "doflow": "#f58518",
     "g_transformer": "#54a24b", "g_net": "#e45756", "causal_transformer": "#b279a2",
 }
 METRICS = ("agreement", "top3_shortlist", "top5_shortlist", "top3_overlap",
@@ -98,8 +98,8 @@ def run():
             with np.load(SAVED / "predictions" / f"{cohort}.npz") as zold:
                 if not np.array_equal(zold["patient_ids"], ids):
                     raise ValueError(f"Saved baseline split mismatch: {cohort}")
-                predictions = {"gbdt_pruned": new_pred,
-                               **{m: zold[m] for m in METHODS if m != "gbdt_pruned"}}
+                predictions = {"digest_pruned": new_pred,
+                               **{m: zold[m] for m in METHODS if m != "digest_pruned"}}
             records[cohort] = {}
             for method, pred in predictions.items():
                 vals = score(pred, oracle, raw, actions, ids)
@@ -136,7 +136,7 @@ def run():
     }
     by_scenario = {m: {s: {metric: float(np.mean(scenario_seed_values[m][s][metric]))
                             for metric in METRICS} for s in SCENARIOS} for m in METHODS}
-    reference = "gbdt_pruned"
+    reference = "digest_pruned"
     paired = {m: {metric: {
         "mean": float(np.mean(np.asarray(seed_values[m][metric]) -
                                np.asarray(seed_values[reference][metric]))),
@@ -229,7 +229,7 @@ def make_charts(r):
     fig.tight_layout(); save(fig, "margin_curve")
 
     # Paired top-1 cluster differences against pruned GBDT.
-    alternatives = [m for m in methods if m != "gbdt_pruned"]
+    alternatives = [m for m in methods if m != "digest_pruned"]
     fig, ax = plt.subplots(figsize=(11, 6))
     for row, method in enumerate(alternatives):
         item = r["paired_difference_vs_pruned"][method]["agreement"]

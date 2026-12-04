@@ -6,7 +6,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT/'comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure'
 sys.path[:0] = [str(HERE), str(ROOT/'src'), str(ROOT/'scripts'),
-               str(ROOT/'comparisons/biological_benchmark'), '/tmp/gbdt-doflow-deps']
+               str(ROOT/'comparisons/biological_benchmark'), '/tmp/digest-doflow-deps']
 from decision_aligned_doflow import DecisionAlignedDoFlow, cached_condition_sample
 from shared_neighbor_policy import state_features, recommend_blended
 from shared_recommender import recommend_scores

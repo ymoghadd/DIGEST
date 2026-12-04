@@ -22,8 +22,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
 sys.path.insert(0,str(ROOT/"comparisons/food_recommendation_augmented"))
 sys.path.insert(0,str(ROOT/"scripts"))
-from gbdt.synthetic import selected2d
-from gbdt.synthetic.serving_scaled_v4_simulator import Simulator
+from digest.synthetic import selected2d
+from digest.synthetic.serving_scaled_v4_simulator import Simulator
 from generate_selected2d_confirmatory_v4 import generate, SOURCE_SEEDS
 from run_g_transformer_multistep_comparison import latent_patients, vectorized_oracle_rollout, HORIZON
 
@@ -285,7 +285,7 @@ def main():
       "evidence_status":"Exploratory: previously examined cohorts." if args.cohort_set=="exploratory" else "Independent confirmation: fresh seeds not used by earlier model comparisons.",
       "seeds":list(SEEDS),"scenarios":list(SCENARIOS),"source_template_seed_by_cohort_seed":{str(s):SOURCE_SEEDS[i%3] for i,s in enumerate(SEEDS)},
       "split":"Manifest-defined 70/15/15 patient-disjoint split; identical patient IDs for every ablation in a cohort.",
-      "full_model":"The official gbdt.synthetic.selected2d Selected 2D action-centered transition with exposure memory and five patient-response directions; no separate innovation AR(1) correction.",
+      "full_model":"The official digest.synthetic.selected2d Selected 2D action-centered transition with exposure memory and five patient-response directions; no separate innovation AR(1) correction.",
       "selection":"For each cohort, the full model's decay/ridge/prior setting is selected using factual validation MSE only (reused from the frozen official run in the exploratory batch; selected from the declared compact grid in the fresh batch). Each ablation changes one component and inherits those validation-selected settings, controlling regularization. Ridge alpha is selected by factual validation MSE. No oracle outcome is accessed before predictions are frozen.",
       "tuning_grid":"Full model grid: decay fixed at 0.7 (previously selected in all 45 development cohorts), ridge precision in {10,100}, patient-prior multiplier in {1,50}. Ablations inherit the full-model setting. Ridge-personalization alpha in {0.01,0.1,1,10,100}.",
       "patient_directions":"Reduced variants use the top k PCA directions of the fixed standardized five-column food-response catalog; population food features are unchanged.",

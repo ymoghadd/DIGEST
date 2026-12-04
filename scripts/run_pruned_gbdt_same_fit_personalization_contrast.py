@@ -20,7 +20,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as model
+from digest.synthetic import pruned_digest_nutrition_fodmap_v5 as model
 
 BASE = ROOT / "comparisons/food_recommendation_augmented"
 CATALOG = json.loads((BASE / "dataset_nutrition_fodmap_v5/food_catalog.json").read_text())

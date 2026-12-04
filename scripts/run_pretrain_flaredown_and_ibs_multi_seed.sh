@@ -208,7 +208,7 @@ PY
 if run_step 1; then
   echo "[1/6] Pretraining temporal AI4FoodDB model"
   pretrain_cmd=(
-    python -m gbdt.analysis
+    python -m digest.analysis
     --output-dir "$PRETRAIN_OUTPUT_DIR" \
     --ai4fooddb-only \
     --temporal-ai4fooddb \
@@ -242,7 +242,7 @@ if run_step 2; then
       seed_flaredown_dir="$variant_flaredown_dir/model_seed_${model_seed}"
       echo "    - variant ${variant}, model seed ${model_seed}: fine-tuning"
       flaredown_cmd=(
-        python -m gbdt.transfer
+        python -m digest.transfer
         --pretrained-model "$PRETRAIN_MODEL_PATH"
         --target-cohort flaredown
         --flaredown-root "$FLAREDOWN_ROOT"
@@ -317,7 +317,7 @@ if run_step 3; then
     echo "  - Flaredown variant ${variant}: evaluating held-out test patients"
     variant_flaredown_dir="$FLAREDOWN_OUTPUT_ROOT/$variant"
     flaredown_compare_cmd=(
-      python -m gbdt.transfer_eval compare-flaredown-suite
+      python -m digest.transfer_eval compare-flaredown-suite
       --suite-dir "$variant_flaredown_dir"
     )
     if [[ "$FLAREDOWN_COMPARE_ADAPT_PATIENTS" == "1" && "$ADAPT_PATIENTS" == "1" ]]; then
@@ -353,7 +353,7 @@ for variant in "${coupling_variant_array[@]}"; do
 
     if run_step 4; then
       echo "  - IBS variant ${variant}, split seed ${seed}: writing patient-level split manifest"
-      python -m gbdt.data_sources \
+      python -m digest.data_sources \
         --write-ibs-split-manifest "$manifest_path" \
         --ibs-root "$IBS_ROOT" \
         --ibs-train-ratio "$IBS_TRAIN_RATIO" \
@@ -362,7 +362,7 @@ for variant in "${coupling_variant_array[@]}"; do
 
       echo "  - IBS variant ${variant}, split seed ${seed}: fine-tuning on train, validating on validation, testing on held-out patients"
       ibs_transfer_cmd=(
-        python -m gbdt.transfer
+        python -m digest.transfer
         --pretrained-model "$PRETRAIN_MODEL_PATH"
         --target-cohort ibs_multi_omics
         --split-manifest "$manifest_path"
@@ -418,7 +418,7 @@ for variant in "${coupling_variant_array[@]}"; do
     if run_step 5; then
       echo "  - IBS variant ${variant}, split seed ${seed}: comparing against ablations and baselines on held-out test patients"
       ibs_compare_cmd=(
-        python -m gbdt.transfer_eval compare
+        python -m digest.transfer_eval compare
         --model "$run_dir/best_model.json"
         --split-manifest "$manifest_path"
         --ibs-root "$IBS_ROOT"
@@ -439,7 +439,7 @@ for variant in "${coupling_variant_array[@]}"; do
 
   if run_step 5; then
     echo "[5/6] Aggregating IBS held-out evaluation across split seeds for variant ${variant}"
-    python -m gbdt.transfer_eval aggregate-compare \
+    python -m digest.transfer_eval aggregate-compare \
       "${ibs_compare_args[@]}" \
       --output "$variant_ibs_root/aggregate_compare.json"
   else
@@ -449,13 +449,13 @@ done
 
 if run_step 6; then
   echo "[6/6] Writing rerunnable main results reports"
-  python -m gbdt.transfer_eval main-results-report \
+  python -m digest.transfer_eval main-results-report \
     --dataset flaredown \
     --suite-root "$FLAREDOWN_OUTPUT_ROOT" \
     --output-json "$FLAREDOWN_OUTPUT_ROOT/main_results_report.json" \
     --output-markdown "$FLAREDOWN_OUTPUT_ROOT/main_results_report.md" \
     --output-csv "$FLAREDOWN_OUTPUT_ROOT/main_results_baseline_table.csv"
-  python -m gbdt.transfer_eval main-results-report \
+  python -m digest.transfer_eval main-results-report \
     --dataset ibs \
     --suite-root "$IBS_OUTPUT_ROOT" \
     --output-json "$IBS_OUTPUT_ROOT/main_results_report.json" \

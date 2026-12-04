@@ -17,10 +17,10 @@ BASE=ROOT/'comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5
 ABL=BASE/'gbdt_ablations'
 PRUNED=BASE/'gbdt_pruned_components_comparison'
 ABL_KEYS=('full_selected2d','no_ekf','online_ridge','no_food_state','linear_food','no_exposure_memory','no_fodmap','no_baseline_drivers')
-ORDER=('full_selected2d','pruned_gbdt','no_ekf','online_ridge','no_food_state','linear_food','no_exposure_memory','no_fodmap','no_baseline_drivers')
+ORDER=('full_selected2d','pruned_digest','no_ekf','online_ridge','no_food_state','linear_food','no_exposure_memory','no_fodmap','no_baseline_drivers')
 LABELS={
  'full_selected2d':'Full Selected 2D (historical)',
- 'pruned_gbdt':'Pruned GBDT (online ridge)',
+ 'pruned_digest':'Pruned GBDT (online ridge)',
  'no_ekf':'No EKF / personalization',
  'online_ridge':'Online ridge instead of EKF',
  'no_food_state':'No food × state interactions',
@@ -29,7 +29,7 @@ LABELS={
  'no_fodmap':'No FODMAP features',
  'no_baseline_drivers':'No baseline drivers',
 }
-COLORS={'full_selected2d':'#4c78a8','pruned_gbdt':'#2a9d8f','no_ekf':'#f58518','online_ridge':'#e45756','no_food_state':'#72b7b2','linear_food':'#54a24b','no_exposure_memory':'#b279a2','no_fodmap':'#9d755d','no_baseline_drivers':'#ff9da6'}
+COLORS={'full_selected2d':'#4c78a8','pruned_digest':'#2a9d8f','no_ekf':'#f58518','online_ridge':'#e45756','no_food_state':'#72b7b2','linear_food':'#54a24b','no_exposure_memory':'#b279a2','no_fodmap':'#9d755d','no_baseline_drivers':'#ff9da6'}
 METRICS=(('top1_agreement','Top-1 agreement (%)',True),('top3_inclusion','Top-3 inclusion (%)',True),('top5_inclusion','Top-5 shortlist inclusion (%)',True),('top1_regret','Top-1 regret',False),('factual_mse','Factual MSE',False))
 PRUNED_MAP={'top1_agreement':'top1','top3_inclusion':'top3','top5_inclusion':'top5','top1_regret':'regret','factual_mse':'factual_mse'}
 
@@ -45,14 +45,15 @@ def main():
         if af[cohort]['test_patient_ids']!=pf[cohort]['test_patient_ids']:
             raise RuntimeError(f'Test patient split mismatch: {cohort}')
     absolute={}
-    source=pr['absolute_metrics_seed_cluster_bootstrap']['gbdt_pruned']
-    absolute['pruned_gbdt']={m:{'estimate':source[PRUNED_MAP[m]]['mean'],'ci95':source[PRUNED_MAP[m]]['ci95']} for m,_,_ in METRICS}
+    source_key = 'digest_pruned' if 'digest_pruned' in pr['absolute_metrics_seed_cluster_bootstrap'] else 'gbdt_pruned'
+    source=pr['absolute_metrics_seed_cluster_bootstrap'][source_key]
+    absolute['pruned_digest']={m:{'estimate':source[PRUNED_MAP[m]]['mean'],'ci95':source[PRUNED_MAP[m]]['ci95']} for m,_,_ in METRICS}
     for model_key in ABL_KEYS:
         absolute[model_key]=report['aggregate'][model_key]
     # Paired cluster differences: Pruned GBDT minus each existing ablation.
     seed_abl={r['model']:{int(r['seed']):r for r in report['per_seed_cluster'] if r['model']==r['model']} for r in []}
     seed_abl={k:{int(r['seed']):r for r in report['per_seed_cluster'] if r['model']==k} for k in ABL_KEYS}
-    seed_pr={int(seed):vals['gbdt_pruned'] for seed,vals in pr['per_seed_cluster_metrics'].items()}
+    seed_pr={int(seed):vals[source_key] for seed,vals in pr['per_seed_cluster_metrics'].items()}
     seeds=sorted(seed_pr)
     paired={}
     rng=np.random.default_rng(20261028)
@@ -69,7 +70,7 @@ def main():
     paired['full_selected2d']={m:{'estimate':p_vs_full[PRUNED_MAP[m]]['mean'],'ci95':p_vs_full[PRUNED_MAP[m]]['ci95'],'per_seed_differences':[
         seed_pr[s][PRUNED_MAP[m]]-seed_abl['full_selected2d'][s][m] for s in seeds]} for m,_,_ in METRICS}
     details={'status':'Post-selection development comparison on the same 45 examined cohorts; not independent confirmation.','cohorts':45,'seed_clusters':seeds,'split_check':'Pruned GBDT and ablation test patient IDs match for every cohort.','selection':'Pruned GBDT population ridge and online-ridge penalties selected by factual validation probability MSE; its architecture was selected after oracle-scored ablations on these same cohorts.','absolute_seed_cluster_summary':absolute,'paired_pruned_minus_ablation':paired}
-    (ABL/'pruned_gbdt_reference.json').write_text(json.dumps(details,indent=2)+'\n')
+    (ABL/'pruned_digest_reference.json').write_text(json.dumps(details,indent=2)+'\n')
     # Absolute metric levels with seed-cluster intervals.
     fig,axes=plt.subplots(1,5,figsize=(24,5.7))
     for ax,(metric,title,percent) in zip(axes,METRICS):
@@ -116,7 +117,7 @@ def main():
     for ax,(metric,title,percent) in zip(axes,METRICS):
         scale=100 if percent else 1
         for yi,key in enumerate(variants):
-            if key=='pruned_gbdt': item=paired['full_selected2d'][metric]
+            if key=='pruned_digest': item=paired['full_selected2d'][metric]
             else: item=report['paired_vs_full_selected2d'][key][metric]
             point=item['estimate']*scale;low,high=np.asarray(item['ci95'])*scale
             ax.errorbar(point,yi,xerr=[[point-low],[high-point]],fmt='o',color=COLORS[key],capsize=3)
@@ -126,7 +127,7 @@ def main():
     # Add a clearly marked absolute-level row and a paired-difference row to the README.
     readme=ABL/'README.md'; text=readme.read_text()
     text=text.replace('# Selected 2D v5 GBDT ablations','# Nutrition/FODMAP v5 ablations and Pruned GBDT comparison',1)
-    intro='''\n## Pruned GBDT comparison\n\nThe overview charts now add **Pruned GBDT (online ridge)** as a separate architecture comparison against the historical full Selected 2D model and its ablations. It is not itself a single-component ablation. Both result sets use the same 45 cohorts and test patient IDs, verified from their saved selection manifests. Pruned GBDT was selected after these cohorts had already been oracle-scored during ablation development, so the comparison is post-selection development evidence, not independent confirmation. No models were rerun for this chart update.\n\nOn these cohorts, Pruned GBDT has the highest aggregate mean top-1 agreement (38.5%), top-3 inclusion (67.9%), and top-5 inclusion (79.0%), and the lowest mean top-1 regret (0.02433) and factual MSE (0.011290) among the plotted full model and variants. This ranks the observed means; it does not establish universal superiority. Paired seed-cluster contrasts with the individual variants are saved in `pruned_gbdt_reference.json`; some intervals include zero.\n\n| Model | Top-1 | Top-3 | Top-5 | Regret | Factual MSE |\n|---|---:|---:|---:|---:|---:|\n| Pruned GBDT (online ridge) | 38.5% [32.9, 44.2] | 67.9% [63.5, 72.4] | 79.0% [75.3, 82.7] | 0.02433 [0.01888, 0.02991] | 0.011290 [0.010722, 0.011896] |\n| Historical full Selected 2D | 32.9% [29.1, 36.9] | 60.1% [56.0, 64.4] | 72.3% [68.7, 76.0] | 0.02727 [0.02183, 0.03281] | 0.011948 [0.011448, 0.012503] |\n\n'''
+    intro='''\n## Pruned GBDT comparison\n\nThe overview charts now add **Pruned GBDT (online ridge)** as a separate architecture comparison against the historical full Selected 2D model and its ablations. It is not itself a single-component ablation. Both result sets use the same 45 cohorts and test patient IDs, verified from their saved selection manifests. Pruned GBDT was selected after these cohorts had already been oracle-scored during ablation development, so the comparison is post-selection development evidence, not independent confirmation. No models were rerun for this chart update.\n\nOn these cohorts, Pruned GBDT has the highest aggregate mean top-1 agreement (38.5%), top-3 inclusion (67.9%), and top-5 inclusion (79.0%), and the lowest mean top-1 regret (0.02433) and factual MSE (0.011290) among the plotted full model and variants. This ranks the observed means; it does not establish universal superiority. Paired seed-cluster contrasts with the individual variants are saved in `pruned_digest_reference.json`; some intervals include zero.\n\n| Model | Top-1 | Top-3 | Top-5 | Regret | Factual MSE |\n|---|---:|---:|---:|---:|---:|\n| Pruned GBDT (online ridge) | 38.5% [32.9, 44.2] | 67.9% [63.5, 72.4] | 79.0% [75.3, 82.7] | 0.02433 [0.01888, 0.02991] | 0.011290 [0.010722, 0.011896] |\n| Historical full Selected 2D | 32.9% [29.1, 36.9] | 60.1% [56.0, 64.4] | 72.3% [68.7, 76.0] | 0.02727 [0.02183, 0.03281] | 0.011948 [0.011448, 0.012503] |\n\n'''
     if '## Pruned GBDT comparison' not in text:
         pos=text.index('\n## Results')
         text=text[:pos]+intro+text[pos:]

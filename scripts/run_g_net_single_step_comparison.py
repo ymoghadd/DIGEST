@@ -14,7 +14,7 @@ import numpy as np
 import torch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
-from gbdt.synthetic.g_net import fit_predict
+from digest.synthetic.g_net import fit_predict
 HERE=ROOT/"comparisons/food_recommendation_augmented"
 DATA=HERE/"dataset_serving_scaled_v4_selected2d_confirmatory"
 RESULTS=HERE/"results_selected2d_confirmatory_v4/single_step_results"
@@ -30,7 +30,7 @@ def load(key):
     with np.load(d/"observed.npz") as z: return d,m,z["raw"],z["contexts"],z["actions"]
 def main():
     OUT.mkdir(parents=True,exist_ok=True); PRED.mkdir(exist_ok=True)
-    protocol={"model":"G-Net-style one-step adaptation","implementation":"Local unidirectional LSTM history encoder and candidate-food Gaussian outcome head in src/gbdt/synthetic/g_net.py; not the upstream repository's training/data pipeline.","cohorts":"Same saved 45 cohorts, seeds 202701-202715 in No Predictive, Weak, Moderate; manifest-defined 70/15/15 patient splits.","training":"Factual transition Gaussian likelihood; grid and stopping epoch selected by validation factual probability MSE only.","prediction":"Candidate-food next-outcome means at each test decision; each factual next outcome is scored before any update from that outcome.","grid":list(GRID),"oracle_access":"All test prediction arrays are frozen and hashed before oracle.npz is opened.","test_reuse":"Previously examined cohorts; retrospective diagnostic, not independent final-test evidence."}
+    protocol={"model":"G-Net-style one-step adaptation","implementation":"Local unidirectional LSTM history encoder and candidate-food Gaussian outcome head in src/digest/synthetic/g_net.py; not the upstream repository's training/data pipeline.","cohorts":"Same saved 45 cohorts, seeds 202701-202715 in No Predictive, Weak, Moderate; manifest-defined 70/15/15 patient splits.","training":"Factual transition Gaussian likelihood; grid and stopping epoch selected by validation factual probability MSE only.","prediction":"Candidate-food next-outcome means at each test decision; each factual next outcome is scored before any update from that outcome.","grid":list(GRID),"oracle_access":"All test prediction arrays are frozen and hashed before oracle.npz is opened.","test_reuse":"Previously examined cohorts; retrospective diagnostic, not independent final-test evidence."}
     (OUT/"protocol.json").write_text(json.dumps(protocol,indent=2)+"\n")
     frozen={"protocol_sha256":digest(OUT/"protocol.json"),"oracle_scored":False,"cohorts":{}}
     # Fit/freeze all test predictions without reading oracle data.

@@ -20,7 +20,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as model
+from digest.synthetic import pruned_digest_nutrition_fodmap_v5 as model
 
 BASE = ROOT / "comparisons/food_recommendation_augmented"
 DATA = BASE / "dataset_nutrition_fodmap_v5"
@@ -31,7 +31,7 @@ SEEDS = tuple(range(303101, 303116))
 RIDGES = (10.0, 100.0)
 PATIENT_LAMBDAS = (1.0, 10.0, 100.0, 1000.0)
 VARIANTS = (
-    "pruned_gbdt",
+    "pruned_digest",
     "no_patient_personalization",
     "no_food_context",
     "linear_food_only",
@@ -42,7 +42,7 @@ VARIANTS = (
     "no_baseline_drivers",
 )
 LABELS = {
-    "pruned_gbdt": "Pruned GBDT (full)",
+    "pruned_digest": "Pruned GBDT (full)",
     "no_patient_personalization": "No patient personalization",
     "no_food_context": "No food × context",
     "linear_food_only": "Linear food terms only",
@@ -53,7 +53,7 @@ LABELS = {
     "no_baseline_drivers": "No baseline drivers",
 }
 COLORS = {
-    "pruned_gbdt": "#2a9d8f", "no_patient_personalization": "#f58518",
+    "pruned_digest": "#2a9d8f", "no_patient_personalization": "#f58518",
     "no_food_context": "#72b7b2", "linear_food_only": "#54a24b",
     "no_positive_part": "#e45756", "no_squared_food_terms": "#b279a2",
     "no_pairwise_food_terms": "#9d755d", "no_fodmap_features": "#ff9da6",
@@ -212,7 +212,7 @@ def main():
         "cohorts": cohorts,
         "split_protocol": "Reuse the exact train/validation/test patient indices from each v5 cohort manifest; verify test IDs against the saved Pruned GBDT run.",
         "selection": "For each variant and cohort, select population ridge from {10, 100} and, when personalization is enabled, online-ridge lambda from {1, 10, 100, 1000}, using validation factual probability MSE averaged across GI and MH. No oracle values are used for fitting or selection.",
-        "ablations": {k: LABELS[k] for k in VARIANTS if k != "pruned_gbdt"},
+        "ablations": {k: LABELS[k] for k in VARIANTS if k != "pruned_digest"},
         "primary_features": feature_names,
         "oracle_protocol": "Freeze and hash every cohort's predictions before scoring; read each cohort oracle once after all predictions are frozen.",
         "outputs": "Cohort predictions, exact selection settings, per-cohort/per-seed metrics, aggregate intervals, and prediction shifts relative to Pruned GBDT are saved in this folder.",
@@ -237,7 +237,7 @@ def main():
                 full_ids = z["patient_ids"].astype(int)
             if not np.array_equal(test, full_ids):
                 raise RuntimeError(f"Pruned prediction file test IDs mismatch for {key}")
-            preds = {"pruned_gbdt": full_pred}
+            preds = {"pruned_digest": full_pred}
             cohort_meta = {"test_patient_ids": test.tolist(),
                            "source_pruned_prediction_sha256": sha256(full_path),
                            "variants": {}}
@@ -294,12 +294,12 @@ def main():
                 record = {"cohort": key, "scenario": scenario, "seed": seed, "variant": variant}
                 record.update({m: float(np.mean(x)) for m, x in scores.items()})
                 per_cohort.append(record)
-                if variant == "pruned_gbdt":
+                if variant == "pruned_digest":
                     continue
-                delta = pred.astype(float) - arrays["pruned_gbdt"].astype(float)
+                delta = pred.astype(float) - arrays["pruned_digest"].astype(float)
                 shift = np.abs(delta).mean(axis=(0, 1, 2)) * 100
                 burden_shift = np.abs(delta.mean(axis=-1)).mean() * 100
-                choice_ref = arrays["pruned_gbdt"].mean(axis=-1).argmin(axis=-1)
+                choice_ref = arrays["pruned_digest"].mean(axis=-1).argmin(axis=-1)
                 choice_alt = pred.mean(axis=-1).argmin(axis=-1)
                 entry = {"mean_abs_gi_probability_shift_pp": float(shift[0]),
                          "mean_abs_mh_probability_shift_pp": float(shift[1]),
@@ -337,7 +337,7 @@ def main():
                "n_seed_clusters": len(SEEDS), "n_cohorts": len(cohorts),
                "test_patients": 675, "test_decisions": 19575,
                "aggregate_seed_cluster": aggregate,
-               "paired_sensitivity_vs_pruned_gbdt": sensitivity,
+               "paired_sensitivity_vs_pruned_digest": sensitivity,
                "per_cohort": per_cohort}
     (OUT / "report.json").write_text(json.dumps(summary, indent=2) + "\n")
 

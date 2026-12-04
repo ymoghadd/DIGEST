@@ -10,7 +10,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.analysis import (
+from digest.analysis import (
     _build_test_recommendation_report,
     _plot_losses,
     _write_epoch_loss_log,
@@ -18,8 +18,8 @@ from gbdt.analysis import (
     split_by_patient,
     train_with_curves,
 )
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
 
 
 def _trajectories() -> list[PatientTrajectory]:
@@ -178,7 +178,7 @@ class AnalysisTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             loss_plot = _plot_losses(curve, Path(tmpdir))
             loss_log = _write_epoch_loss_log(curve, Path(tmpdir))
-            from gbdt.analysis import _write_lr_attempt_log
+            from digest.analysis import _write_lr_attempt_log
             lr_attempt_log = _write_lr_attempt_log(curve, Path(tmpdir))
             report = _build_test_recommendation_report(model, split.test, Path(tmpdir), llm_client=None, max_patients=1)
 
@@ -288,16 +288,16 @@ class AnalysisTest(unittest.TestCase):
         model, curve = train_with_curves(split.train, split.validation, split.test, _knowledge_graph(), epochs=2)
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
-                patch("gbdt.analysis.load_nhanes_population_dataset", return_value=trajectories),
-                patch("gbdt.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
+                patch("digest.analysis.load_nhanes_population_dataset", return_value=trajectories),
+                patch("digest.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
                 patch(
-                    "gbdt.analysis.load_foodb_food_items",
+                    "digest.analysis.load_foodb_food_items",
                     return_value=[
                         FoodItem("c1", "candidate1", {"lactose": 1.0}),
                         FoodItem("c2", "candidate2", {"epa": 1.0}),
                     ],
                 ),
-                patch("gbdt.analysis.train_with_curves", return_value=(model, curve)),
+                patch("digest.analysis.train_with_curves", return_value=(model, curve)),
             ):
                 artifacts = run_full_analysis(
                     Path(tmpdir) / "analysis",
@@ -362,10 +362,10 @@ class AnalysisTest(unittest.TestCase):
         model, curve = train_with_curves(split.train, split.validation, split.test, _knowledge_graph(), epochs=2)
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
-                patch("gbdt.analysis.load_flaredown_population_dataset", return_value=trajectories) as load_flaredown,
-                patch("gbdt.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
-                patch("gbdt.analysis.load_foodb_food_items", return_value=[]),
-                patch("gbdt.analysis.train_with_curves", return_value=(model, curve)),
+                patch("digest.analysis.load_flaredown_population_dataset", return_value=trajectories) as load_flaredown,
+                patch("digest.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
+                patch("digest.analysis.load_foodb_food_items", return_value=[]),
+                patch("digest.analysis.train_with_curves", return_value=(model, curve)),
             ):
                 artifacts = run_full_analysis(
                     Path(tmpdir) / "analysis_flaredown",
@@ -404,12 +404,12 @@ class AnalysisTest(unittest.TestCase):
         model, curve = train_with_curves(split.train, split.validation, split.test, _knowledge_graph(), epochs=1)
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
-                patch("gbdt.analysis.load_ibs_multi_omics_population_dataset", return_value=trajectories) as load_ibs,
-                patch("gbdt.analysis.load_flaredown_population_dataset") as load_flaredown,
-                patch("gbdt.analysis.load_ai4fooddb_temporal_population_dataset") as load_ai4fooddb_temporal,
-                patch("gbdt.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
-                patch("gbdt.analysis.load_foodb_food_items", return_value=[]),
-                patch("gbdt.analysis.train_with_curves", return_value=(model, curve)),
+                patch("digest.analysis.load_ibs_multi_omics_population_dataset", return_value=trajectories) as load_ibs,
+                patch("digest.analysis.load_flaredown_population_dataset") as load_flaredown,
+                patch("digest.analysis.load_ai4fooddb_temporal_population_dataset") as load_ai4fooddb_temporal,
+                patch("digest.analysis.MechanisticKnowledgeGraph.from_foodb_compounds", return_value=_knowledge_graph()),
+                patch("digest.analysis.load_foodb_food_items", return_value=[]),
+                patch("digest.analysis.train_with_curves", return_value=(model, curve)),
             ):
                 artifacts = run_full_analysis(
                     Path(tmpdir) / "analysis_ibs",

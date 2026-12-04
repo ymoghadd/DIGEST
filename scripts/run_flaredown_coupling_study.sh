@@ -56,7 +56,7 @@ for horizon in "${coupling_horizon_array[@]}"; do
     mkdir -p "$run_dir"
     echo "Flaredown train/validation/test: horizon ${horizon}, coupling variant ${variant}"
     cmd=(
-      python -m gbdt.analysis
+      python -m digest.analysis
       --output-dir "$run_dir"
       --flaredown-only
       --flaredown-root "$FLAREDOWN_ROOT"

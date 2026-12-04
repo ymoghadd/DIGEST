@@ -5,9 +5,9 @@ import json
 from math import sqrt
 from pathlib import Path
 
-from gbdt.model import JointSymptomRiskModel
-from gbdt.synthetic.simulator import load_observed
-from gbdt.synthetic.evaluation import (
+from digest.model import JointSymptomRiskModel
+from digest.synthetic.simulator import load_observed
+from digest.synthetic.evaluation import (
     ADAPTATION_WINDOW, _estimate_population_food_response_prior,
     _food_response_candidates, _food_response_loss_trace, _select_food_response_scale,
 )

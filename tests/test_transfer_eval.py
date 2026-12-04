@@ -13,9 +13,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.evaluation import EvaluationSummary, PairedTestResult
-from gbdt.transfer import TransferArtifacts, TransferCurve, _evaluation_method_prefix
-from gbdt.transfer_eval import (
+from digest.evaluation import EvaluationSummary, PairedTestResult
+from digest.transfer import TransferArtifacts, TransferCurve, _evaluation_method_prefix
+from digest.transfer_eval import (
     _coupling_delta_report,
     aggregate_compare_runs,
     compare_flaredown_model,
@@ -144,9 +144,9 @@ class TransferEvalTest(unittest.TestCase):
                 return path
 
             with (
-                patch("gbdt.transfer_eval.write_ibs_multi_omics_split_manifest", side_effect=manifest),
-                patch("gbdt.transfer_eval.fine_tune_transfer_model", side_effect=lambda **kwargs: _artifacts(root, f"finetuned_{Path(kwargs['output_dir']).parent.name}")) as fine_tuned,
-                patch("gbdt.transfer_eval.train_transfer_model_from_scratch", side_effect=lambda **kwargs: _artifacts(root, f"scratch_{Path(kwargs['output_dir']).parent.name}")) as scratch,
+                patch("digest.transfer_eval.write_ibs_multi_omics_split_manifest", side_effect=manifest),
+                patch("digest.transfer_eval.fine_tune_transfer_model", side_effect=lambda **kwargs: _artifacts(root, f"finetuned_{Path(kwargs['output_dir']).parent.name}")) as fine_tuned,
+                patch("digest.transfer_eval.train_transfer_model_from_scratch", side_effect=lambda **kwargs: _artifacts(root, f"scratch_{Path(kwargs['output_dir']).parent.name}")) as scratch,
             ):
                 summary_path = run_transfer_suite(
                     pretrained_model_path=root / "pretrained.json",
@@ -172,8 +172,8 @@ class TransferEvalTest(unittest.TestCase):
             suite_summary.write_text("{}\n", encoding="utf-8")
 
             with (
-                patch("gbdt.transfer_eval.FrozenHuggingFaceRecommendationClient", return_value="stub-llm"),
-                patch("gbdt.transfer_eval.run_transfer_suite", return_value=suite_summary) as run_suite,
+                patch("digest.transfer_eval.FrozenHuggingFaceRecommendationClient", return_value="stub-llm"),
+                patch("digest.transfer_eval.run_transfer_suite", return_value=suite_summary) as run_suite,
             ):
                 exit_code = main(
                     [
@@ -374,7 +374,7 @@ class TransferEvalTest(unittest.TestCase):
                 )
                 return out
 
-            with patch("gbdt.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
+            with patch("digest.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
                 output = compare_flaredown_suite(suite_dir=suite_dir, adapt_patients=False)
 
             result = json.loads(output.read_text(encoding="utf-8"))
@@ -423,7 +423,7 @@ class TransferEvalTest(unittest.TestCase):
                 self.assertFalse(kwargs["adapt_patients"])
                 return out
 
-            with patch("gbdt.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
+            with patch("digest.transfer_eval.compare_flaredown_model", side_effect=fake_compare_flaredown_model):
                 compare_flaredown_suite(suite_dir=suite_dir, adapt_patients=False)
 
     def test_compare_flaredown_model_reports_stage_progress(self) -> None:
@@ -450,22 +450,22 @@ class TransferEvalTest(unittest.TestCase):
             stdout = io.StringIO()
 
             with (
-                patch("gbdt.transfer_eval.load_flaredown_population_dataset", return_value=[fake_trajectory]),
+                patch("digest.transfer_eval.load_flaredown_population_dataset", return_value=[fake_trajectory]),
                 patch(
-                    "gbdt.transfer_eval._split_trajectories_by_patient_lists",
+                    "digest.transfer_eval._split_trajectories_by_patient_lists",
                     return_value=([fake_trajectory], [fake_trajectory], [fake_trajectory]),
                 ),
-                patch("gbdt.transfer_eval.JointSymptomRiskModel.load", return_value=fake_model),
-                patch("gbdt.transfer_eval._transition_applicability_diagnostics", return_value={"transition_count": 1}),
+                patch("digest.transfer_eval.JointSymptomRiskModel.load", return_value=fake_model),
+                patch("digest.transfer_eval._transition_applicability_diagnostics", return_value={"transition_count": 1}),
                 patch(
-                    "gbdt.transfer_eval.compare_models",
+                    "digest.transfer_eval.compare_models",
                     side_effect=lambda trajectories, models, adapt_patients=True, **kwargs: {
                         name: _summary(name) for name in models
                     },
                 ),
-                patch("gbdt.transfer_eval.ablate_joint_model", side_effect=lambda model, **kwargs: f"ablated-{next(iter(kwargs))}"),
+                patch("digest.transfer_eval.ablate_joint_model", side_effect=lambda model, **kwargs: f"ablated-{next(iter(kwargs))}"),
                 patch(
-                    "gbdt.transfer_eval.benchmark_significance",
+                    "digest.transfer_eval.benchmark_significance",
                     return_value=PairedTestResult(statistic=0.0, p_value=1.0, n_pairs=1),
                 ),
                 patch("sys.stdout", new=stdout),
@@ -488,7 +488,7 @@ class TransferEvalTest(unittest.TestCase):
             root = Path(tmpdir)
             output = root / "compare.json"
 
-            with patch("gbdt.transfer_eval.compare_flaredown_model", return_value=output) as compare:
+            with patch("digest.transfer_eval.compare_flaredown_model", return_value=output) as compare:
                 exit_code = main(
                     [
                         "compare-flaredown",
@@ -509,7 +509,7 @@ class TransferEvalTest(unittest.TestCase):
             root = Path(tmpdir)
             output = root / "compare.json"
 
-            with patch("gbdt.transfer_eval.compare_flaredown_model", return_value=output) as compare:
+            with patch("digest.transfer_eval.compare_flaredown_model", return_value=output) as compare:
                 exit_code = main(
                     [
                         "compare-flaredown",
@@ -530,7 +530,7 @@ class TransferEvalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             output = root / "compare_suite_summary.json"
-            with patch("gbdt.transfer_eval.compare_flaredown_suite", return_value=output) as compare:
+            with patch("digest.transfer_eval.compare_flaredown_suite", return_value=output) as compare:
                 exit_code = main(
                     [
                         "compare-flaredown-suite",
@@ -563,7 +563,7 @@ class TransferEvalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             output = root / "compare_trained.json"
-            with patch("gbdt.transfer_eval.compare_flaredown_trained_models", return_value=output) as compare:
+            with patch("digest.transfer_eval.compare_flaredown_trained_models", return_value=output) as compare:
                 exit_code = main(
                     [
                         "compare-flaredown-trained",

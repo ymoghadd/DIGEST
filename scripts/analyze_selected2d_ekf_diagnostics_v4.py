@@ -24,7 +24,7 @@ RESULTS = HERE / "results_selected2d_confirmatory_v4" / "single_step_results"
 OUT = RESULTS / "ekf_uncertainty_adaptation"
 CATALOG = HERE / "dataset_serving_scaled_v4" / "food_catalog.json"
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import selected2d
+from digest.synthetic import selected2d
 
 SCENARIOS = ("no_predictive", "weak", "moderate")
 SEEDS = tuple(range(202701, 202716))

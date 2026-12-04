@@ -12,7 +12,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.data_sources import (  # noqa: E402
+from digest.data_sources import (  # noqa: E402
     AccessMode,
     default_data_root,
     download_dataset,
@@ -30,7 +30,7 @@ from gbdt.data_sources import (  # noqa: E402
     write_catalog_json,
     write_ibs_multi_omics_split_manifest,
 )
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState  # noqa: E402
+from digest.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState  # noqa: E402
 
 
 class DataSourcesTest(unittest.TestCase):
@@ -377,7 +377,7 @@ class DataSourcesTest(unittest.TestCase):
                 for patient_id in ("10007539", "10007540", "10007541")
             ]
 
-            with patch("gbdt.data_sources.load_ibs_multi_omics_population_dataset", return_value=trajectories):
+            with patch("digest.data_sources.load_ibs_multi_omics_population_dataset", return_value=trajectories):
                 manifest_path = write_ibs_multi_omics_split_manifest(
                     Path(tmpdir) / "ibs_split.json",
                     root_dir=root,
@@ -481,7 +481,7 @@ class DataSourcesTest(unittest.TestCase):
             ai4food_root.mkdir()
             self._write_ai4fooddb_fixture(ai4food_root)
 
-            with patch("gbdt.data_sources.load_nhanes_population_dataset", return_value=["nhanes"]):
+            with patch("digest.data_sources.load_nhanes_population_dataset", return_value=["nhanes"]):
                 combined = load_augmented_population_dataset(
                     nhanes_root_dir="ignored",
                     ai4fooddb_root_dir=ai4food_root,

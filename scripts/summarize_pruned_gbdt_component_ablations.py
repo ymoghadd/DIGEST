@@ -26,19 +26,20 @@ def main():
     report_path = OUT / "report.json"
     report = json.loads(report_path.read_text())
     rows = list(csv.DictReader((OUT / "per_seed_cluster_metrics.csv").open()))
-    by_variant = {k:{} for k in ("pruned_gbdt", *LABELS)}
+    by_variant = {k:{} for k in ("pruned_digest", "pruned_gbdt", *LABELS)}
     for row in rows:
-        by_variant[row["variant"]][int(row["seed"])] = {m:float(row[m]) for m in METRICS}
-    seeds = sorted(by_variant["pruned_gbdt"])
+        variant = "pruned_digest" if row["variant"] == "pruned_gbdt" else row["variant"]
+        by_variant[variant][int(row["seed"])] = {m:float(row[m]) for m in METRICS}
+    seeds = sorted(by_variant["pruned_digest"] or by_variant["pruned_gbdt"])
     rng = np.random.default_rng(20261030)
     paired = {}
     for variant in LABELS:
         paired[variant] = {}
         for metric in METRICS:
-            delta = np.asarray([by_variant[variant][s][metric] - by_variant["pruned_gbdt"][s][metric] for s in seeds])
+            delta = np.asarray([by_variant[variant][s][metric] - by_variant["pruned_digest"][s][metric] for s in seeds])
             sample = delta[rng.integers(0, len(delta), size=(20000, len(delta)))].mean(axis=1)
             paired[variant][metric] = {"mean":float(delta.mean()), "ci95":[float(x) for x in np.quantile(sample,[.025,.975])], "per_seed_differences":delta.tolist()}
-    report["paired_differences_vs_pruned_gbdt"] = paired
+    report["paired_differences_vs_pruned_digest"] = paired
     report_path.write_text(json.dumps(report, indent=2) + "\n")
 
     fig, axes = plt.subplots(1, 5, figsize=(22, 6.4))
@@ -102,8 +103,8 @@ def main():
         plt.close(fig)
 
     # Paper-friendly split of the five-panel absolute-metric overview.
-    order = ("pruned_gbdt", *LABELS)
-    colors = {"pruned_gbdt": "#2a9d8f", **COLORS}
+    order = ("pruned_digest", *LABELS)
+    colors = {"pruned_digest": "#2a9d8f", **COLORS}
     absolute_specs = (("top1_agreement", "Top-1 agreement (%)", 100),
                       ("top3_inclusion", "Top-3 inclusion (%)", 100),
                       ("top5_inclusion", "Top-5 inclusion (%)", 100),
@@ -123,7 +124,7 @@ def main():
             bars = ax.bar(range(len(order)), means, color=[colors[k] for k in order], yerr=[lows, highs], capsize=4)
             ax.set_title(title)
             ax.set_xticks(range(len(order)))
-            ax.set_xticklabels(["Pruned GBDT (full)" if k == "pruned_gbdt" else LABELS[k] for k in order], rotation=60, ha="right", fontsize=8)
+            ax.set_xticklabels(["Pruned GBDT (full)" if k == "pruned_digest" else LABELS[k] for k in order], rotation=60, ha="right", fontsize=8)
             ax.grid(axis="y", alpha=.25)
             for bar, val in zip(bars, means):
                 ax.text(bar.get_x()+bar.get_width()/2, bar.get_height(), f"{val:.1f}" if scale == 100 else f"{val:.4f}", ha="center", va="bottom", fontsize=7)

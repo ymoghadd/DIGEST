@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit ablation-trimmed Pruned GBDT + online ridge on the 1,000-patient v5 set."""
+"""Fit DIGEST with factual-prefix online ridge on the 1,000-patient v5 set."""
 from __future__ import annotations
 import csv, hashlib, json, os, resource, subprocess, sys, time
 from pathlib import Path
@@ -10,15 +10,15 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as model
+from digest.synthetic import digest_nutrition_fodmap_v5 as model
 
 BASE = ROOT / "comparisons/food_recommendation_augmented"
 DATA = BASE / "dataset_nutrition_fodmap_v5_1000_patients"
 OUT = BASE / "results_nutrition_fodmap_v5_1000_patients/pruned_online_ridge_ablation_trimmed"
 SCENARIOS = ("no_predictive", "weak", "moderate")
 SEEDS = tuple(range(303101, 303116))
-RIDGES = (10.0, 100.0)
-LAMBDAS = (1.0, 10.0, 100.0, 1000.0)
+RIDGES = model.POPULATION_RIDGES
+LAMBDAS = model.ONLINE_RIDGE_LAMBDAS
 
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def write_csv(path, rows):
@@ -26,59 +26,16 @@ def write_csv(path, rows):
         w=csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
 
 def trimmed_design(state, context, drivers, foods):
-    """Keep state/context/baseline + linear and pairwise food terms.
-
-    Ablations support online ridge and named FODMAP descriptors. Positive-part,
-    squared, and food-by-context blocks were dropped for negligible ablation
-    gains; pairwise terms remain because their removal worsened factual MSE.
-    """
-    state_logit=model.logit(state)
-    common=np.r_[1.0,*state_logit,*np.tanh(state_logit),
-                 state_logit[0]*state_logit[1],float(context),drivers]
-    foods=np.asarray(foods,dtype=float)
-    ii,jj=np.triu_indices(foods.shape[1],1)
-    food_block=np.concatenate([foods, foods[:,ii]*foods[:,jj]],axis=1)
-    food_block-=food_block.mean(axis=0,keepdims=True)
-    design=np.c_[np.broadcast_to(common,(len(foods),len(common))),food_block]
-    if design.shape[1]!=147: raise ValueError(f"Expected 147 columns, got {design.shape[1]}")
-    return design
+    return model.design(state, context, drivers, foods)
 
 def fit_population(raw,contexts,actions,train,foods,ridge):
-    xrows=[]; yrows=[]
-    for p in train:
-        drivers=np.asarray(contexts[p,0,-20:])[[0,1,7,9]]
-        for t in range(raw.shape[1]-1):
-            xrows.append(trimmed_design(raw[p,t,-2:],contexts[p,t,0],drivers,foods)[int(actions[p,t+1])])
-            yrows.append(model.logit(raw[p,t+1,-2:]))
-    x=np.asarray(xrows); y=np.asarray(yrows)
-    center=x.mean(0); scale=np.maximum(x.std(0),.05); center[0]=0.; scale[0]=1.
-    xs=(x-center)/scale; penalty=np.eye(xs.shape[1])*ridge; penalty[0,0]=1e-6
-    weights=np.linalg.solve(xs.T@xs+penalty,xs.T@y)
-    noise=np.maximum((y-xs@weights).var(0),.03)
-    return {"center":center,"scale":scale,"weights":weights,"noise":noise,
-            "ridge":float(ridge),"train_rows":int(len(y)),"feature_count":int(xs.shape[1])}
+    return model.fit_population(raw,contexts,actions,train,foods,ridge)
 
 def predict(raw,contexts,actions,ids,foods,fit,lam):
-    out=np.empty((len(ids),raw.shape[1]-1,len(foods),2),dtype=np.float32)
-    for ri,p in enumerate(ids):
-        drivers=np.asarray(contexts[p,0,-20:])[[0,1,7,9]]; hx=[]; hy=[]
-        for t in range(raw.shape[1]-1):
-            d=trimmed_design(raw[p,t,-2:],contexts[p,t,0],drivers,foods)
-            pop=((d-fit['center'])/fit['scale'])@fit['weights']
-            correction=np.zeros((len(foods),2))
-            if hx:
-                fx=np.asarray(hx); fy=np.asarray(hy)
-                coef=np.linalg.solve(fx.T@fx+lam*np.eye(foods.shape[1]),fx.T@fy)
-                correction=foods@coef
-            out[ri,t]=model.sigmoid((pop+correction)/np.sqrt(1+np.pi*fit['noise'][None,:]/8))
-            a=int(actions[p,t+1]); hx.append(foods[a].copy())
-            hy.append(model.logit(raw[p,t+1,-2:])-pop[a])
-    return out
+    return model.predict(raw,contexts,actions,ids,foods,fit,lam)
 
 def factual_mse(pred,raw,actions,ids):
-    fact=pred[np.arange(len(ids))[:,None],np.arange(pred.shape[1])[None,:],actions[ids,1:pred.shape[1]+1]]
-    target=raw[ids,1:pred.shape[1]+1,-2:]
-    return float(np.mean((fact-target)**2))
+    return model.factual_mse(pred,raw,actions,ids)
 
 def score(pred,oracle,raw,actions,ids):
     truth=oracle.mean(-1); burden=pred.mean(-1); choice=burden.argmin(-1)
@@ -113,9 +70,9 @@ def main():
     except Exception: gpu_hardware='not detected'
     protocol={"dataset":str(DATA.relative_to(ROOT)),"cohorts":len(SCENARIOS)*len(SEEDS),"patients_per_cohort":1000,"total_patients":len(SCENARIOS)*len(SEEDS)*1000,
       "split_per_cohort":{"train":700,"validation":150,"test":150},
-      "method":"Ablation-trimmed Pruned GBDT population ridge + factual-prefix online ridge over 16 centered food descriptors.",
+      "method":"Ablation-trimmed DIGEST population ridge + factual-prefix online ridge over 16 centered food descriptors.",
       "architecture":"147 population coefficients per outcome: 11 shared terms + 16 linear food terms + 120 pairwise terms; no positive-part, squared-food, or food-by-context terms. Retains baseline drivers and all named FODMAP descriptors; excludes aggregate load, exposure memory, and food-by-state interactions.",
-      "ablation_basis":"Prior saved pruned GBDT ablations: online ridge and named FODMAP descriptors improve metrics; removing food-by-context or positive-part/squared terms has negligible effect; removing pairwise terms worsens factual MSE. See prior component ablation report.",
+      "ablation_basis":"Prior saved DIGEST ablations: online ridge and named FODMAP descriptors improve metrics; removing food-by-context or positive-part/squared terms has negligible effect; removing pairwise terms worsens factual MSE. See prior component ablation report.",
       "selection":"Population ridge {10,100} and patient lambda {1,10,100,1000}; validation factual probability MSE only; no oracle is read during fitting/selection.",
       "test":"Frozen predictions are written before the test oracle is read, for descriptive held-out metrics.",
       "compute":"NumPy/linear algebra CPU implementation; CUDA is not used. Timings are recorded per cohort. The RSS column is the process high-water mark at cohort completion (cumulative), and the summary reports the whole-run peak; GPU visibility is reported separately.",
@@ -180,7 +137,7 @@ def main():
     for ax,m,title in zip(axs,('top1_agreement','top1_regret','factual_mse'),('Top-1 oracle agreement','Top-1 regret','Factual probability MSE')):
       vals=[r[m] for r in summary]; ax.bar(x,vals,color=['#72b7b2','#4c78a8','#f58518','#555555']); ax.set_xticks(x,labels,rotation=18); ax.set_title(title); ax.grid(axis='y',alpha=.25)
       if m=='top1_agreement': ax.set_ylabel('Fraction')
-    fig.suptitle('Ablation-trimmed Pruned GBDT + online ridge (1,000 patients/cohort)'); fig.tight_layout(); fig.savefig(OUT/'model_metrics.png',dpi=180); plt.close(fig)
+    fig.suptitle('Ablation-trimmed DIGEST + online ridge (1,000 patients/cohort)'); fig.tight_layout(); fig.savefig(OUT/'model_metrics.png',dpi=180); plt.close(fig)
     fig,axs=plt.subplots(1,3,figsize=(14,4.5))
     axs[0].bar(['Wall clock','CPU time'],[np.mean([r['wall_seconds'] for r in cost_rows]),np.mean([r['process_cpu_seconds'] for r in cost_rows])],color=['#4c78a8','#72b7b2']); axs[0].set_title('Mean compute per cohort (s)')
     axs[1].bar(['Model archive','Prediction archive'],[np.mean([r['model_file_bytes'] for r in model_records])/1024,np.mean([r['prediction_file_bytes'] for r in model_records])/1024],color=['#54a24b','#f58518']); axs[1].set_title('Mean saved size per cohort (KiB)')
@@ -195,7 +152,7 @@ def main():
       'saved_prediction_bytes_total':total_pred,'gpu_used':False,'gpu_memory_bytes':0,'gpu_hardware_detected':gpu_hardware,
       'model_coefficient_count_per_outcome':147,'model_coefficient_count_total':294,'model_artifact_count':len(model_records)}
     (OUT/'computational_cost_summary.json').write_text(json.dumps(cost_summary,indent=2)+'\n')
-    (OUT/'README.md').write_text(f'''# 1,000-patient v5 Pruned GBDT run\n\nDataset: `{DATA}`. Results: `{OUT}`.\n\nThis run uses the ablation-trimmed Pruned GBDT population model (147 columns per outcome: shared state/context/baseline, 16 linear food features, and 120 pairwise food features) with factual-prefix online ridge personalization. It retains the named FODMAP descriptors and baseline drivers. Positive-part, squared-food, and food-by-context feature blocks are omitted based on negligible gains in the prior saved ablations. Pairwise terms remain because removing them worsened factual MSE. Ridge penalties are selected on validation factual MSE; test oracle labels are read only after predictions are frozen.\n\nSee `protocol.json`, `selected_settings.json`, `model_manifest.json`, `per_cohort_metrics.csv`, `per_seed_metrics.csv`, and `summary_metrics.csv`. Charts are `model_metrics.png` and `computational_costs.png`. The implementation is CPU-only; GPU use and GPU memory are zero.\n''')
+    (OUT/'README.md').write_text(f'''# 1,000-patient v5 DIGEST run\n\nDataset: `{DATA}`. Results: `{OUT}`.\n\nThis run uses the ablation-trimmed DIGEST population model from `src/digest/synthetic/digest_nutrition_fodmap_v5.py` (147 columns per outcome: shared state/context/baseline, 16 linear food features, and 120 pairwise food features) with factual-prefix online ridge personalization. It retains named FODMAP descriptors and baseline drivers. Positive-part, squared-food, and food-by-context feature blocks are omitted based on prior ablations. Ridge penalties are selected on validation factual MSE; test oracle labels are read only after predictions are frozen.\n\nSee `protocol.json`, `selected_settings.json`, `model_manifest.json`, `per_cohort_metrics.csv`, `per_seed_metrics.csv`, and `summary_metrics.csv`. Charts are `model_metrics.png` and `computational_costs.png`. The implementation is CPU-only; GPU use and GPU memory are zero.\n''')
     print('SUMMARY',json.dumps(cost_summary),flush=True)
     print('OUT',OUT,flush=True)
 

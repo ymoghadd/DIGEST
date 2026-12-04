@@ -20,11 +20,11 @@ import numpy as np
 
 from run_expected_recommendation_study import dataset_and_split, write_json
 from run_component_ablation import variants
-from gbdt.model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
-from gbdt.synthetic import hierarchical_residual as residual
-from gbdt.synthetic.adaptation import logit
-from gbdt.synthetic.foods import food_graph, food_library
-from gbdt.synthetic.oracle import oracle_recommendation_label
+from digest.model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
+from digest.synthetic import hierarchical_residual as residual
+from digest.synthetic.adaptation import logit
+from digest.synthetic.foods import food_graph, food_library
+from digest.synthetic.oracle import oracle_recommendation_label
 
 
 def prediction_metrics(truth, predicted):

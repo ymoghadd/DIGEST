@@ -20,7 +20,7 @@ HERE = REPO_ROOT / "comparisons" / "food_recommendation_augmented"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 import data
-from gbdt.synthetic import selected2d
+from digest.synthetic import selected2d
 from serving_scaled_alignment_v4 import factual_mse
 from models import DoFlow
 
@@ -69,7 +69,7 @@ def main():
         "selection": "minimum pooled logged-food factual probability MSE on validation patients; ties by declared grid order",
         "test_access": "Freeze every cohort's selections and all test predictions before reading any test oracle; score once after global freeze.",
         "selected2d_architecture": "Selected 2D action-centered transition with nutrient-exposure AR(1) decay, zero rolling-history window, and factual-prefix Bayesian patient adaptation; no separate innovation correction.",
-        "selected2d_implementation": "gbdt.synthetic.selected2d (src/gbdt/synthetic/selected2d.py)",
+        "selected2d_implementation": "digest.synthetic.selected2d (src/digest/synthetic/selected2d.py)",
         "scope": "Synthetic benchmark only; simulator oracle agreement is not clinical efficacy.",
     }
     (OUT / "protocol.json").write_text(json.dumps(protocol, indent=2) + "\n")

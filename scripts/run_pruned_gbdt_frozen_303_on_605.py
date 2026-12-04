@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as model
+from digest.synthetic import pruned_digest_nutrition_fodmap_v5 as model
 
 BASE = ROOT / "comparisons/food_recommendation_augmented"
 DEV = BASE / "dataset_nutrition_fodmap_v5"
@@ -27,11 +27,11 @@ OUT = BASE / "results_nutrition_fodmap_v5_frozen_303_transfer_seed605"
 SCENARIOS = ("no_predictive", "weak", "moderate")
 SEEDS303 = range(303101, 303116)
 SEEDS605 = range(605101, 605146)
-METHODS = ("frozen_gbdt", "refit_gbdt", "doflow", "g_transformer", "g_net", "causal_transformer")
-LABELS = {"frozen_gbdt":"GBDT frozen from 303", "refit_gbdt":"GBDT refit on 605",
+METHODS = ("frozen_digest", "refit_digest", "doflow", "g_transformer", "g_net", "causal_transformer")
+LABELS = {"frozen_digest":"GBDT frozen from 303", "refit_digest":"GBDT refit on 605",
           "doflow":"DoFlow (saved 605 fit)", "g_transformer":"G-Transformer (saved 605 fit)",
           "g_net":"G-Net (saved 605 fit)", "causal_transformer":"Causal Transformer (saved 605 fit)"}
-COLORS = {"frozen_gbdt":"#2a9d8f", "refit_gbdt":"#264653", "doflow":"#f58518",
+COLORS = {"frozen_digest":"#2a9d8f", "refit_digest":"#264653", "doflow":"#f58518",
           "g_transformer":"#54a24b", "g_net":"#e45756", "causal_transformer":"#b279a2"}
 METRICS = ("top1", "top3", "top5", "regret", "factual_mse")
 
@@ -173,7 +173,7 @@ def summarize(seed_metrics):
     for method in METHODS[1:]:
         paired[method]={}
         for metric in METRICS:
-            vals=[np.mean([seed_metrics[s][sc]["frozen_gbdt"][metric]-seed_metrics[s][sc][method][metric] for sc in SCENARIOS]) for s in seeds]
+            vals=[np.mean([seed_metrics[s][sc]["frozen_digest"][metric]-seed_metrics[s][sc][method][metric] for sc in SCENARIOS]) for s in seeds]
             paired[method][metric]={"mean":float(np.mean(vals)),"ci95":boot(vals,rng)}
     for sc in SCENARIOS:
         by_scenario[sc]={}
@@ -276,8 +276,10 @@ def main():
             np.savez_compressed(pred_dir/f"{cohort}.npz",prediction=frozen_pred,patient_ids=test)
             # Oracle is read after the frozen prediction is written.
             with np.load(folder/"oracle.npz") as z: oracle=z["means"][test]
-            preds={"frozen_gbdt":frozen_pred}
-            with np.load(REFIT/f"{cohort}.npz") as z: preds["refit_gbdt"]=z["pruned_gbdt_online_ridge"]
+            preds={"frozen_digest":frozen_pred}
+            with np.load(REFIT/f"{cohort}.npz") as z:
+                prediction_key = "pruned_digest_online_ridge" if "pruned_digest_online_ridge" in z.files else "pruned_gbdt_online_ridge"
+                preds["refit_digest"] = z[prediction_key]
             with np.load(RESULTS/"predictions"/f"{cohort}.npz") as z:
                 for key in METHODS[2:]: preds[key]=z[key]
             for method,pred in preds.items():

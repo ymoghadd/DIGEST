@@ -19,9 +19,9 @@ import torch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
 sys.path.insert(0,str(ROOT/"comparisons/food_recommendation_augmented"))
-from gbdt.synthetic.g_net import fit_predict, GNetOneStep
-from gbdt.synthetic.g_transformer import prepare_inputs
-from gbdt.synthetic.serving_scaled_v4_simulator import Simulator
+from digest.synthetic.g_net import fit_predict, GNetOneStep
+from digest.synthetic.g_transformer import prepare_inputs
+from digest.synthetic.serving_scaled_v4_simulator import Simulator
 from run_g_transformer_multistep_comparison import (
     DATA, RESULTS, OUT as GT_OUT, SCENARIOS, SEEDS, HORIZON, MODEL_PATHS,
     load, gcomp_values, digest,

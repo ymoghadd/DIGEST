@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gbdt.model import (PatientParameters, _history_family_feature_values,
+from digest.model import (PatientParameters, _history_family_feature_values,
                         _history_feature_values, _latent_patient_state_values)
-from gbdt.schemas import SymptomState
-from gbdt.synthetic import SimulatorConfig, generate_dataset
-from gbdt.synthetic.foods import food_graph, food_library
-from gbdt.synthetic import hierarchical, temporal_hierarchical as temporal
-from gbdt.synthetic.evaluation import evaluate_existing_recommender
+from digest.schemas import SymptomState
+from digest.synthetic import SimulatorConfig, generate_dataset
+from digest.synthetic.foods import food_graph, food_library
+from digest.synthetic import hierarchical, temporal_hierarchical as temporal
+from digest.synthetic.evaluation import evaluate_existing_recommender
 
 
 @pytest.fixture(scope='module')
@@ -97,7 +97,7 @@ def test_benchmark_cli_keeps_default_and_routes_temporal_option(tmp_path, monkey
     import runpy
     import sys
     from pathlib import Path
-    import gbdt.synthetic.evaluation as evaluation
+    import digest.synthetic.evaluation as evaluation
     calls = []
 
     def benchmark(*args, **kwargs):

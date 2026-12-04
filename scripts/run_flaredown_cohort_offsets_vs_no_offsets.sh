@@ -44,7 +44,7 @@ run_flaredown_transfer() {
   shift
   local extra_args=("$@")
   local cmd=(
-    python -m gbdt.transfer
+    python -m digest.transfer
     --pretrained-model "$PRETRAIN_MODEL_PATH"
     --target-cohort flaredown
     --flaredown-root "$FLAREDOWN_ROOT"
@@ -80,14 +80,14 @@ fi
 
 if [[ "$RUN_FLAREDOWN_EVAL" == "1" ]]; then
   echo "[3/6] Evaluating held-out Flaredown for with-cohort-offset model"
-  python -m gbdt.transfer_eval compare-flaredown \
+  python -m digest.transfer_eval compare-flaredown \
     --model "$WITH_OFFSETS_OUTPUT_DIR/best_model.json" \
     --summary "$WITH_OFFSETS_OUTPUT_DIR/summary.json" \
     --flaredown-root "$FLAREDOWN_ROOT" \
     --output "$WITH_OFFSETS_FLAREDOWN_COMPARE_OUTPUT"
 
   echo "[4/6] Evaluating held-out Flaredown for no-cohort-offset model"
-  python -m gbdt.transfer_eval compare-flaredown \
+  python -m digest.transfer_eval compare-flaredown \
     --model "$NO_OFFSETS_OUTPUT_DIR/best_model.json" \
     --summary "$NO_OFFSETS_OUTPUT_DIR/summary.json" \
     --flaredown-root "$FLAREDOWN_ROOT" \
@@ -105,14 +105,14 @@ if [[ "$RUN_IBS_EVAL" == "1" ]]; then
   fi
 
   echo "[5/6] Evaluating IBS for with-cohort-offset model"
-  python -m gbdt.transfer_eval compare \
+  python -m digest.transfer_eval compare \
     --model "$WITH_OFFSETS_OUTPUT_DIR/best_model.json" \
     --split-manifest "$IBS_SPLIT_MANIFEST" \
     --ibs-root "$IBS_ROOT" \
     --output "$WITH_OFFSETS_IBS_COMPARE_OUTPUT"
 
   echo "[6/6] Evaluating IBS for no-cohort-offset model"
-  python -m gbdt.transfer_eval compare \
+  python -m digest.transfer_eval compare \
     --model "$NO_OFFSETS_OUTPUT_DIR/best_model.json" \
     --split-manifest "$IBS_SPLIT_MANIFEST" \
     --ibs-root "$IBS_ROOT" \

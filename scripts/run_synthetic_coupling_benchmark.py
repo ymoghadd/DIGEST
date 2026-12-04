@@ -2,8 +2,8 @@
 import argparse
 import json
 from pathlib import Path
-from gbdt.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
-from gbdt.synthetic.evaluation import ADAPTATION_VERSION, FitConfig, run_benchmark
+from digest.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
+from digest.synthetic.evaluation import ADAPTATION_VERSION, FitConfig, run_benchmark
 
 
 def main():

@@ -19,7 +19,7 @@ ROOT = HERE / "results_selected2d_confirmatory_v4" / "single_step_results"
 DATA = HERE / "dataset_serving_scaled_v4_selected2d_confirmatory"
 CATALOG = HERE / "dataset_serving_scaled_v4" / "food_catalog.json"
 sys.path.insert(0, str(REPO_ROOT / "src"))
-from gbdt.synthetic import selected2d
+from digest.synthetic import selected2d
 
 
 def sha256(path: Path) -> str:
@@ -75,7 +75,7 @@ def main() -> None:
 
     report = {
         "purpose": "Package-source reproduction of frozen Selected 2D predictions",
-        "package_source": "src/gbdt/synthetic/selected2d.py",
+        "package_source": "src/digest/synthetic/selected2d.py",
         "oracle_outcomes_loaded": False,
         "doflow_refit": False,
         "cohorts": records,

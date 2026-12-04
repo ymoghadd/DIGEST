@@ -97,7 +97,7 @@ def main():
  tc=list(csv.DictReader((TRIM/'computational_costs_per_cohort.csv').open()))
  for r in tc: base.append({'cohort':r['cohort'],'scenario':r['scenario'],'seed':r['seed'],'model':'ablation_trimmed',
    'wall_seconds':r['wall_seconds'],'model_state_bytes':r['model_file_bytes'],'device':'cpu','gpu_peak_memory_bytes':0})
- cost_map={'selected2d':'pruned_gbdt_online_ridge','population_only':'pruned_gbdt_population_only','missing_fodmap_zero':'pruned_gbdt_zero_imputed_sensitivity'}
+ cost_map={'selected2d':'pruned_digest_online_ridge','population_only':'pruned_digest_population_only','missing_fodmap_zero':'pruned_digest_zero_imputed_sensitivity'}
  for r in base:
   if r['model'] in cost_map.values(): r['model']=next(k for k,v in cost_map.items() if v==r['model'])
  cost_summary=[]

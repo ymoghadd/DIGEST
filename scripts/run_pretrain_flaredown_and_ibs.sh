@@ -37,7 +37,7 @@ IBS_VALIDATION_RATIO="${IBS_VALIDATION_RATIO:-0.15}"
 mkdir -p "$FLAREDOWN_OUTPUT_DIR" "$IBS_OUTPUT_DIR"
 
 echo "[1/6] Pretraining temporal AI4FoodDB model"
-python -m gbdt.analysis \
+python -m digest.analysis \
   --output-dir "$PRETRAIN_OUTPUT_DIR" \
   --ai4fooddb-only \
   --temporal-ai4fooddb \
@@ -49,7 +49,7 @@ python -m gbdt.analysis \
 
 echo "[2/6] Fine-tuning on Flaredown with patient-level train/validation/test split"
 flaredown_cmd=(
-  python -m gbdt.transfer
+  python -m digest.transfer
   --pretrained-model "$PRETRAIN_MODEL_PATH"
   --target-cohort flaredown
   --flaredown-root "$FLAREDOWN_ROOT"
@@ -68,14 +68,14 @@ fi
 "${flaredown_cmd[@]}"
 
 echo "[3/6] Evaluating held-out Flaredown test patients"
-python -m gbdt.transfer_eval compare-flaredown \
+python -m digest.transfer_eval compare-flaredown \
   --model "$FLAREDOWN_OUTPUT_DIR/best_model.json" \
   --summary "$FLAREDOWN_OUTPUT_DIR/summary.json" \
   --flaredown-root "$FLAREDOWN_ROOT" \
   --output "$FLAREDOWN_COMPARE_OUTPUT"
 
 echo "[4/6] Writing IBS multi-omics patient-level split manifest"
-python -m gbdt.data_sources \
+python -m digest.data_sources \
   --write-ibs-split-manifest "$IBS_SPLIT_MANIFEST" \
   --ibs-root "$IBS_ROOT" \
   --ibs-train-ratio "$IBS_TRAIN_RATIO" \
@@ -83,7 +83,7 @@ python -m gbdt.data_sources \
   --ibs-seed "$IBS_SPLIT_SEED"
 
 echo "[5/6] Fine-tuning on IBS multi-omics with patient-level train/validation/test split"
-python -m gbdt.transfer \
+python -m digest.transfer \
   --pretrained-model "$PRETRAIN_MODEL_PATH" \
   --target-cohort ibs_multi_omics \
   --split-manifest "$IBS_SPLIT_MANIFEST" \
@@ -95,7 +95,7 @@ python -m gbdt.transfer \
   --l1-cross-domain "$L1_CROSS_DOMAIN"
 
 echo "[6/6] Evaluating held-out IBS test patients against built-in ablations and baselines"
-python -m gbdt.transfer_eval compare \
+python -m digest.transfer_eval compare \
   --model "$IBS_OUTPUT_DIR/best_model.json" \
   --split-manifest "$IBS_SPLIT_MANIFEST" \
   --ibs-root "$IBS_ROOT" \

@@ -12,11 +12,11 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.evaluation import EvaluationSummary
-from gbdt.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
-from gbdt.transfer import (
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.evaluation import EvaluationSummary
+from digest.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
+from digest.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, SymptomState
+from digest.transfer import (
     TransferArtifacts,
     TransferCurve,
     _coupling_scale_for_epoch,
@@ -177,7 +177,7 @@ class TransferTest(unittest.TestCase):
 
     def test_load_flaredown_transfer_split_is_patient_level_and_seeded(self) -> None:
         trajectories = _flaredown_trajectories()
-        with patch("gbdt.transfer.load_flaredown_population_dataset", return_value=trajectories):
+        with patch("digest.transfer.load_flaredown_population_dataset", return_value=trajectories):
             train, validation, test, manifest, _all = load_flaredown_transfer_split(
                 flaredown_root="/tmp/FlareDown.csv",
                 split_seed=7,
@@ -200,7 +200,7 @@ class TransferTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             flaredown_root = Path(tmpdir) / "FlareDown.csv"
             flaredown_root.write_text("user_id,checkin_date,trackable_type,trackable_name,trackable_value\n", encoding="utf-8")
-            with patch("gbdt.transfer.load_flaredown_population_dataset", return_value=trajectories) as load_flaredown:
+            with patch("digest.transfer.load_flaredown_population_dataset", return_value=trajectories) as load_flaredown:
                 first = load_flaredown_transfer_split(
                     flaredown_root=flaredown_root,
                     split_seed=7,
@@ -218,7 +218,7 @@ class TransferTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             with patch(
-                "gbdt.transfer.fine_tune_flaredown_model",
+                "digest.transfer.fine_tune_flaredown_model",
                 side_effect=lambda **kwargs: _artifacts(root, f"model_seed_{kwargs['model_seed']}"),
             ) as fine_tune:
                 summary_path = fine_tune_flaredown_suite(
@@ -241,7 +241,7 @@ class TransferTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             with patch(
-                "gbdt.transfer.train_flaredown_model_from_scratch",
+                "digest.transfer.train_flaredown_model_from_scratch",
                 side_effect=lambda **kwargs: _artifacts(root, f"model_seed_{kwargs['model_seed']}"),
             ) as scratch:
                 summary_path = fine_tune_flaredown_suite(
@@ -267,9 +267,9 @@ class TransferTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             with (
-                patch("gbdt.transfer.JointSymptomRiskModel.load", return_value=schema),
-                patch("gbdt.transfer.load_flaredown_population_dataset", return_value=trajectories),
-                patch("gbdt.transfer._train_transfer_model", side_effect=lambda **kwargs: _artifacts(root, "scratch")) as train,
+                patch("digest.transfer.JointSymptomRiskModel.load", return_value=schema),
+                patch("digest.transfer.load_flaredown_population_dataset", return_value=trajectories),
+                patch("digest.transfer._train_transfer_model", side_effect=lambda **kwargs: _artifacts(root, "scratch")) as train,
             ):
                 train_flaredown_model_from_scratch(
                     schema_model_path=root / "schema.json",
@@ -333,8 +333,8 @@ class TransferTest(unittest.TestCase):
             suite_summary.write_text("{}\n", encoding="utf-8")
 
             with (
-                patch("gbdt.transfer.fine_tune_flaredown_suite", return_value=suite_summary) as suite,
-                patch("gbdt.transfer.FrozenHuggingFaceRecommendationClient", return_value="stub-llm"),
+                patch("digest.transfer.fine_tune_flaredown_suite", return_value=suite_summary) as suite,
+                patch("digest.transfer.FrozenHuggingFaceRecommendationClient", return_value="stub-llm"),
             ):
                 exit_code = main(
                     [
@@ -366,7 +366,7 @@ class TransferTest(unittest.TestCase):
             suite_summary = root / "multi_seed_summary.json"
             suite_summary.write_text("{}\n", encoding="utf-8")
 
-            with patch("gbdt.transfer.fine_tune_flaredown_suite", return_value=suite_summary) as suite:
+            with patch("digest.transfer.fine_tune_flaredown_suite", return_value=suite_summary) as suite:
                 exit_code = main(
                     [
                         "--pretrained-model",
@@ -389,7 +389,7 @@ class TransferTest(unittest.TestCase):
             root = Path(tmpdir)
             summary = root / "summary.json"
             summary.write_text("{}\n", encoding="utf-8")
-            with patch("gbdt.transfer.fine_tune_flaredown_model", return_value=_artifacts(root, "single")) as fine_tune:
+            with patch("digest.transfer.fine_tune_flaredown_model", return_value=_artifacts(root, "single")) as fine_tune:
                 exit_code = main(
                     [
                         "--pretrained-model",

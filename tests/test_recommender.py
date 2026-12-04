@@ -9,10 +9,10 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
-from gbdt.recommender import GBDTRecommender
-from gbdt.schemas import CandidateFoodScore, ContextFeatures, FoodItem, PatientObservation, RiskVector, SymptomState
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
+from digest.recommender import DigestRecommender
+from digest.schemas import CandidateFoodScore, ContextFeatures, FoodItem, PatientObservation, RiskVector, SymptomState
 
 
 class StubLLMClient:
@@ -62,7 +62,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_mh={"anxiety": -1.2},
         )
         model = self._family_model(kg, params)
-        recommender = GBDTRecommender(model=model, alpha=0.5)
+        recommender = DigestRecommender(model=model, alpha=0.5)
 
         foods = [
             FoodItem(food_id="f1", name="milkshake", compounds={"lactose": 2.0}),
@@ -106,7 +106,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_gi={"bloating": -1.0},
             intercept_mh={"anxiety": -1.2},
         )
-        recommender = GBDTRecommender(
+        recommender = DigestRecommender(
             model=self._family_model(kg, params),
             alpha=0.5,
         )
@@ -148,7 +148,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_gi={"bloating": -1.0},
             intercept_mh={"anxiety": -1.2},
         )
-        recommender = GBDTRecommender(
+        recommender = DigestRecommender(
             model=self._family_model(kg, params),
             alpha=0.5,
         )
@@ -195,7 +195,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_gi={"bloating": -1.0},
             intercept_mh={"anxiety": -1.2},
         )
-        recommender = GBDTRecommender(
+        recommender = DigestRecommender(
             model=self._family_model(kg, params),
             alpha=0.5,
         )
@@ -218,7 +218,7 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(recommendation.llm_rationale, "bad choice")
 
     def test_temporal_proxy_backstop_does_not_override_clear_model_separation(self) -> None:
-        recommender = GBDTRecommender(model=JointSymptomRiskModel(knowledge_graph=MechanisticKnowledgeGraph({}, {}), parameters=PatientParameters(gi_symptoms=[], mh_symptoms=[])))
+        recommender = DigestRecommender(model=JointSymptomRiskModel(knowledge_graph=MechanisticKnowledgeGraph({}, {}), parameters=PatientParameters(gi_symptoms=[], mh_symptoms=[])))
         context = ContextFeatures(values={"cohort_ai4fooddb_temporal": 1.0})
         scores = [
             CandidateFoodScore(
@@ -238,7 +238,7 @@ class RecommenderTest(unittest.TestCase):
         ]
 
         with patch.object(
-            GBDTRecommender,
+            DigestRecommender,
             "_temporal_proxy_objective",
             side_effect=lambda food, previous, ctx: {"f1": 0.9, "f2": 0.1}[food.food_id],
         ):
@@ -249,7 +249,7 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(adjusted[1].objective, 0.8)
 
     def test_temporal_proxy_backstop_only_softly_adjusts_collapsed_scores(self) -> None:
-        recommender = GBDTRecommender(
+        recommender = DigestRecommender(
             model=JointSymptomRiskModel(knowledge_graph=MechanisticKnowledgeGraph({}, {}), parameters=PatientParameters(gi_symptoms=[], mh_symptoms=[])),
             temporal_proxy_min_range=0.03,
             temporal_proxy_max_weight=0.35,
@@ -273,7 +273,7 @@ class RecommenderTest(unittest.TestCase):
         ]
 
         with patch.object(
-            GBDTRecommender,
+            DigestRecommender,
             "_temporal_proxy_objective",
             side_effect=lambda food, previous, ctx: {"f1": 0.9, "f2": 0.1}[food.food_id],
         ):
@@ -310,7 +310,7 @@ class RecommenderTest(unittest.TestCase):
             intercept_gi={"bloating": -1.0},
             intercept_mh={"anxiety": -1.2},
         )
-        recommender = GBDTRecommender(
+        recommender = DigestRecommender(
             model=self._family_model(kg, params),
             alpha=0.5,
             anchor_family_retention_weight=0.5,

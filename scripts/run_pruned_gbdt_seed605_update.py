@@ -15,17 +15,17 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as model
+from digest.synthetic import pruned_digest_nutrition_fodmap_v5 as model
 BASE = ROOT / "comparisons/food_recommendation_augmented"
 DATA = BASE / "dataset_nutrition_fodmap_v5_confirmatory_seed605"
 RESULTS = BASE / "results_nutrition_fodmap_v5_confirmatory_seed605/single_step_results"
-OUT = RESULTS / "pruned_gbdt_online_ridge"
+OUT = RESULTS / "pruned_digest_online_ridge"
 SCENARIOS = ("no_predictive", "weak", "moderate")
-METHODS = ("pruned_gbdt", "doflow", "g_transformer", "g_net", "causal_transformer")
-LABELS = {"pruned_gbdt":"Pruned GBDT (online ridge)", "doflow":"DoFlow",
+METHODS = ("pruned_digest", "doflow", "g_transformer", "g_net", "causal_transformer")
+LABELS = {"pruned_digest":"Pruned GBDT (online ridge)", "doflow":"DoFlow",
           "g_transformer":"G-Transformer", "g_net":"G-Net",
           "causal_transformer":"Causal Transformer"}
-COLORS = {"pruned_gbdt":"#2a9d8f", "doflow":"#f58518",
+COLORS = {"pruned_digest":"#2a9d8f", "doflow":"#f58518",
           "g_transformer":"#54a24b", "g_net":"#e45756",
           "causal_transformer":"#b279a2"}
 METRICS = ("top1", "top3", "top5", "regret", "factual_mse")
@@ -120,7 +120,7 @@ def summarize(seed_metrics):
     for meth in METHODS[1:]:
         diffs[meth]={}
         for metric in METRICS:
-            vals=[np.mean([seed_metrics[s][sc]["pruned_gbdt"][metric]-seed_metrics[s][sc][meth][metric] for sc in SCENARIOS]) for s in seeds]
+            vals=[np.mean([seed_metrics[s][sc]["pruned_digest"][metric]-seed_metrics[s][sc][meth][metric] for sc in SCENARIOS]) for s in seeds]
             diffs[meth][metric]={"mean":float(np.mean(vals)),"ci95":boot_ci(vals,rng),"per_seed":vals}
     by_scenario={}
     for sc in SCENARIOS:
@@ -230,7 +230,7 @@ def main():
             selections[cohort]={"selected":chosen,"grid":grids,"test_patient_ids":test.tolist(),"observed_sha256":sha(folder/"observed.npz"),"population_feature_count":195,"personalization":"factual-prefix online ridge over 16 centered food descriptors"}
     pred_dir=OUT/"predictions"; pred_dir.mkdir(exist_ok=True)
     for cohort,pred in predictions.items():
-        np.savez_compressed(pred_dir/f"{cohort}.npz",pruned_gbdt_online_ridge=pred,patient_ids=selections[cohort]["test_patient_ids"])
+        np.savez_compressed(pred_dir/f"{cohort}.npz",pruned_digest_online_ridge=pred,patient_ids=selections[cohort]["test_patient_ids"])
     freeze={"status":"post-selection rerun on previously oracle-scored seed-605 cohorts; not independent confirmation","dataset":str(DATA.relative_to(ROOT)),"selection":"Population ridge and online-ridge penalty selected per cohort by factual validation probability MSE only; oracle excluded from fitting and selection.","reference_predictions":str((RESULTS/"predictions").relative_to(ROOT)),"grid":{"population_ridge":list(model.POPULATION_RIDGES),"patient_lambda":list(model.ONLINE_RIDGE_LAMBDAS)},"cohorts":selections,"predictions_sha256":{p.name:sha(p) for p in sorted(pred_dir.glob("*.npz"))}}
     (OUT/"frozen_selection.json").write_text(json.dumps(freeze,indent=2)+"\n")
     # Evaluate Pruned GBDT and reuse prior cohort-level scores for comparators.
@@ -245,7 +245,7 @@ def main():
             # One read of this cohort's oracle file, after the GBDT prediction is frozen.
             with np.load(folder/"oracle.npz") as z: oracle=z["means"][test]
             scored,truth,pb=score_one(predictions[cohort],oracle,raw,actions,test)
-            pm=cohort_means(scored); seed_metrics[seed][scenario]["pruned_gbdt"]={"top1":pm["top1"],"top3":pm["top3"],"top5":pm["top5"],"regret":pm["regret"],"factual_mse":pm["factual_mse"]}
+            pm=cohort_means(scored); seed_metrics[seed][scenario]["pruned_digest"]={"top1":pm["top1"],"top3":pm["top3"],"top5":pm["top5"],"regret":pm["regret"],"factual_mse":pm["factual_mse"]}
             old=prior[cohort]; seed_metrics[seed][scenario].update({
               "doflow":{"top1":old["agreement"],"top3":float('nan'),"top5":old["shortlist_inclusion"],"regret":old["top1_regret"],"factual_mse":old["factual_mse"]},
               "g_transformer":{"top1":float('nan'),"top3":old["top3_inclusion"],"top5":old["shortlist_inclusion"],"regret":old["top1_regret"],"factual_mse":old["factual_mse"]},
@@ -259,7 +259,7 @@ def main():
                 bmetrics,_,bpred=score_one(baseline[meth][...],oracle,raw,actions,test)
                 bmean=cohort_means(bmetrics)
                 seed_metrics[seed][scenario][meth]={"top1":bmean["top1"],"top3":bmean["top3"],"top5":bmean["top5"],"regret":bmean["regret"],"factual_mse":bmean["factual_mse"]}
-            preds={"pruned_gbdt":predictions[cohort],**{m:baseline[m] for m in METHODS[1:]}}
+            preds={"pruned_digest":predictions[cohort],**{m:baseline[m] for m in METHODS[1:]}}
             # Bin by the oracle's scalar top-two burden margin.
             for meth,p in preds.items():
                 pchoice=p.mean(axis=-1).argmin(axis=-1); opt=truth.argmin(axis=-1); hit=(pchoice==opt)

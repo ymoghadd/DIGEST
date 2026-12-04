@@ -24,10 +24,10 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "comparisons/food_recommendation_augmented"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as s2d
-from gbdt.synthetic.g_transformer import fit_predict as fit_gt
-from gbdt.synthetic.g_net import fit_predict as fit_gnet
-from gbdt.synthetic.causal_transformer import fit_predict as fit_ct
+from digest.synthetic import pruned_digest_nutrition_fodmap_v5 as s2d
+from digest.synthetic.g_transformer import fit_predict as fit_gt
+from digest.synthetic.g_net import fit_predict as fit_gnet
+from digest.synthetic.causal_transformer import fit_predict as fit_ct
 from models import DoFlow
 
 HERE = ROOT / "comparisons/food_recommendation_augmented"
@@ -241,7 +241,7 @@ def run(data_dir=None, output_dir=None, seeds=None,
         "missing_fodmap": {"primary": "Catalog-observed values retained; unknown component values are menu-mean imputed (standardized value zero), with no separate missingness indicator; simulator assigns no effect to unmeasured components.",
                              "sensitivity": "Refit/reselect Pruned GBDT with unknown FODMAP component doses set to zero grams before applying the primary catalog's fixed centering/scaling; score against the same generated oracle. This is a stress test, not the assumed truth."},
         "ceiling": "No v5 simulator-aware factual-prefix filter ceiling is available. The existing simulator-aware oracle audit is v4 only and is not plotted as a v5 reference.",
-        "pruned_gbdt": {
+        "pruned_digest": {
             "population": "195-column menu-centered action-conditioned ridge transition: 11 shared state/context/baseline features and 184 food features (linear, positive-part, quadratic, pairwise, and food-by-context); no exposure memory or food-by-state interactions.",
             "patient_adaptation_method": patient_method,
             "patient_adaptation": {

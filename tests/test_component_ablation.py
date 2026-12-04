@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from gbdt.schemas import FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
+from digest.schemas import FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
 
 spec = importlib.util.spec_from_file_location(
     "component_ablation", Path(__file__).parents[1] / "scripts/run_component_ablation.py")
@@ -50,9 +50,9 @@ def test_auxiliary_loss_ablation_keeps_coupling_enabled():
 
 @pytest.fixture
 def recommendation_case():
-    from gbdt.model import JointSymptomRiskModel, PatientParameters
-    from gbdt.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
-    from gbdt.synthetic.foods import food_graph
+    from digest.model import JointSymptomRiskModel, PatientParameters
+    from digest.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
+    from digest.synthetic.foods import food_graph
 
     dataset = generate_dataset(SimulatorConfig(patients=6, observations=30,
                                                coupling=SCENARIOS["combined"]))
@@ -65,8 +65,8 @@ def recommendation_case():
 
 @pytest.mark.parametrize("policy", ["coefficients", "hierarchical_residual"])
 def test_recommendation_default_adapts_from_train_and_prefix_only(recommendation_case, monkeypatch, policy):
-    from gbdt.synthetic import adaptation, hierarchical_residual
-    from gbdt.synthetic.evaluation import evaluate_existing_recommender
+    from digest.synthetic import adaptation, hierarchical_residual
+    from digest.synthetic.evaluation import evaluate_existing_recommender
 
     dataset, train, validation, model = recommendation_case
     module = adaptation if policy == "coefficients" else hierarchical_residual
@@ -118,7 +118,7 @@ def test_recommendation_prior_rejects_overlapping_patients(recommendation_case):
 
 
 def test_population_control_does_not_fit_adaptation(recommendation_case, monkeypatch):
-    from gbdt.synthetic import adaptation
+    from digest.synthetic import adaptation
 
     dataset, train, validation, model = recommendation_case
 
@@ -134,8 +134,8 @@ def test_population_control_does_not_fit_adaptation(recommendation_case, monkeyp
 
 def test_zero_hierarchical_residual_preserves_population_predictions(recommendation_case):
     import numpy as np
-    from gbdt.synthetic import hierarchical_residual as residual
-    from gbdt.synthetic.foods import food_library
+    from digest.synthetic import hierarchical_residual as residual
+    from digest.synthetic.foods import food_library
 
     _, train, validation, model = recommendation_case
     prior = residual.fit_prior(model, train)

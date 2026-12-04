@@ -14,10 +14,10 @@ import time
 
 import numpy as np
 
-from gbdt.data_sources import load_flaredown_population_dataset
-from gbdt.evaluation import _predict_transition_risk
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import (ModelComponentConfig, PatientParameters, JointSymptomRiskModel,
+from digest.data_sources import load_flaredown_population_dataset
+from digest.evaluation import _predict_transition_risk
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.model import (ModelComponentConfig, PatientParameters, JointSymptomRiskModel,
                         _prepare_population_transitions)
 
 
@@ -163,7 +163,7 @@ def _write_ranking_margin_trace(root, seed, split, recommendation):
 
 def evaluate_recommendations(dataset, train, validation, model, policy="population", ranking_weight=0.0, ranking_mode="balanced", state_compound_interactions=False, trace_root=None, trace_seed=None, residual_calibration_mode="none", lambda_gate=0.01, candidate_calibration_mode="none", lambda_calibration=0.1, candidate_residual_scales=False, candidate_scale_regularization=0.01, margin_tau=0.01, margin_cap=0.01, hinge_weight=0.1, learn_alpha=False, alpha_regularization=0.1, learn_coupling_gates=False, coupling_gate_regularization=0.1, counterfactual_heads=False):
     """Evaluate recommendation policies over the identical validation split."""
-    from gbdt.synthetic.evaluation import evaluate_existing_recommender
+    from digest.synthetic.evaluation import evaluate_existing_recommender
     if {t.patient_id for t in train} & {t.patient_id for t in validation}:
         raise ValueError("Recommendation prior training and validation patients must be disjoint")
     population = evaluate_existing_recommender(dataset, validation, model, alpha=0.5, oracle_alpha=0.5)
@@ -171,43 +171,43 @@ def evaluate_recommendations(dataset, train, validation, model, policy="populati
         return population, None, None
     if policy in ("coefficients", "hierarchical_residual"):
         if policy == "coefficients":
-            from gbdt.synthetic.adaptation import fit_prior
+            from digest.synthetic.adaptation import fit_prior
             config = model.component_config
             prior = fit_prior(model, train, use_food_features=any((config.use_compound_features, config.use_family_features, config.use_pathway_features)))
         else:
-            from gbdt.synthetic.hierarchical_residual import fit_prior
+            from digest.synthetic.hierarchical_residual import fit_prior
             prior = fit_prior(model, train, dataset=dataset, ranking_weight=ranking_weight, ranking_mode=ranking_mode, state_compound_interactions=state_compound_interactions, margin_tau=margin_tau, margin_cap=margin_cap, hinge_weight=hinge_weight)
         scoring_model = model
         if counterfactual_heads:
-            from gbdt.synthetic.counterfactual_heads import fit_counterfactual_heads
+            from digest.synthetic.counterfactual_heads import fit_counterfactual_heads
             scoring_model = fit_counterfactual_heads(dataset, train, model)
         if learn_coupling_gates:
-            from gbdt.synthetic.coupling_gates import fit_global_gates
+            from digest.synthetic.coupling_gates import fit_global_gates
             scoring_model = fit_global_gates(dataset, train, model, regularization=coupling_gate_regularization)
             prior = dict(prior)
             prior["coupling_gates"] = {"gi_to_mh": scoring_model.gi_to_mh,
                                           "mh_to_gi": scoring_model.mh_to_gi}
         alpha = 0.5
         if learn_alpha:
-            from gbdt.synthetic.alpha_calibration import fit_global_alpha
+            from digest.synthetic.alpha_calibration import fit_global_alpha
             alpha = fit_global_alpha(dataset, train, model, prior, regularization=alpha_regularization, oracle_alpha=0.5)
             prior = dict(prior)
             prior["recommendation_alpha"] = alpha
         gate = None
         if residual_calibration_mode in ("global_gate", "context_gate"):
-            from gbdt.synthetic.residual_calibration import fit_global_gate, train_examples
+            from digest.synthetic.residual_calibration import fit_global_gate, train_examples
             gate = fit_global_gate(train_examples(dataset, train, model, prior), regularization=lambda_gate, lower=(0.5 if residual_calibration_mode == "context_gate" else 0.75), upper=(1.5 if residual_calibration_mode == "context_gate" else 1.25))
             prior = dict(prior)
             prior["residual_calibration"] = gate.to_dict()
         calibrator = None
         if candidate_calibration_mode == "global_linear":
-            from gbdt.synthetic.candidate_calibration import fit_from_training
+            from digest.synthetic.candidate_calibration import fit_from_training
             calibrator = fit_from_training(dataset, train, model, prior, regularization=lambda_calibration)
             prior = dict(prior)
             prior["candidate_calibration"] = calibrator.to_dict()
         candidate_scaler = None
         if candidate_residual_scales:
-            from gbdt.synthetic.candidate_calibration import fit_scales_from_training
+            from digest.synthetic.candidate_calibration import fit_scales_from_training
             candidate_scaler = fit_scales_from_training(dataset, train, model, prior, regularization=candidate_scale_regularization)
             prior = dict(prior)
             prior["candidate_residual_scales"] = candidate_scaler.to_dict()
@@ -221,7 +221,7 @@ def evaluate_recommendations(dataset, train, validation, model, policy="populati
             _write_ranking_margin_trace(trace_root, trace_seed, "train", training_trace)
             _write_ranking_margin_trace(trace_root, trace_seed, "validation", adapted)
         return adapted, population, prior
-    from gbdt.personalization import FittedPersonalizer, PersonalizationConfig
+    from digest.personalization import FittedPersonalizer, PersonalizationConfig
     if policy not in ("native", "ridge_residual"):
         raise ValueError("Unknown recommendation policy")
     fitted = FittedPersonalizer.fit(model, train, PersonalizationConfig(method=policy))
@@ -290,8 +290,8 @@ def main():
             "/home/ubuntu/data/foodb_2020_04_07_json", compound_limit=5000,
             foodatlas_root="/home/ubuntu/data/foodatlas")
     else:
-        from gbdt.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
-        from gbdt.synthetic.foods import food_graph
+        from digest.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
+        from digest.synthetic.foods import food_graph
         synthetic_dataset = generate_dataset(SimulatorConfig(seed=2026, patients=args.patients, observations=args.observations, coupling=SCENARIOS[args.scenario]))
         data = synthetic_dataset.observed
         graph = food_graph()
@@ -309,7 +309,7 @@ def main():
                 "test_reserved_never_evaluated": [t.patient_id for t in reserved],
                 "splits": {}, "components": {k: [asdict(v[0]), v[1]] for k, v in variants().items()},
                 "source_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-                                   for p in [Path(__file__), *Path("src/gbdt").rglob("*.py")]},
+                                   for p in [Path(__file__), *Path("src/digest").rglob("*.py")]},
                 "recommendation_policy": args.recommendation_policy if synthetic_dataset is not None else None,
                 "recommendation_scope": "Separate decision layer: prior fit on train patients only, adaptation on observed validation prefixes only; base-model MSE ablations unchanged",
                 "metric": "patient-averaged observed soft-severity MSE; missing domains excluded",

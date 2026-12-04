@@ -20,7 +20,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic.causal_transformer import fit_predict
+from digest.synthetic.causal_transformer import fit_predict
 
 HERE = ROOT / "comparisons" / "food_recommendation_augmented"
 DATA = HERE / "dataset_serving_scaled_v4_selected2d_confirmatory"
@@ -61,7 +61,7 @@ def freeze_predictions():
         "upstream_repository": "https://github.com/konstantinhess/G_transformer",
         "upstream_commit": UPSTREAM_COMMIT,
         "upstream_components": "CT multi-input causal self/cross-attention, relative positional encoding, balanced representation, treatment discriminator/domain-confusion objective, and action-conditioned outcome head; adapted to 12 categorical food actions, two continuous symptoms, one scalar time-varying context, and 20 static patient features.",
-        "implementation_note": "Benchmark-specific reimplementation of the upstream CT architecture in src/gbdt/synthetic/causal_transformer.py; not an exact reproduction of the repository's Lightning/data pipeline. G-Transformer and G-Net charts already present in this folder used local benchmark adaptations, not upstream train_gtransformer.py/train_gnet.py implementations.",
+        "implementation_note": "Benchmark-specific reimplementation of the upstream CT architecture in src/digest/synthetic/causal_transformer.py; not an exact reproduction of the repository's Lightning/data pipeline. G-Transformer and G-Net charts already present in this folder used local benchmark adaptations, not upstream train_gtransformer.py/train_gnet.py implementations.",
         "cohorts": [f"{s}_{seed}" for s in SCENARIOS for seed in SEEDS],
         "split": "Original manifest-defined 70/15/15 patient-disjoint splits and saved test-patient order.",
         "settings_grid": list(GRID),

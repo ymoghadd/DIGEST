@@ -1,6 +1,7 @@
 artifacts/*
 comparisons/*
 comparsions/mh_sensitive_six_week
+.venv/
 # Python bytecode
 __pycache__/
 *.pyc

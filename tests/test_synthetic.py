@@ -3,16 +3,16 @@ import json
 
 import pytest
 
-from gbdt.model import (_cohort_from_context, _prepare_population_transitions,
+from digest.model import (_cohort_from_context, _prepare_population_transitions,
                         _cross_domain_mechanism_state)
-from gbdt.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
-from gbdt.synthetic.config import Coupling
-from gbdt.synthetic.evaluation import (FitConfig, benchmark_components, fit_observed,
+from digest.synthetic import SCENARIOS, SimulatorConfig, generate_dataset
+from digest.synthetic.config import Coupling
+from digest.synthetic.evaluation import (FitConfig, benchmark_components, fit_observed,
                                        run_benchmark, transition_diagnostics, existing_metrics)
-from gbdt.synthetic.foods import food_graph, food_library
-from gbdt.synthetic.oracle import counterfactual, structural_outcome, oracle_recommendation_label
-from gbdt.synthetic.simulator import assert_observed, load_observed, behavior_policy
-from gbdt.schemas import FoodItem
+from digest.synthetic.foods import food_graph, food_library
+from digest.synthetic.oracle import counterfactual, structural_outcome, oracle_recommendation_label
+from digest.synthetic.simulator import assert_observed, load_observed, behavior_policy
+from digest.schemas import FoodItem
 
 
 @pytest.fixture
@@ -142,13 +142,17 @@ def test_benchmark_config_and_existing_metrics(dataset, tmp_path):
     fit_config = FitConfig(epochs=1)
     result = run_benchmark(dataset, tmp_path, fit_config)
     config = json.loads((tmp_path / "model_config.json").read_text())
-    assert config["components"] == asdict(benchmark_components())
-    assert config["fitting"] == asdict(fit_config)
-    from gbdt.model import JointSymptomRiskModel
+    expected_config = json.loads(json.dumps({
+        "components": asdict(benchmark_components()),
+        "fitting": asdict(fit_config),
+    }))
+    assert config["components"] == expected_config["components"]
+    assert config["fitting"] == expected_config["fitting"]
+    from digest.model import JointSymptomRiskModel
     model = JointSymptomRiskModel.load(tmp_path / "model.json")
     train, _, test = dataset.splits()
     assert result["evaluation"]["test"]["existing_ablation_metrics"] == existing_metrics(test, model)
-    from gbdt.evaluation import evaluate_model
+    from digest.evaluation import evaluate_model
     native = evaluate_model(test, model, adapt_patients=False, coupling_target_mode="one_step_delta")
     metrics = result["evaluation"]["test"]["existing_ablation_metrics"]
     assert metrics["combined"]["coupling_slope"] == native.coupling_slope
@@ -156,7 +160,8 @@ def test_benchmark_config_and_existing_metrics(dataset, tmp_path):
     assert metrics["direct_only"]["coupling_slope"] == native.direct_gi_to_mh_coupling_slope
     assert metrics["mediated_only"]["coupling_slope"] == native.mediated_gi_to_mh_coupling_slope
     assert metrics["reverse"]["coupling_slope"] == native.reverse_coupling_slope
-    assert asdict(model.component_config) == config["components"]
+    serialized_model_components = json.loads(json.dumps(asdict(model.component_config)))
+    assert serialized_model_components == config["components"]
     assert not model.component_config.use_temporal_proxy
     obs = train[0].observations[0]
     assert model._temporal_proxy_risk(obs.food.compounds, obs.symptoms, obs.context) is None
@@ -168,8 +173,8 @@ def test_benchmark_config_and_existing_metrics(dataset, tmp_path):
 
 
 def test_signed_adaptation_learns_opposite_response_without_mutating_history():
-    from gbdt.schemas import PatientObservation, PatientTrajectory, RiskVector, SymptomState
-    from gbdt.synthetic.evaluation import _estimate_patient_food_response_scale
+    from digest.schemas import PatientObservation, PatientTrajectory, RiskVector, SymptomState
+    from digest.synthetic.evaluation import _estimate_patient_food_response_scale
 
     class Predictor:
         def rollout_do_risk(self, foods, previous_symptoms, context=None, history=None):
@@ -196,8 +201,8 @@ def test_signed_adaptation_learns_opposite_response_without_mutating_history():
 
 
 def test_llm_receives_adapted_predictions_and_prefix_only(dataset, monkeypatch):
-    import gbdt.synthetic.evaluation as evaluation
-    from gbdt.schemas import PatientTrajectory
+    import digest.synthetic.evaluation as evaluation
+    from digest.schemas import PatientTrajectory
 
     model = fit_observed(dataset.splits()[0], FitConfig(epochs=1))
     trajectory = dataset.splits()[2][0]
@@ -244,7 +249,7 @@ def test_llm_receives_adapted_predictions_and_prefix_only(dataset, monkeypatch):
 
 @pytest.mark.parametrize("adapt,mode", [(True, "signed"), (False, "positive")])
 def test_benchmark_wires_llm_adaptation(dataset, tmp_path, monkeypatch, adapt, mode):
-    import gbdt.synthetic.evaluation as evaluation
+    import digest.synthetic.evaluation as evaluation
     calls = []
 
     class Client:
@@ -280,7 +285,7 @@ def test_benchmark_cli_forwards_adaptation(tmp_path, monkeypatch, flags, mode, a
     import runpy
     import sys
     from pathlib import Path
-    import gbdt.synthetic.evaluation as evaluation
+    import digest.synthetic.evaluation as evaluation
     calls = []
 
     def benchmark(*args, **kwargs):
@@ -314,8 +319,8 @@ def test_benchmark_cli_resume_rejects_old_adaptation_settings(tmp_path, monkeypa
 
 
 def test_train_calibration_unpins_weak_opposite_food_responses():
-    from gbdt.schemas import PatientObservation, PatientTrajectory, RiskVector, SymptomState
-    from gbdt.synthetic.evaluation import (
+    from digest.schemas import PatientObservation, PatientTrajectory, RiskVector, SymptomState
+    from digest.synthetic.evaluation import (
         _estimate_patient_food_response_scale, _estimate_population_food_response_prior,
     )
 
@@ -349,7 +354,7 @@ def test_train_calibration_unpins_weak_opposite_food_responses():
 
 
 def test_uninformative_adaptation_does_not_choose_negative_endpoint():
-    from gbdt.synthetic.evaluation import _select_food_response_scale, _food_response_candidates
+    from digest.synthetic.evaluation import _select_food_response_scale, _food_response_candidates
     candidates = _food_response_candidates("signed")
     trace = [[0.01] * len(candidates) for _ in range(12)]
     assert _select_food_response_scale(trace, candidates, 1.0, 0.05, 0.0) == 1.0
@@ -361,8 +366,8 @@ def test_uninformative_adaptation_does_not_choose_negative_endpoint():
 def test_independent_food_coefficients_recover_baselines_and_opposite_effects():
     import numpy as np
     from types import SimpleNamespace
-    from gbdt.schemas import PatientObservation, PatientTrajectory, RiskVector, SymptomState
-    from gbdt.synthetic.adaptation import adapt, design, sigmoid
+    from digest.schemas import PatientObservation, PatientTrajectory, RiskVector, SymptomState
+    from digest.synthetic.adaptation import adapt, design, sigmoid
 
     class FlatModel:
         knowledge_graph = food_graph()
@@ -401,8 +406,8 @@ def test_independent_food_coefficients_recover_baselines_and_opposite_effects():
 
 
 def test_llm_coefficient_prompt_uses_all_candidates(dataset):
-    from gbdt.synthetic.adaptation import fit_prior
-    from gbdt.synthetic.evaluation import evaluate_existing_recommender
+    from digest.synthetic.adaptation import fit_prior
+    from digest.synthetic.evaluation import evaluate_existing_recommender
     model = fit_observed(dataset.splits()[0], FitConfig(epochs=1))
     prior = fit_prior(model, dataset.splits()[0])
     seen = []
@@ -426,7 +431,7 @@ def test_llm_coefficient_prompt_uses_all_candidates(dataset):
 
 
 def test_requested_llm_failure_stops_before_training(dataset, tmp_path, monkeypatch):
-    import gbdt.synthetic.evaluation as evaluation
+    import digest.synthetic.evaluation as evaluation
     class Unavailable:
         error = "backend missing"
         def __init__(self, path):
@@ -440,7 +445,7 @@ def test_requested_llm_failure_stops_before_training(dataset, tmp_path, monkeypa
 
 
 def test_frozen_llm_json_and_invalid_output(monkeypatch):
-    from gbdt.synthetic.llm import FrozenLocalHFRecommendationClient
+    from digest.synthetic.llm import FrozenLocalHFRecommendationClient
     client = FrozenLocalHFRecommendationClient("unused")
     monkeypatch.setattr(client, "generate", lambda prompt: '```json\n{"chosen_food_id": "a", "rationale": "lower risk"}\n```')
     assert client.choose_food("prompt", ["a", "b"]) == ("a", "lower risk")
@@ -467,7 +472,7 @@ def test_expected_recommendation_ignores_realized_future_noise(dataset):
 
 def test_expected_recommendation_matches_noise_integral(dataset):
     import numpy as np
-    from gbdt.synthetic.oracle import _structural_logits
+    from digest.synthetic.oracle import _structural_logits
     pid = dataset.observed[0].patient_id
     patient, record = dataset.patients[pid], dataset.transitions[pid][0]
     foods = food_library()
@@ -488,7 +493,7 @@ def test_expected_recommendation_matches_noise_integral(dataset):
 
 
 def test_evaluation_versions_expected_and_realized_metrics(dataset):
-    from gbdt.synthetic.evaluation import fit_observed, evaluate_existing_recommender
+    from digest.synthetic.evaluation import fit_observed, evaluate_existing_recommender
     train, validation, _ = dataset.splits()
     model = fit_observed(train, FitConfig(epochs=1))
     result = evaluate_existing_recommender(dataset, validation[:1], model)

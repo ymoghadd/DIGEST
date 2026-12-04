@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT/'comparisons/joint_nonlinear_calibrated/corrected_dataset_v2_food_compounds_weighted_graph/fair_shared_exposure'
 sys.path[:0] = [str(HERE), str(ROOT/'src'), str(ROOT/'scripts'),
-               str(ROOT/'comparisons/biological_benchmark'), '/tmp/gbdt-doflow-deps']
+               str(ROOT/'comparisons/biological_benchmark'), '/tmp/digest-doflow-deps']
 import numpy as np
 import torch
 from native_exposure_models import RepositoryDoFlow, exposure_catalog, factual_mse, upstream_classes

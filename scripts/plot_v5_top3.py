@@ -19,7 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import run_nutrition_fodmap_v5_comparison as comparison
-from gbdt.synthetic import selected2d_nutrition_fodmap_v5 as selected2d
+from digest.synthetic import selected2d_nutrition_fodmap_v5 as selected2d
 
 OUT = comparison.OUT
 SELECTION = OUT / "frozen_selection.json"

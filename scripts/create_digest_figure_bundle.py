@@ -14,14 +14,17 @@ OUT=BASE/'DIGEST_Figures'
 COLORS={'selected2d':'#2a78d6','ablation_trimmed':'#2a78d6','population_only':'#898780',
  'doflow':'#eb6834','g_transformer':'#1bad7a','g_net':'#eda100','causal_transformer':'#e87ba4',
  'missing_fodmap_zero':'#52514e','random':'#b5b2aa',
- 'pruned_gbdt_online_ridge':'#2a78d6','pruned_gbdt_population_only':'#898780',
- 'pruned_gbdt_zero_imputed_sensitivity':'#52514e','digest_online_ridge':'#2a78d6',
+ 'pruned_digest_online_ridge':'#2a78d6','pruned_digest_population_only':'#898780',
+ 'pruned_digest_zero_imputed_sensitivity':'#52514e','digest_online_ridge':'#2a78d6',
  'digest_population_only':'#898780','digest_zero_imputed_sensitivity':'#52514e'}
 LABEL={'selected2d':'DIGEST','ablation_trimmed':'DIGEST + online ridge',
- 'pruned_gbdt':'DIGEST','no_patient_personalization':'DIGEST (population only)',
- 'pruned_gbdt_online_ridge':'DIGEST + online ridge',
+ 'pruned_digest':'DIGEST','no_patient_personalization':'DIGEST (population only)',
+ 'pruned_gbdt':'DIGEST','pruned_gbdt_online_ridge':'DIGEST + online ridge',
  'pruned_gbdt_population_only':'DIGEST (population only)',
  'pruned_gbdt_zero_imputed_sensitivity':'DIGEST (FODMAP sensitivity)',
+ 'pruned_digest_online_ridge':'DIGEST + online ridge',
+ 'pruned_digest_population_only':'DIGEST (population only)',
+ 'pruned_digest_zero_imputed_sensitivity':'DIGEST (FODMAP sensitivity)',
  'no_food_context':'Without food-context terms','linear_food_only':'Linear food terms only',
  'no_positive_part':'Without positive-part terms','no_squared_food_terms':'Without squared terms',
  'no_pairwise_food_terms':'Without pairwise terms','no_fodmap_features':'Without FODMAP features',
@@ -156,8 +159,12 @@ def main():
       scenario_rows.append({'dataset':tag,'model':LABEL[method],'scenario':sc,'metric':name,'estimate':(val['estimate'] if isinstance(val,dict) else val)})
    # DIGEST ablations from the frozen component study.
    for variant,stats in abl['aggregate_seed_cluster'].items():
+    if variant == 'pruned_gbdt':
+     variant_label='pruned_digest'
+    else:
+     variant_label=variant
     for metric,src in [('top1_accuracy','top1_agreement'),('top3_accuracy','top3_inclusion'),('top5_accuracy','top5_inclusion'),('top1_regret','top1_regret'),('factual_mse','factual_mse')]:
-     v=stats[src];ab_rows.append({'dataset':tag,'variant':LABEL[variant],'method':('digest' if variant=='pruned_gbdt' else variant),'metric':metric,'estimate':v['mean'],'ci95_low':v['ci95'][0],'ci95_high':v['ci95'][1]})
+     v=stats[src];ab_rows.append({'dataset':tag,'variant':LABEL[variant_label],'method':('digest' if variant_label=='pruned_digest' else variant_label),'metric':metric,'estimate':v['mean'],'ci95_low':v['ci95'][0],'ci95_high':v['ci95'][1]})
    frozen=readj(old/'single_step_results/frozen_selection.json')['cohorts']
    for cohort,e in frozen.items():
     for method in METHOD_ORDER:
@@ -209,8 +216,9 @@ def main():
     with Path(co).open() as f:
      for r in csv.DictReader(f):
       if r['model']=='selected2d' and trpath: continue
-      if r['model']=='pruned_gbdt_online_ridge' and trpath: continue
-      cost_rows.append({'dataset':tag,**r,'method':r['model'].replace('pruned_gbdt','digest'),
+      if r['model'] in ('pruned_digest_online_ridge', 'pruned_gbdt_online_ridge') and trpath: continue
+      method = r['model'].replace('pruned_digest','digest').replace('pruned_gbdt','digest')
+      cost_rows.append({'dataset':tag,**r,'method':method,
                         'model':LABEL.get(r['model'],r['model'])})
    if trcost:
     with Path(trcost).open() as f:

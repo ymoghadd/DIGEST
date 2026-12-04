@@ -9,8 +9,8 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.baselines import PopulationLinearBaseline, make_proposal_baselines
-from gbdt.evaluation import (
+from digest.baselines import PopulationLinearBaseline, make_proposal_baselines
+from digest.evaluation import (
     _auc,
     _candidate_foods_for_context,
     _matched_action_id,
@@ -27,9 +27,9 @@ from gbdt.evaluation import (
     run_ablation_suite,
     run_proxy_robustness_suite,
 )
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
-from gbdt.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
-from gbdt.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
+from digest.knowledge_graph import MechanisticKnowledgeGraph
+from digest.model import JointSymptomRiskModel, ModelComponentConfig, PatientParameters
+from digest.schemas import ContextFeatures, FoodItem, PatientObservation, PatientTrajectory, RiskVector, SymptomState
 
 
 def _trajectories() -> list[PatientTrajectory]:
@@ -903,7 +903,7 @@ class EvaluationExtensionsTest(unittest.TestCase):
                 "mh_brier": 0.2 + offset,
             }
 
-        with patch("gbdt.evaluation._patient_level_scores", side_effect=fake_patient_level_scores) as scorer:
+        with patch("digest.evaluation._patient_level_scores", side_effect=fake_patient_level_scores) as scorer:
             benchmark_significance(
                 trajectories,
                 left_model,

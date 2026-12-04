@@ -19,13 +19,13 @@ import time
 import numpy as np
 
 from run_component_ablation import variants
-from gbdt.model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
-from gbdt.synthetic import SimulatorConfig, SCENARIOS, generate_dataset
-from gbdt.synthetic.evaluation import evaluate_existing_recommender
-from gbdt.synthetic.foods import food_graph
-from gbdt.synthetic.hierarchical_residual import fit_prior
-from gbdt.synthetic.oracle import RECOMMENDATION_LABEL_VERSION
-from gbdt.synthetic.residual_calibration import GlobalResidualGate, fit_global_gate, train_examples
+from digest.model import JointSymptomRiskModel, PatientParameters, _prepare_population_transitions
+from digest.synthetic import SimulatorConfig, SCENARIOS, generate_dataset
+from digest.synthetic.evaluation import evaluate_existing_recommender
+from digest.synthetic.foods import food_graph
+from digest.synthetic.hierarchical_residual import fit_prior
+from digest.synthetic.oracle import RECOMMENDATION_LABEL_VERSION
+from digest.synthetic.residual_calibration import GlobalResidualGate, fit_global_gate, train_examples
 
 CONFIGURATIONS = [
     dict(name="full_reference", variant="reference", ranking_weight=0.0, gate=False),
@@ -47,7 +47,7 @@ def write_json(path, data):
 
 def dataset_and_split(manifest, seed):
     cfg = dict(manifest["simulator_config"])
-    from gbdt.synthetic.config import Coupling
+    from digest.synthetic.config import Coupling
     cfg["coupling"] = Coupling(**cfg["coupling"])
     ds = generate_dataset(SimulatorConfig(**cfg))
     by_id = {t.patient_id: t for t in ds.observed}
@@ -96,7 +96,7 @@ def prepare(root):
                     rationale="Historical v2 rescoring favors no_history_no_recurrence (81.67%), no_history (81.67%) and no_lags_no_state (80.51%). Test their combination with residual-margin ranking (weight .25) and the previously promising gate (lambda .001). Keep the full reference control.",
                     components={name: [asdict(value[0]), value[1]] for name, value in variants().items()},
                     source_sha256={})
-    sources = [Path(__file__), Path("scripts/run_component_ablation.py"), *Path("src/gbdt").rglob("*.py")]
+    sources = [Path(__file__), Path("scripts/run_component_ablation.py"), *Path("src/digest").rglob("*.py")]
     for p in sources:
         relative = p.resolve().relative_to(Path.cwd())
         manifest["source_sha256"][str(relative)] = hashlib.sha256(p.read_bytes()).hexdigest()

@@ -13,7 +13,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic.serving_scaled_nutrition_fodmap_v5_simulator import (
+from digest.synthetic.serving_scaled_nutrition_fodmap_v5_simulator import (
     OBSERVATION_NOISE_SD, ORACLE_QUADRATURE_ORDER, Simulator, logit,
 )
 

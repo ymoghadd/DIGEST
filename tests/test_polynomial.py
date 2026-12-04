@@ -1,9 +1,9 @@
 """Opt-in basis: biological isolation, functional effect, and checkpoint parity."""
 import pytest
-from gbdt.polynomial import QuadraticExposureBasis,QuadraticRiskModel,PREFIX
-from gbdt.synthetic.foods import food_library,food_graph
-from gbdt.schemas import PatientObservation,PatientTrajectory,SymptomState
-from gbdt.model import PatientParameters,JointSymptomRiskModel
+from digest.polynomial import QuadraticExposureBasis,QuadraticRiskModel,PREFIX
+from digest.synthetic.foods import food_library,food_graph
+from digest.schemas import PatientObservation,PatientTrajectory,SymptomState
+from digest.model import PatientParameters,JointSymptomRiskModel
 
 def training():
     return [PatientTrajectory('p',[PatientObservation(i,f,SymptomState({'pain':.3},{'fatigue':.4}))

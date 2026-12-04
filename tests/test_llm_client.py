@@ -10,7 +10,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.llm_client import LocalOpenAICompatibleRecommendationClient
+from digest.llm_client import LocalOpenAICompatibleRecommendationClient
 
 
 class _FakeResponse:
@@ -31,7 +31,7 @@ class LLMClientTest(unittest.TestCase):
     def test_available_probes_local_models_endpoint(self) -> None:
         client = LocalOpenAICompatibleRecommendationClient(base_url="http://127.0.0.1:11434/v1")
 
-        with patch("gbdt.llm_client.urlopen", return_value=_FakeResponse({"models": []})) as mocked:
+        with patch("digest.llm_client.urlopen", return_value=_FakeResponse({"models": []})) as mocked:
             self.assertTrue(client.available())
 
         requested = mocked.call_args.args[0]
@@ -41,7 +41,7 @@ class LLMClientTest(unittest.TestCase):
         client = LocalOpenAICompatibleRecommendationClient(base_url="http://127.0.0.1:11434/v1")
 
         with patch(
-            "gbdt.llm_client.urlopen",
+            "digest.llm_client.urlopen",
             side_effect=[
                 _FakeResponse({"models": [{"name": "qwen3:8b"}]}),
                 _FakeResponse({"message": {"content": "hello"}}),
@@ -53,7 +53,7 @@ class LLMClientTest(unittest.TestCase):
         client = LocalOpenAICompatibleRecommendationClient(base_url="http://127.0.0.1:11434/v1")
 
         with patch(
-            "gbdt.llm_client.urlopen",
+            "digest.llm_client.urlopen",
             side_effect=[
                 _FakeResponse({"models": [{"name": "qwen3:8b"}]}),
                 _FakeResponse(

@@ -4,11 +4,14 @@
 
 The repository contains a general food/compound/family/pathway modeling
 library and benchmark-specific longitudinal recommenders. The default
-synthetic benchmark is **nutrition/FODMAP v5**, whose main model is pruned
-GBDT with online ridge personalization, represented by
-[`src/gbdt/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py`](src/gbdt/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py)
+synthetic benchmark is **nutrition/FODMAP v5**, whose main model is DIGEST
+with factual-prefix online-ridge personalization, represented by
+[`src/digest/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py`](src/digest/synthetic/serving_scaled_nutrition_fodmap_v5_simulator.py)
 and
-[`src/gbdt/synthetic/pruned_gbdt_nutrition_fodmap_v5.py`](src/gbdt/synthetic/pruned_gbdt_nutrition_fodmap_v5.py).
+[`src/digest/synthetic/digest_nutrition_fodmap_v5.py`](src/digest/synthetic/digest_nutrition_fodmap_v5.py).
+The paper-associated 195-feature full-basis DIGEST model (associated with the
+archived 39.5% Top-1 result) is retained separately in
+[`src/digest/synthetic/pruned_digest_nutrition_fodmap_v5.py`](src/digest/synthetic/pruned_digest_nutrition_fodmap_v5.py).
 The broader `JointSymptomRiskModel` described below remains a separate general
 application model; it is not the model evaluated by the synthetic v5 runner.
 The older v4 implementation remains available under its explicit versioned
@@ -16,12 +19,12 @@ module and scripts for reproduction of its historical results.
 
 ### Default benchmark and mathematical model: nutrition/FODMAP v5
 
-The v5 benchmark has a shared 36-food menu and 16 non-aggregate food
+The current v5 DIGEST model has a shared 36-food menu and 16 non-aggregate food
  descriptors: nine nutrients (fat, protein, carbohydrate, fiber, sugars,
  vitamin C, cholesterol, niacin, riboflavin) and seven separate FODMAP
  components (excess fructose, fructan, GOS, lactose, sorbitol, mannitol, and
  unresolved polyols). The catalog also stores a partial aggregate FODMAP
- load; pruned GBDT excludes it from its predictors. At each decision, the
+ load; DIGEST excludes it from its predictors. At each decision, the
  model predicts next-step GI and MH burden for all candidate foods. Population
  coefficients are shared across patients, while current state, context,
  baseline drivers, food descriptors, and the online-ridge correction make
@@ -39,25 +42,25 @@ u_{it}=\left[1,\ell_{it},\tanh(\ell_{it}),
 \ell_{it,GI}\ell_{it,MH},c_{it},d_i\right]\in\mathbb R^{11}.
 \]
 
-For candidate food \(j\), the retained food-dependent feature block is
+For candidate food \(j\), the current food-dependent feature block is
 
 \[
-v_{ijt}=\left[f_j,(f_j)_+,f_j\odot f_j,f_jc_{it},
-\{f_{jk}f_{jr}:1\leq k<r\leq16\}\right],
+v_{ij}=\left[f_j,\{f_{jk}f_{jr}:1\leq k<r\leq16\}\right],
 \]
 
-where \((f)_+=\max(f,0)\), \(\odot\) denotes elementwise multiplication,
- and the last block contains all \({16\choose2}=120\) pairwise descriptor
- products. The block has \(16+16+16+16+120=184\) columns. It does not
- contain food-by-state or food-by-memory interactions. At each decision,
- candidate-menu centering is applied to these food-dependent columns:
+where the second block contains all \({16\choose2}=120\) pairwise descriptor
+products. The block has \(16+120=136\) columns. It does not contain
+positive-part, squared, food-by-context, food-by-state, or food-by-memory
+terms. At each decision, candidate-menu centering is applied to these
+food-dependent columns:
 
 \[
-\tilde v_{ijt}=v_{ijt}-\frac1{36}\sum_{k=1}^{36}v_{ikt},\qquad
-x_{ijt}=[u_{it},\tilde v_{ijt}]\in\mathbb R^{195}.
+\tilde v_{ij}=v_{ij}-\frac1{36}\sum_{k=1}^{36}v_{ik},\qquad
+x_{ijt}=[u_{it},\tilde v_{ij}]\in\mathbb R^{147}.
 \]
 
-Thus the population design has 11 shared and 184 food-dependent columns.
+Thus the current population design has 11 shared and 136 food-dependent
+columns.
  The shared terms are the same across candidate foods for a patient and
  decision; candidate predictions differ through the centered food terms.
  Centering expresses within-menu predictive contrasts, not absolute or causal
@@ -82,15 +85,16 @@ The shared coefficient vector is fitted only on the logged factual action:
 +\lambda\sum_{r\ne int}\beta_{q,r}^2+10^{-6}\beta_{q,int}^2.
 \]
 
-There are 195 population coefficients per outcome head (390 total). GI and
- MH are fitted separately. The fixed feature map makes the model nonlinear
- in its inputs but linear in its fitted coefficients. Population ridge
+There are 147 population coefficients per outcome head (294 total). GI and
+MH are fitted separately. The fixed feature map is nonlinear in its inputs
+through the state transforms and food-pair products, but linear in its fitted
+coefficients. Population ridge
 \(\lambda\in\{10,100\}\) is selected using factual validation probability
  MSE.
 
 ### Patient adaptation and sequential prediction
 
-The main v5 model uses factual-prefix online ridge over the 16 centered food
+The current v5 model uses factual-prefix online ridge over the 16 centered food
  descriptors. For patient \(i\), define \(F_{i,<t}\) as the matrix whose rows
  are descriptors of foods logged before decision \(t\). For outcome \(q\),
  let \(r_{i,<t,q}\) contain the corresponding observed next-outcome logits
@@ -141,13 +145,27 @@ Equal weighting is a benchmark scoring convention, not a clinically
 \(\lambda_p\in\{1,10,100,1000\}\) and population ridge penalty are selected
  jointly by factual validation probability MSE. Counterfactual oracle
  outcomes are not used for fitting, hyperparameter selection, or patient
- updates. A historical full-basis implementation with exposure memory,
- food-by-state terms, and an EKF option remains available for reproducing
- earlier analyses; it is not the main v5 architecture.
+updates. A separate historical model with exposure memory, food-by-state
+terms, and an EKF option remains available for reproducing earlier analyses;
+it is not the current v5 DIGEST architecture. The historical 195-feature
+ridge model is also retained separately; it adds positive-part, squared, and
+food-by-context terms to the 147-feature basis.
 
-### V5 dataset: construction, inputs, and outputs
+### V5 data and experiment versions
 
-The v5 dataset is a synthetic longitudinal benchmark. Its frozen menu catalog
+The current experiments use the two 1,000-patient datasets generated by
+`scripts/generate_nutrition_fodmap_v5_1000_seed303.py` and
+`scripts/generate_nutrition_fodmap_v5_1000_seed605.py`. Each cohort has 700
+training, 150 validation, and 150 test patients, with 29 transitions per
+patient. Seed 303 has 15 seeds across three scenarios (45 cohorts); seed 605
+has 45 seeds across three scenarios (135 cohorts). The exact environment,
+generation, train/validation/test, and output commands are maintained in the
+root [`README.md`](README.md). Use those commands for the current experiment;
+the smaller snapshots and protocols below are historical records.
+
+#### Catalog, simulator inputs, and saved arrays
+
+The historical v5 dataset is a synthetic longitudinal benchmark. Its frozen menu catalog
 is [`scripts/data/nutrition_fodmap_v5/food_catalog.json`](scripts/data/nutrition_fodmap_v5/food_catalog.json),
 built by [`scripts/build_nutrition_fodmap_v5_catalog.py`](scripts/build_nutrition_fodmap_v5_catalog.py).
 The 36 foods have documented serving sizes and per-serving nutrient values
@@ -157,7 +175,7 @@ source supports a point estimate, including
 [Liljebo et al. (2020)](https://doi.org/10.1186/s40795-020-00374-3). Unknown
 values remain missing; they are not inferred from food names or family labels.
 The catalog records units, missingness masks, source notes, standardization
-statistics, and a partial quantified FODMAP sum. Pruned GBDT excludes that
+statistics, and a partial quantified FODMAP sum. DIGEST excludes that
 partial, availability-dependent summary and uses the individual component
 channels in its response basis.
 
@@ -167,13 +185,13 @@ for the standardized feature matrix, so their standardized feature is zero;
 the catalog retains an observed/missing mask and row-level source annotation.
 The partial FODMAP sum is the sum of available component quantities, not an
 estimate of unmeasured components. Catalog features are standardized over the
-36-item menu, then the 16 Pruned GBDT descriptors are explicitly recentered
+36-item menu, then the 16 DIGEST descriptors are explicitly recentered
 over that same menu.
 
 The simulator receives all 17 catalog columns (nine conventional nutrients,
 seven named FODMAP components, and the partial FODMAP sum), the previous GI/MH
 state, a scalar time-varying context, two simulator memory values, and hidden
-patient parameters. Pruned GBDT receives the 16 non-aggregate descriptors,
+patient parameters. DIGEST receives the 16 non-aggregate descriptors,
 current state, scalar context, and four baseline drivers, but it has no
 exposure-memory input. This creates a simulator--model input difference:
 the simulator can respond to the partial aggregate and its recursive memory,
@@ -219,10 +237,10 @@ are generated from the cohort seed; individual parameter values are not
 included in the released cohort arrays.
 In the simulator's 17-column input, the GI positive-sensitivity override
 covers the seven named FODMAP components and the partial aggregate column.
-Pruned GBDT's patient layer instead uses 16 linear descriptor directions,
+DIGEST's patient layer instead uses 16 linear descriptor directions,
 including the seven named FODMAP components, with no aggregate-load direction.
 
-The generating transition is more flexible than the fitted pruned GBDT
+The generating transition is more flexible than the fitted DIGEST
 equation. For a patient, food vector \(f\in\mathbb R^{17}\), previous state
 \(s_t\in(0,1)^2\), context \(c_t\), and simulator memory \(g_t\), the
 simulator constructs a seeded random-feature response
@@ -261,10 +279,10 @@ g_{t+1}=0.65g_t+0.35(s_t-0.5)+0.15\tanh(Mf).
 
 Consequently, the simulator has nonlinear seeded random-feature state
 dynamics, explicit population and patient food terms, observation noise, and
-same-step GI-to-MH coupling. Pruned GBDT is an interpretable approximation:
+same-step GI-to-MH coupling. DIGEST is an interpretable approximation:
 its fixed ridge basis does not copy the simulator's random-feature function,
 and it does not model the simulator's recursive memory. It also omits
-food-by-state interactions. Pruned GBDT fits separate GI and MH outcome
+food-by-state interactions. DIGEST fits separate GI and MH outcome
 heads: its candidate MH prediction uses the current observed GI/MH state,
 but does not
 condition the next-step MH prediction on that candidate's predicted next-step
@@ -291,69 +309,43 @@ Each cohort folder contains:
 | `oracle.npz: memories` | Simulator memory at each observation, retained for audit/scoring. |
 | `manifest.json` | Scenario and seeds, source-template/catalog/data hashes, patient IDs, split indices/counts, simulator settings, and feature names. |
 
-The saved dataset under
+The older saved dataset at
 `comparisons/food_recommendation_augmented/dataset_nutrition_fodmap_v5/`
-contains 45 scenario/seed cohorts (15 seeds per scenario), 100 patients per
-cohort, 29 transitions per patient, and 70/15/15 patient-disjoint splits.
-That matches the archived comparison: 15 test patients per cohort, 675 test
-patients, and 19,575 test decisions. A reproducibility caveat is important:
-the current generator source constants specify 200 patients and 140/30/30
-splits, while the saved manifests and archived evaluation use 100 and
-70/15/15. The current default generator therefore does not reproduce the
-saved cohort snapshot. Treat generation at the newer size as a new data batch,
-not an exact recreation of the archived evaluation. Its default seeds are
-303101–303115 in each scenario, cycling source-template seeds 101, 202, 303.
+contains 45 cohorts (15 seeds per scenario), 100 patients per cohort, and
+70/15/15 patient-disjoint splits. Its archived comparison had 15 test
+patients per cohort, 675 test patients, and 19,575 test decisions. This is a
+historical cohort snapshot, distinct from the current 1,000-patient runs.
 
-From the repository root, generate the current-size batch into a new,
-empty directory:
+The current 1,000-patient data generators use the frozen catalog bundled under
+`scripts/data/` and write 700/150/150 patient-disjoint splits. See the root
+[`README.md`](README.md) for the exact generator and comparison commands; the
+older `generate_gbdt_dataset.py` and `run_gbdt.py` command names are not part
+of this repository's current workflow. In all runs, `observed.npz` is the
+fitting/validation input and `oracle.npz` is reserved for scoring after
+predictions are frozen.
 
-```bash
-python scripts/generate_gbdt_dataset.py --output <new-empty-output-directory>
-```
-
-The default generator uses the frozen catalog in the repository. Rebuilding
-that catalog requires an unzipped USDA SR Legacy dataset directory passed as
-`--fdc-dir` to `scripts/build_nutrition_fodmap_v5_catalog.py`. In a model run,
-the catalog and `observed.npz` are inputs; `oracle.npz` is a scoring-only
-output.
-
-The pruned online-ridge grid covers population ridge
+The current DIGEST online-ridge grid covers population ridge
 \(\lambda\in\{10,100\}\) and patient ridge
-\(\lambda_p\in\{1,10,100,1000\}\); there is no decay parameter because the
-main model has no exposure-memory state. The population-only reference selects
-only the population ridge penalty. The main runner supports `online_ridge`
-and `none`; it does not offer EKF for this architecture. Both modes use
-factual validation probability MSE only.
-Oracle outcomes are not used in fitting, tuning, or checkpoint selection. The
-development comparison covers 45 cohorts (15 seeds under each of No
-Predictive, Weak, and Moderate) with 15 test patients per cohort. Its
-prediction comparisons reuse saved baseline predictions; they do not rerun
-those baselines. The pruned architecture was chosen after oracle-scored
-ablations on these same examined cohorts, so its comparison is
-post-selection development evidence and may be optimistic. It is not
-independent confirmation of recommendation improvement. Results are synthetic,
-not evidence of clinical efficacy.
+\(\lambda_p\in\{1,10,100,1000\}\); there is no decay parameter because
+this model has no exposure-memory state. The population-only reference selects
+only the population ridge penalty. The runner supports `online_ridge` and
+`none`; it does not offer EKF for this architecture. Both modes use factual
+validation probability MSE only. Oracle outcomes are not used in fitting,
+tuning, or checkpoint selection.
 
-Default commands from the repository root:
+The historical 100-patient development comparison contains 45 cohorts and
+15 test patients per cohort. Its ablations were selected after oracle-scored
+development on examined cohorts, so those results are not independent
+confirmation. The current 1,000-patient comparisons instead use the commands
+and saved-prediction workflow in the root README. All reported outcomes are
+synthetic and are not evidence of clinical efficacy.
 
-```bash
-python scripts/generate_gbdt_dataset.py
-python scripts/run_gbdt.py
-```
+The earlier full-basis v5 implementation, including exposure-memory and EKF
+variants, remains in
+`src/digest/synthetic/selected2d_nutrition_fodmap_v5.py` for historical
+comparisons; it is not the current 147-feature DIGEST model.
 
-The generator writes to
-`comparisons/food_recommendation_augmented/dataset_nutrition_fodmap_v5/` by
-default; the comparison runner uses that directory and writes pruned online-
-ridge results to
-`comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5/single_step_pruned_online_ridge/`.
-Use `--patient-method none` for the same population model without patient
-corrections; online ridge is the default. Supply `--output` to choose another
-location. The earlier full-basis v5 implementation, including exposure
-memory and EKF, is retained in
-`src/gbdt/synthetic/selected2d_nutrition_fodmap_v5.py` for historical
-comparisons and ablation work; it is not the default model.
-
-#### Neural comparator training details for the 605 confirmation
+#### Historical neural comparator protocol for the 200-patient 605 confirmation
 
 For replication of the one-step confirmation, the full grids and budgets below
 are taken from the frozen 605 run protocol and the helper implementations. The
@@ -392,7 +384,7 @@ steps.
 The earlier v4 benchmark used a different menu and five patient-response
 directions per outcome: menu-normalized vitamin C, cholesterol, niacin,
 riboflavin, and a binary indicator for any annotated FODMAP family. Its model
-is retained in [`src/gbdt/synthetic/selected2d.py`](src/gbdt/synthetic/selected2d.py)
+is retained in [`src/digest/synthetic/selected2d.py`](src/digest/synthetic/selected2d.py)
 and should be treated as a version-specific historical architecture, not as
 the default v5 model. Its generation and confirmatory commands are
 `python scripts/generate_selected2d_confirmatory_v4.py` and
@@ -434,7 +426,7 @@ The code is not a deep latent-variable architecture. It is a mostly linear mixed
 10. optional hierarchical patient random intercepts,
 11. a separate food-assignment model trained with logistic negative sampling.
 
-The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:48) is important:
+The default `ModelComponentConfig` in [src/digest/model.py](src/digest/model.py#L48) is important:
 
 - `use_pathway_features=True`
 - `use_symptom_history=True`
@@ -452,7 +444,7 @@ The default `ModelComponentConfig` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/
 - `constrain_positive_coupling=False`
 
 Those defaults apply only to the broader application model. That model is
-available for real-data workflows, but it is not the pruned GBDT model behind
+available for real-data workflows, but it is not the DIGEST model behind
 the v5 synthetic recommendation numbers or the version-specific v4 model. Claims about the
 implementations should cite their own protocol and evaluation rather than
 combining their metrics.
@@ -460,7 +452,7 @@ combining their metrics.
 ## Separate Real-Data Execution Methodology
 
 The following is a separate real-data transfer workflow, not the default
-synthetic v5 benchmark or its pruned GBDT architecture. Its reporting path is:
+synthetic v5 benchmark or its DIGEST architecture. Its reporting path is:
 
 1. pretrain on temporal AI4FoodDB,
 2. fine-tune and select checkpoints on Flaredown,
@@ -479,7 +471,7 @@ bash scripts/run_flaredown_cohort_offsets_vs_no_offsets.sh
 python scripts/eval_flaredown_coupling_uncertainty.py --suite-dir <suite>
 ```
 
-The implementation in [src/gbdt/transfer.py](/home/ubuntu/GBDT/src/gbdt/transfer.py:364) also makes the reporting policy explicit:
+The implementation in [src/digest/transfer.py](src/digest/transfer.py#L364) also makes the reporting policy explicit:
 
 - Flaredown transfer is treated as `observed_label_evaluation`.
 - IBS transfer is treated as `proxy_task_recovery` unless replaced by direct clinical outcomes.
@@ -502,7 +494,7 @@ where:
 - \(i\) indexes the patient-specific deviation heads when available,
 - \(B^{GI}_{i,t+1}\) and \(B^{MH}_{i,t+1}\) are soft burden targets.
 
-In the code, decision-time context is deliberately restricted to information available before the next observation. The transition context in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:714) is
+In the code, decision-time context is deliberately restricted to information available before the next observation. The transition context in [src/digest/model.py](src/digest/model.py#L714) is
 
 \[
 X_{it}^{\text{trans}} =
@@ -856,7 +848,7 @@ The repository code currently supports and names the following cohort heads:
 \{\text{nhanes},\ \text{ai4fooddb},\ \text{ai4fooddb\_temporal},\ \text{ibs\_multi\_omics},\ \text{flaredown}\}.
 \]
 
-That set is hard-coded as `COHORT_HEADS` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:25).
+That set is hard-coded as `COHORT_HEADS` in [src/digest/model.py](src/digest/model.py#L25).
 
 Methodologically, the implemented workflow emphasizes:
 
@@ -945,8 +937,8 @@ G_g = \sum_m c_m w_{m \to g}.
 
 This is implemented in:
 
-- [src/gbdt/knowledge_graph.py](/home/ubuntu/GBDT/src/gbdt/knowledge_graph.py:145) for prior graph exposures,
-- [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:1097) for learnable patient parameters.
+- [src/digest/knowledge_graph.py](src/digest/knowledge_graph.py#L145) for prior graph exposures,
+- [src/digest/model.py](src/digest/model.py#L1097) for learnable patient parameters.
 
 The prior \(w_{m \to g}\) comes from:
 
@@ -966,7 +958,7 @@ w_{m \to g} - \eta \, \partial_{w_{m \to g}} \mathcal{L}
 \right),
 \]
 
-where the projection interval is centered on the prior weight with limited deviation, as implemented by `_bounded_prior_update` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:294).
+where the projection interval is centered on the prior weight with limited deviation, as implemented by `_bounded_prior_update` in [src/digest/model.py](src/digest/model.py#L294).
 
 ### Family to pathway map
 
@@ -976,7 +968,7 @@ Pathway activations are
 P_p = \sum_g G_g u_{g \to p}.
 \]
 
-This is implemented in [src/gbdt/knowledge_graph.py](/home/ubuntu/GBDT/src/gbdt/knowledge_graph.py:168).
+This is implemented in [src/digest/knowledge_graph.py](src/digest/knowledge_graph.py#L168).
 
 The default pathway prior is deterministic and fixed by `DEFAULT_FAMILY_TO_PATHWAY`, for example:
 
@@ -993,7 +985,7 @@ S_d = \sum_p P_p v_{p \to d},
 \qquad d \in \{\text{gi}, \text{mh}\}.
 \]
 
-This is implemented in [src/gbdt/knowledge_graph.py](/home/ubuntu/GBDT/src/gbdt/knowledge_graph.py:176).
+This is implemented in [src/digest/knowledge_graph.py](src/digest/knowledge_graph.py#L176).
 
 The sign of \(v_{p \to d}\) matters. For example, the defaults encode protective effects for anti-inflammatory or serotonin-related pathways:
 
@@ -1033,7 +1025,7 @@ Z^{GI \to MH}_{it} = \operatorname{mean}(Y^{GI}_{it}),
 Z^{MH \to GI}_{it} = \operatorname{mean}(Y^{MH}_{it}).
 \]
 
-This is implemented by `_gi_coupling_state` and `_mh_coupling_state` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:610).
+This is implemented by `_gi_coupling_state` and `_mh_coupling_state` in [src/digest/model.py](src/digest/model.py#L610).
 
 So the active cross-domain coefficients are:
 
@@ -1100,7 +1092,7 @@ H_{it} \mapsto
 \]
 
 implemented by `_history_feature_values`, `_latent_patient_state_values`, and
-`_history_family_feature_values` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:483).
+`_history_family_feature_values` in [src/digest/model.py](src/digest/model.py#L483).
 
 ## Structural Risk Heads
 
@@ -1210,11 +1202,11 @@ short-horizon subset of MH items when available, defaulting to:
 
 If those are absent, the code falls back to the mean over all MH items. See
 `_symptom_burden`, `_select_short_horizon_mh`, and `_mh_burden` in
-[src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:341).
+[src/digest/model.py](src/digest/model.py#L341).
 
 ## Temporal Proxy for AI4FoodDB Temporal
 
-When `use_temporal_proxy=True` and the cohort indicator is temporal AI4FoodDB, the structural predictions are blended with a hand-built proxy model in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:2250).
+When `use_temporal_proxy=True` and the cohort indicator is temporal AI4FoodDB, the structural predictions are blended with a hand-built proxy model in [src/digest/model.py](src/digest/model.py#L2250).
 
 That proxy computes GI and stress-like outcomes from activity, water, fiber, sugar, fat, alcohol, caffeine, sleep, stress, and glucose variability. The final risk is a convex combination:
 
@@ -1226,7 +1218,7 @@ This is a hard-coded implementation choice and should be described as proxy blen
 
 ## Initialization Strategy
 
-Population initialization is implemented in `PatientParameters.from_population` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:1191).
+Population initialization is implemented in `PatientParameters.from_population` in [src/digest/model.py](src/digest/model.py#L1191).
 
 ### Intercepts
 
@@ -1282,7 +1274,7 @@ So pathway signs inherit the mechanistic prior directly.
 
 ## Training Objective
 
-Training is implemented by `PatientParameters.train_epoch` and `JointSymptomRiskModel.training_loss` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:1486) and [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:2464).
+Training is implemented by `PatientParameters.train_epoch` and `JointSymptomRiskModel.training_loss` in [src/digest/model.py](src/digest/model.py#L1486) and [src/digest/model.py](src/digest/model.py#L2464).
 
 ### Main supervised loss
 
@@ -1478,7 +1470,7 @@ Coupling losses are downweighted on uninformative transitions. The code sets
 \end{cases}
 \]
 
-This is implemented by `_coupling_transition_weight` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:402).
+This is implemented by `_coupling_transition_weight` in [src/digest/model.py](src/digest/model.py#L402).
 
 ## Treatment Assignment Model
 
@@ -1505,7 +1497,7 @@ where \(\phi\) includes:
 - family-context interactions,
 - similarity to the previous food in family space.
 
-See `TreatmentAssignmentModel._pair_features` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:104).
+See `TreatmentAssignmentModel._pair_features` in [src/digest/model.py](src/digest/model.py#L104).
 
 ### How it is trained
 
@@ -1537,7 +1529,7 @@ So the implementation is: logistic negative-sampling fit, softmax deployment.
 
 ### One-step intervention estimate
 
-`estimate_do_risk` in [src/gbdt/model.py](/home/ubuntu/GBDT/src/gbdt/model.py:2379) computes the model-based response under an explicit food intervention:
+`estimate_do_risk` in [src/digest/model.py](src/digest/model.py#L2379) computes the model-based response under an explicit food intervention:
 
 \[
 \widehat{P}(S_{t+1} \mid do(F_{t+1}=f), S_t, X_t, H_t).
@@ -1579,7 +1571,7 @@ This is a model-based SCM capability, not a proof of identification from the obs
 
 ## Evaluation Metrics
 
-Evaluation is implemented in [src/gbdt/evaluation.py](/home/ubuntu/GBDT/src/gbdt/evaluation.py:1325).
+Evaluation is implemented in [src/digest/evaluation.py](src/digest/evaluation.py#L1325).
 
 ### Discrimination and calibration
 
@@ -1718,7 +1710,7 @@ This is observational robustness analysis, not randomized validation.
 
 ## Transfer Training and Checkpoint Selection
 
-Transfer fine-tuning in [src/gbdt/transfer.py](/home/ubuntu/GBDT/src/gbdt/transfer.py:364) uses:
+Transfer fine-tuning in [src/digest/transfer.py](src/digest/transfer.py#L364) uses:
 
 - train/validation/test splits by patient,
 - adaptive learning-rate backoff within epoch,

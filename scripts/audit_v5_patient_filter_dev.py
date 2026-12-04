@@ -13,7 +13,7 @@ sys.path.insert(0,str(ROOT/'src'))
 sys.path.insert(0,str(ROOT/'scripts'))
 from run_nutrition_fodmap_v5_comparison import (SCENARIOS, fit_s2d, load_cohort,
     shared_contexts, digest)
-from gbdt.synthetic import selected2d_nutrition_fodmap_v5 as s2d
+from digest.synthetic import selected2d_nutrition_fodmap_v5 as s2d
 DATA=ROOT/'comparisons/food_recommendation_augmented/dataset_nutrition_fodmap_v5'
 OUT=ROOT/'comparisons/food_recommendation_augmented/results_nutrition_fodmap_v5_confirmatory_seed605/development_filter_ablation'
 SEEDS=tuple(range(303101,303116))

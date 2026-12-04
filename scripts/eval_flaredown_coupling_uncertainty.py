@@ -17,8 +17,8 @@ SRC_ROOT = REPO_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-from gbdt.data_sources import DEFAULT_FLAREDOWN_ROOT, load_flaredown_population_dataset
-from gbdt.evaluation import (
+from digest.data_sources import DEFAULT_FLAREDOWN_ROOT, load_flaredown_population_dataset
+from digest.evaluation import (
     _ablate_gi_history,
     _ablate_mh_history,
     _burden,
@@ -30,8 +30,8 @@ from gbdt.evaluation import (
     _spearman,
     evaluate_model,
 )
-from gbdt.model import JointSymptomRiskModel, _transition_context
-from gbdt.schemas import ContextFeatures, SymptomState
+from digest.model import JointSymptomRiskModel, _transition_context
+from digest.schemas import ContextFeatures, SymptomState
 
 
 def _split_trajectories_by_patient_lists(

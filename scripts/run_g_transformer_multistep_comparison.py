@@ -27,8 +27,8 @@ from scipy.stats import qmc, norm
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "comparisons" / "food_recommendation_augmented"))
-from gbdt.synthetic.g_transformer import fit_predict, GTransformerOneStep
-from gbdt.synthetic.serving_scaled_v4_simulator import Simulator, sigmoid
+from digest.synthetic.g_transformer import fit_predict, GTransformerOneStep
+from digest.synthetic.serving_scaled_v4_simulator import Simulator, sigmoid
 
 DATA = ROOT / "comparisons/food_recommendation_augmented/dataset_serving_scaled_v4_selected2d_confirmatory"
 RESULTS = ROOT / "comparisons/food_recommendation_augmented/results_selected2d_confirmatory_v4/single_step_results"

@@ -8,8 +8,8 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph, infer_family_weights
-from gbdt.schemas import FoodItem
+from digest.knowledge_graph import MechanisticKnowledgeGraph, infer_family_weights
+from digest.schemas import FoodItem
 
 
 class KnowledgeGraphTest(unittest.TestCase):

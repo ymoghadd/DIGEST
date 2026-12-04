@@ -23,7 +23,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic.g_transformer import fit_predict
+from digest.synthetic.g_transformer import fit_predict
 
 DATA = ROOT / "comparisons" / "food_recommendation_augmented" / "dataset_serving_scaled_v4_selected2d_confirmatory"
 RESULTS = ROOT / "comparisons" / "food_recommendation_augmented" / "results_selected2d_confirmatory_v4" / "single_step_results"

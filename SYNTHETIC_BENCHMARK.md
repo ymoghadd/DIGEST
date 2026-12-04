@@ -36,12 +36,12 @@ biological realism or identification of causal effects from observational data.
 
 | New file | Purpose |
 | --- | --- |
-| `src/gbdt/synthetic/__init__.py` | Public generation API |
-| `src/gbdt/synthetic/config.py` | Frozen simulator configuration, global coupling scenarios |
-| `src/gbdt/synthetic/foods.py` | Six-food, two-compound/family/pathway vocabulary |
-| `src/gbdt/synthetic/oracle.py` | Independent structural equations and fixed-noise counterfactuals |
-| `src/gbdt/synthetic/simulator.py` | Native trajectories, observational assignment, serialization, separation assertions |
-| `src/gbdt/synthetic/evaluation.py` | Existing trainer/ablation integration, diagnostics, oracle response comparisons |
+| `src/digest/synthetic/__init__.py` | Public generation API |
+| `src/digest/synthetic/config.py` | Frozen simulator configuration, global coupling scenarios |
+| `src/digest/synthetic/foods.py` | Six-food, two-compound/family/pathway vocabulary |
+| `src/digest/synthetic/oracle.py` | Independent structural equations and fixed-noise counterfactuals |
+| `src/digest/synthetic/simulator.py` | Native trajectories, observational assignment, serialization, separation assertions |
+| `src/digest/synthetic/evaluation.py` | Existing trainer/ablation integration, diagnostics, oracle response comparisons |
 | `scripts/generate_synthetic_gut_brain_dataset.py` | Dataset generation command |
 | `scripts/run_synthetic_coupling_benchmark.py` | Scenario benchmark command |
 | `tests/test_synthetic.py` | Focused scientific and compatibility checks |
@@ -266,9 +266,9 @@ schema remains extensible for its real datasets. Do not disable Python assertion
 with `python -O` when using these validation entry points.
 
 ```python
-from gbdt.synthetic import SimulatorConfig, generate_dataset
-from gbdt.synthetic.foods import food_library
-from gbdt.synthetic.oracle import counterfactual
+from digest.synthetic import SimulatorConfig, generate_dataset
+from digest.synthetic.foods import food_library
+from digest.synthetic.oracle import counterfactual
 
 data = generate_dataset(SimulatorConfig())
 pid = data.observed[0].patient_id
@@ -312,7 +312,7 @@ generation-only command additionally saves/prints diagnostics.json.
 Executed all six scenarios with seed 2026, 12 patients, 50 observations, two epochs:
 
 ```bash
-PYTHONPATH=src python scripts/run_synthetic_coupling_benchmark.py --output /tmp/gbdt-synthetic-smoke --patients 12 --observations 50 --epochs 2
+PYTHONPATH=src python scripts/run_synthetic_coupling_benchmark.py --output /tmp/digest-synthetic-smoke --patients 12 --observations 50 --epochs 2
 ```
 
 Example null test output (rounded):

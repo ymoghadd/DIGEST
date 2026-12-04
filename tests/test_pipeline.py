@@ -8,7 +8,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from gbdt.data_sources import (
+from digest.data_sources import (
     DEFAULT_FOODB_ROOT,
     DEFAULT_FOODATLAS_ROOT,
     DEFAULT_NHANES_ROOT,
@@ -17,8 +17,8 @@ from gbdt.data_sources import (
     load_foodb_food_items,
     load_nhanes_population_dataset,
 )
-from gbdt.evaluation import build_population_model, evaluate_model, train_test_split_by_patient
-from gbdt.knowledge_graph import MechanisticKnowledgeGraph
+from digest.evaluation import build_population_model, evaluate_model, train_test_split_by_patient
+from digest.knowledge_graph import MechanisticKnowledgeGraph
 
 
 class PipelineTest(unittest.TestCase):

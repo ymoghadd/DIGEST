@@ -18,7 +18,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gbdt.synthetic import pruned_gbdt_nutrition_fodmap_v5 as s2d
+from digest.synthetic import pruned_digest_nutrition_fodmap_v5 as s2d
 
 BASE = ROOT / "comparisons/food_recommendation_augmented"
 DATA = BASE / "dataset_nutrition_fodmap_v5"
@@ -29,7 +29,7 @@ SEEDS = tuple(range(303101, 303116))
 POP_RIDGES = (10.0, 100.0)
 PATIENT_LAMBDAS = (1.0, 10.0, 100.0, 1000.0)
 METHOD_LABELS = {
-    "gbdt_pruned": "Pruned GBDT (online ridge)",
+    "digest_pruned": "Pruned GBDT (online ridge)",
     "selected2d": "Selected 2D (saved EKF)",
     "doflow": "DoFlow",
     "g_transformer": "G-Transformer",
@@ -37,7 +37,7 @@ METHOD_LABELS = {
     "causal_transformer": "Causal Transformer",
 }
 METHOD_COLORS = {
-    "gbdt_pruned": "#2a9d8f", "selected2d": "#4c78a8",
+    "digest_pruned": "#2a9d8f", "selected2d": "#4c78a8",
     "doflow": "#f58518", "g_transformer": "#54a24b",
     "g_net": "#e45756", "causal_transformer": "#b279a2",
 }
@@ -172,7 +172,7 @@ def bootstrap_summary(seed_values, n_boot=10000, seed=50127):
             }
         summary[method] = method_summary
     differences = {}
-    ref = "gbdt_pruned"
+    ref = "digest_pruned"
     for method in METHOD_LABELS:
         if method == ref:
             continue
@@ -321,7 +321,7 @@ def run():
                     raise ValueError(f"Saved baseline split mismatch for {cohort}")
                 saved = {name: z[name] for name in
                          ("selected2d", "doflow", "g_transformer", "g_net", "causal_transformer")}
-            predictions = {"gbdt_pruned": test_predictions[cohort], **saved}
+            predictions = {"digest_pruned": test_predictions[cohort], **saved}
             cohort_metrics[cohort] = {}
             for method, pred in predictions.items():
                 scored = score(pred, oracle, raw, actions, test)
@@ -368,7 +368,7 @@ def write_readme(summary, differences):
         rows.append(f"| {label} | {show('top1', True)} | {show('top3', True)} | {show('top5', True)} | {show('regret')} | {show('factual_mse')} |")
     paired = []
     for method, label in METHOD_LABELS.items():
-        if method == "gbdt_pruned":
+        if method == "digest_pruned":
             continue
         t1 = differences[method]["top1"]
         reg = differences[method]["regret"]

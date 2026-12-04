@@ -41,7 +41,7 @@ IBS_SCRATCH_MODEL_PATH="$IBS_SCRATCH_OUTPUT_DIR/best_model.json"
 mkdir -p "$IBS_OUTPUT_DIR"
 
 echo "[1/6] Pretraining temporal AI4FoodDB model"
-python -m gbdt.analysis \
+python -m digest.analysis \
   --output-dir "$PRETRAIN_OUTPUT_DIR" \
   --ai4fooddb-only \
   --temporal-ai4fooddb \
@@ -52,7 +52,7 @@ python -m gbdt.analysis \
   --epochs "$PRETRAIN_EPOCHS"
 
 echo "[2/6] Fine-tuning on Flaredown"
-python -m gbdt.transfer \
+python -m digest.transfer \
   --pretrained-model "$PRETRAIN_MODEL_PATH" \
   --target-cohort flaredown \
   --flaredown-root "$FLAREDOWN_ROOT" \
@@ -65,7 +65,7 @@ python -m gbdt.transfer \
   --l1-cross-domain "$L1_CROSS_DOMAIN"
 
 echo "[3/6] Primary evaluation on held-out Flaredown"
-python -m gbdt.transfer_eval compare-flaredown \
+python -m digest.transfer_eval compare-flaredown \
   --model "$FLAREDOWN_MODEL_PATH" \
   --summary "$FLAREDOWN_SUMMARY_PATH" \
   --flaredown-root "$FLAREDOWN_ROOT" \
@@ -81,7 +81,7 @@ if [[ "$RUN_IBS_EXTERNAL" != "1" ]]; then
 fi
 
 echo "[4/6] Writing IBS split manifest"
-python -m gbdt.data_sources \
+python -m digest.data_sources \
   --write-ibs-split-manifest "$IBS_SPLIT_MANIFEST" \
   --ibs-root "$IBS_ROOT" \
   --ibs-train-ratio 0.7 \
@@ -90,7 +90,7 @@ python -m gbdt.data_sources \
 
 if [[ "$RUN_IBS_SCRATCH" == "1" ]]; then
   echo "[5/6] Training IBS scratch baseline"
-  python -m gbdt.transfer_eval scratch \
+  python -m digest.transfer_eval scratch \
     --pretrained-model "$PRETRAIN_MODEL_PATH" \
     --split-manifest "$IBS_SPLIT_MANIFEST" \
     --output-dir "$IBS_SCRATCH_OUTPUT_DIR" \
@@ -101,7 +101,7 @@ if [[ "$RUN_IBS_SCRATCH" == "1" ]]; then
     --l1-cross-domain "$L1_CROSS_DOMAIN"
 
   echo "[6/6] Secondary external evaluation on IBS multi-omics"
-  python -m gbdt.transfer_eval compare \
+  python -m digest.transfer_eval compare \
     --model "$FLAREDOWN_MODEL_PATH" \
     --scratch-model "$IBS_SCRATCH_MODEL_PATH" \
     --split-manifest "$IBS_SPLIT_MANIFEST" \
@@ -110,7 +110,7 @@ if [[ "$RUN_IBS_SCRATCH" == "1" ]]; then
 else
   echo "[5/6] Skipping IBS scratch baseline"
   echo "[6/6] Secondary external evaluation on IBS multi-omics"
-  python -m gbdt.transfer_eval compare \
+  python -m digest.transfer_eval compare \
     --model "$FLAREDOWN_MODEL_PATH" \
     --split-manifest "$IBS_SPLIT_MANIFEST" \
     --ibs-root "$IBS_ROOT" \

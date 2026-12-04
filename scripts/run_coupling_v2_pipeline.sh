@@ -36,7 +36,7 @@ AGGREGATE_OUTPUT_PATH="${AGGREGATE_OUTPUT_PATH:-$IBS_OUTPUT_DIR/flaredown_extern
 
 if [[ "$RUN_PRETRAIN" == "1" ]]; then
   echo "[1/5] Pretraining temporal AI4FoodDB model"
-  python -m gbdt.analysis \
+  python -m digest.analysis \
     --output-dir "$PRETRAIN_OUTPUT_DIR" \
     --ai4fooddb-only \
     --temporal-ai4fooddb \
@@ -51,7 +51,7 @@ fi
 
 echo "[2/5] Multi-seed Flaredown fine-tuning"
 transfer_cmd=(
-  python -m gbdt.transfer
+  python -m digest.transfer
   --pretrained-model "$PRETRAIN_MODEL_PATH"
   --target-cohort flaredown
   --flaredown-root "$FLAREDOWN_ROOT"
@@ -68,7 +68,7 @@ fi
 "${transfer_cmd[@]}"
 
 echo "[3/5] Writing IBS split manifest"
-python -m gbdt.data_sources \
+python -m digest.data_sources \
   --write-ibs-split-manifest "$IBS_SPLIT_MANIFEST" \
   --ibs-root "$IBS_ROOT" \
   --ibs-train-ratio 0.7 \
@@ -81,7 +81,7 @@ compare_args=()
 for seed in "${seed_array[@]}"; do
   seed="$(echo "$seed" | xargs)"
   compare_output="$IBS_OUTPUT_DIR/flaredown_external_compare_seed_${seed}.json"
-  python -m gbdt.transfer_eval compare \
+  python -m digest.transfer_eval compare \
     --model "$FLAREDOWN_OUTPUT_DIR/model_seed_${seed}/best_model.json" \
     --split-manifest "$IBS_SPLIT_MANIFEST" \
     --ibs-root "$IBS_ROOT" \
@@ -90,19 +90,19 @@ for seed in "${seed_array[@]}"; do
 done
 
 echo "[5/5] Aggregating compare runs"
-python -m gbdt.transfer_eval aggregate-compare \
+python -m digest.transfer_eval aggregate-compare \
   "${compare_args[@]}" \
   --output "$AGGREGATE_OUTPUT_PATH"
 
 if [[ "$RUN_COHORT_OFFSET_COMPARISON" == "1" ]]; then
   echo "[extra 1/5] Aggregating baseline Flaredown suite"
-  python -m gbdt.transfer_eval compare-flaredown-suite \
+  python -m digest.transfer_eval compare-flaredown-suite \
     --suite-dir "$FLAREDOWN_OUTPUT_DIR" \
     --flaredown-root "$FLAREDOWN_ROOT"
 
   echo "[extra 2/5] Multi-seed Flaredown fine-tuning without cohort offsets"
   no_cohort_transfer_cmd=(
-    python -m gbdt.transfer
+    python -m digest.transfer
     --pretrained-model "$PRETRAIN_MODEL_PATH"
     --target-cohort flaredown
     --flaredown-root "$FLAREDOWN_ROOT"
@@ -120,7 +120,7 @@ if [[ "$RUN_COHORT_OFFSET_COMPARISON" == "1" ]]; then
   "${no_cohort_transfer_cmd[@]}"
 
   echo "[extra 3/5] Aggregating no-cohort-offset Flaredown suite"
-  python -m gbdt.transfer_eval compare-flaredown-suite \
+  python -m digest.transfer_eval compare-flaredown-suite \
     --suite-dir "$NO_COHORT_OFFSETS_OUTPUT_DIR" \
     --flaredown-root "$FLAREDOWN_ROOT"
 
@@ -130,7 +130,7 @@ if [[ "$RUN_COHORT_OFFSET_COMPARISON" == "1" ]]; then
   for seed in "${seed_array[@]}"; do
     seed="$(echo "$seed" | xargs)"
     compare_output="$IBS_OUTPUT_DIR/flaredown_external_compare_no_cohort_offsets_seed_${seed}.json"
-    python -m gbdt.transfer_eval compare \
+    python -m digest.transfer_eval compare \
       --model "$NO_COHORT_OFFSETS_OUTPUT_DIR/model_seed_${seed}/best_model.json" \
       --split-manifest "$IBS_SPLIT_MANIFEST" \
       --ibs-root "$IBS_ROOT" \
@@ -139,7 +139,7 @@ if [[ "$RUN_COHORT_OFFSET_COMPARISON" == "1" ]]; then
   done
 
   echo "[extra 5/5] Aggregating cohort-offset comparisons"
-  python -m gbdt.transfer_eval aggregate-compare \
+  python -m digest.transfer_eval aggregate-compare \
     "${no_cohort_compare_args[@]}" \
     --output "$NO_COHORT_OFFSETS_AGGREGATE_OUTPUT_PATH"
 
